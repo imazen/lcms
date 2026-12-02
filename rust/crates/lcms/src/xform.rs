@@ -3272,6 +3272,9 @@ pub fn create_extended_transform(
         );
         // optimizer may rewrite the effective formats — keep ours in sync
         let _ = (infmt, outfmt);
+        if !crate::cancel::proceed() {
+            return None;
+        }
     }
     let mut t = alloc_empty_transform(
         ctx,

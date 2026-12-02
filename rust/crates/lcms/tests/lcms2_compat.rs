@@ -69,3 +69,57 @@ fn dbl_and_flt_formats_carry_f64_and_f32() {
         assert!((o - i).abs() < 1e-3, "{out:?}");
     }
 }
+
+#[test]
+fn v2_profile_description_reads_through_read_tag_and_info() {
+    let path = format!(
+        "{}/../../../reference/lcms2/testbed/test1.icc",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("testbed {path}: {e}"));
+    let prof = Profile::new_icc(&bytes).unwrap();
+    let info = prof
+        .info(InfoType::Description, Locale::none())
+        .expect("v2 'desc' tag must be readable through Profile::info");
+    assert!(!info.is_empty());
+    match prof.read_tag(TagSignature::ProfileDescriptionTag) {
+        Tag::MLU(mlu) => {
+            assert_eq!(mlu.text(Locale::none()).as_deref(), Ok(info.as_str()));
+        }
+        other => panic!("expected Tag::MLU for v2 desc tag, got {other:?}"),
+    }
+}
+
+#[test]
+fn new_device_link_respects_8bit_flag() {
+    let path = format!(
+        "{}/../../../reference/lcms2/testbed/test1.icc",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let cmyk = Profile::new_icc(&std::fs::read(&path).unwrap()).unwrap();
+    let srgb = Profile::new_srgb();
+    let xf: Transform<[u8; 3], [u8; 4]> = Transform::new(
+        &srgb,
+        PixelFormat::RGB_8,
+        &cmyk,
+        PixelFormat::CMYK_8,
+        Intent::Perceptual,
+    )
+    .unwrap();
+    let dl16 = Profile::new_device_link(&xf, 4.3, Flags::NONE)
+        .unwrap()
+        .icc()
+        .unwrap();
+    let dl8 = Profile::new_device_link(&xf, 4.3, Flags::DEVICELINK_8BITS)
+        .unwrap()
+        .icc()
+        .unwrap();
+    assert!(
+        dl8.len() < dl16.len(),
+        "8-bit devicelink ({} B) should be smaller than 16-bit ({} B)",
+        dl8.len(),
+        dl16.len()
+    );
+    let reopened = Profile::new_icc(&dl8).unwrap();
+    assert_eq!(reopened.device_class(), ProfileClassSignature::LinkClass);
+}

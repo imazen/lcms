@@ -77,9 +77,19 @@ pub fn optimize_pipeline(
     }
     if optimize_by_joining_curves(lut, intent, input_format, output_format, dw_flags)
         || optimize_matrix_shaper(lut, intent, input_format, output_format, dw_flags)
-        || optimize_by_computing_linearization(lut, intent, input_format, output_format, dw_flags)
-        || optimize_by_resampling(lut, intent, input_format, output_format, dw_flags)
     {
+        return true;
+    }
+    if !crate::cancel::proceed() {
+        return false;
+    }
+    if optimize_by_computing_linearization(lut, intent, input_format, output_format, dw_flags) {
+        return true;
+    }
+    if !crate::cancel::proceed() {
+        return false;
+    }
+    if optimize_by_resampling(lut, intent, input_format, output_format, dw_flags) {
         return true;
     }
     any_success
@@ -1400,6 +1410,9 @@ fn optimize_by_resampling(
     dw_flags: &mut u32,
 ) -> bool {
     use crate::lut::StageLoc;
+    if !crate::cancel::proceed() {
+        return false;
+    }
     if crate::pack::t_float(*input_format) != 0 || crate::pack::t_float(*output_format) != 0 {
         return false;
     }

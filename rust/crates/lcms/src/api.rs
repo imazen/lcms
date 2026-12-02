@@ -185,11 +185,13 @@ pub use crate::types::{DateTimeNumber, IccMeasurementConditions, ProfileId};
 // -- Error -----------------------------------------------------------------
 
 /// Cooperative cancellation and progress ([`how_far`]): pass a [`Pulse`]
-/// through [`PlanOptions::pulse`] or the `*_with_pulse` transform methods.
+/// to the `*_with_pulse` plan constructors (cancellation only) or the
+/// `*_with_pulse` transform methods (cancellation and progress).
 /// [`NoPulse`] never stops; [`StopOnly`] adapts a plain stop token.
-pub use how_far::{NoPulse, Pulse, Stop, StopOnly, StopReason};
-/// The error trace wrapper every [`Result`] carries ([`whereat`]).
-pub use whereat::At;
+pub use how_far::{AsStopReason, NoPulse, Pulse, Stop, StopOnly, StopReason};
+/// The error trace wrapper every [`Result`] carries ([`whereat`]), plus
+/// [`ResultAtExt`] for extending traces with `.at()` / `.at_str()`.
+pub use whereat::{At, ResultAtExt};
 
 /// The api result alias — `Result<T, At<api::Error>>`. The [`At`] wrapper
 /// records where the error started and each `.at()` it passed through;
@@ -228,8 +230,12 @@ impl fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 
-/// A stopped [`Pulse`] becomes [`ErrorKind::Cancelled`], so `?` works on
-/// `pulse.check()` inside code that returns this crate's errors.
+/// A stopped [`Pulse`] becomes [`ErrorKind::Cancelled`].
+///
+/// [`Result`] wraps errors in [`At<Error>`], which implements `From<Error>`
+/// but not `From<StopReason>`. Inside code returning [`Result`], convert the
+/// stop reason first — `.map_err(Error::from)?` (untraced) or
+/// `.map_err(|r| at!(Error::from(r)))?` (with a trace frame).
 impl From<StopReason> for Error {
     fn from(reason: StopReason) -> Self {
         Error {
@@ -2074,9 +2080,9 @@ impl fmt::Debug for Scratch {
 }
 
 /// How [`Plan::with_options`] links profiles: rendering intent, `cmsFLAGS_*`
-/// (black-point compensation is [`flags::BLACK_POINT_COMPENSATION`]), the
-/// chromatic adaptation state, and an optional [`Pulse`] for cancellation.
-/// The default is `cmsCreateTransform(.., INTENT_PERCEPTUAL, 0)`.
+/// (black-point compensation is [`flags::BLACK_POINT_COMPENSATION`]), and
+/// the chromatic adaptation state. The default is
+/// `cmsCreateTransform(.., INTENT_PERCEPTUAL, 0)`.
 ///
 /// ```
 /// use lcms::api::*;
@@ -2090,96 +2096,26 @@ impl fmt::Debug for Scratch {
 /// assert_ne!(plan.flags() & flags::BLACK_POINT_COMPENSATION, 0);
 /// # Ok::<(), lcms::api::At<lcms::api::Error>>(())
 /// ```
-#[derive(Clone, Copy, Default)]
-pub struct PlanOptions<'a> {
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlanOptions {
     intent: Intent,
     flags: u32,
     adaptation_state: Option<f64>,
     approximate_float_curves: bool,
-    pulse: Option<&'a dyn Pulse>,
 }
 
-impl fmt::Debug for PlanOptions<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PlanOptions")
-            .field("intent", &self.intent)
-            .field("flags", &self.flags)
-            .field("adaptation_state", &self.adaptation_state)
-            .field("approximate_float_curves", &self.approximate_float_curves)
-            .field("pulse", &self.pulse.is_some())
-            .finish()
-    }
-}
-
-/// Equal when the link settings match and both name the same pulse (or
-/// neither names one).
-impl PartialEq for PlanOptions<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        let same_pulse = match (self.pulse, other.pulse) {
-            (None, None) => true,
-            (Some(a), Some(b)) => std::ptr::addr_eq(a, b),
-            _ => false,
-        };
-        self.intent == other.intent
-            && self.flags == other.flags
-            && self.adaptation_state == other.adaptation_state
-            && self.approximate_float_curves == other.approximate_float_curves
-            && same_pulse
-    }
-}
-
-impl PlanOptions<'static> {
-    /// Perceptual intent, no flags, the global adaptation state, no pulse.
-    pub const fn new() -> PlanOptions<'static> {
+impl PlanOptions {
+    /// Perceptual intent, no flags, the global adaptation state.
+    pub const fn new() -> PlanOptions {
         PlanOptions {
             intent: Intent::Perceptual,
             flags: 0,
             adaptation_state: None,
             approximate_float_curves: false,
-            pulse: None,
-        }
-    }
-}
-
-impl<'a> PlanOptions<'a> {
-    /// Check `pulse` for cancellation while the plan is built (and report
-    /// to it), so a slow link — CLUT resampling, black-preserving intents,
-    /// proofing — can be stopped. Building returns
-    /// [`ErrorKind::Cancelled`] when it stops.
-    ///
-    /// The sampling loops check a shared view of the pulse
-    /// ([`Pulse::share`]) every 64 grid points. A pulse that can't be
-    /// shared, such as `StopOnly::borrowed`, is checked only before and
-    /// after the build, and the issue is recorded on it; own the stop
-    /// token (`StopOnly::new`) for in-loop checks.
-    ///
-    /// ```
-    /// use lcms::api::*;
-    /// struct Cancelled; // a stop token that has already fired
-    /// impl Stop for Cancelled {
-    ///     fn check(&self) -> std::result::Result<(), StopReason> {
-    ///         Err(StopReason::Cancelled)
-    ///     }
-    /// }
-    /// let stop = StopOnly::new(Cancelled);
-    /// let err = Plan::with_options(
-    ///     &Profile::srgb(), &Profile::lab4(), Format::RGB_8, Format::LAB_DBL,
-    ///     &PlanOptions::new().pulse(&stop),
-    /// )
-    /// .unwrap_err();
-    /// assert_eq!(err.error().kind(), ErrorKind::Cancelled(StopReason::Cancelled));
-    /// ```
-    pub const fn pulse<'b>(self, pulse: &'b dyn Pulse) -> PlanOptions<'b> {
-        PlanOptions {
-            intent: self.intent,
-            flags: self.flags,
-            adaptation_state: self.adaptation_state,
-            approximate_float_curves: self.approximate_float_curves,
-            pulse: Some(pulse),
         }
     }
     /// Set the rendering intent.
-    pub const fn intent(mut self, intent: Intent) -> PlanOptions<'a> {
+    pub const fn intent(mut self, intent: Intent) -> PlanOptions {
         self.intent = intent;
         self
     }
@@ -2190,17 +2126,17 @@ impl<'a> PlanOptions<'a> {
     /// The default is exact evaluation. ICC specification modes,
     /// unsupported pipelines and pixels outside [0, 1] use their original
     /// evaluation paths. The option does not affect integer transforms.
-    pub const fn approximate_float_curves(mut self, allow: bool) -> PlanOptions<'a> {
+    pub const fn approximate_float_curves(mut self, allow: bool) -> PlanOptions {
         self.approximate_float_curves = allow;
         self
     }
     /// Replace the `cmsFLAGS_*` bits ([`flags`]).
-    pub const fn flags(mut self, flags: u32) -> PlanOptions<'a> {
+    pub const fn flags(mut self, flags: u32) -> PlanOptions {
         self.flags = flags;
         self
     }
     /// Set or clear [`flags::BLACK_POINT_COMPENSATION`].
-    pub const fn black_point_compensation(mut self, on: bool) -> PlanOptions<'a> {
+    pub const fn black_point_compensation(mut self, on: bool) -> PlanOptions {
         let bit = flags::BLACK_POINT_COMPENSATION;
         self.flags = if on {
             self.flags | bit
@@ -2213,7 +2149,7 @@ impl<'a> PlanOptions<'a> {
     /// adaptation, `0.0` = none. Unset (the default) uses the global
     /// [`adaptation_state`] (`1.0` unless changed), as C's
     /// `cmsCreateTransform` does.
-    pub const fn adaptation_state(mut self, state: f64) -> PlanOptions<'a> {
+    pub const fn adaptation_state(mut self, state: f64) -> PlanOptions {
         self.adaptation_state = Some(state);
         self
     }
@@ -2225,8 +2161,8 @@ impl<'a> PlanOptions<'a> {
     }
 }
 
-impl From<Intent> for PlanOptions<'static> {
-    fn from(intent: Intent) -> PlanOptions<'static> {
+impl From<Intent> for PlanOptions {
+    fn from(intent: Intent) -> PlanOptions {
         PlanOptions::new().intent(intent)
     }
 }
@@ -2272,7 +2208,45 @@ impl Plan {
         fmt_out: Format,
         options: &PlanOptions,
     ) -> Result<Self> {
-        Self::link(&[src, dst], None, fmt_in, fmt_out, options, None)
+        Self::with_options_with_pulse(src, dst, fmt_in, fmt_out, options, &NoPulse)
+    }
+
+    /// [`Plan::with_options`] with cooperative cancellation via `pulse`.
+    ///
+    /// Plan building checks `pulse` for cancellation only (it does not report
+    /// progress). The CLUT sampling and curve-inversion loops check a shared
+    /// view of the pulse ([`Pulse::share`]) every 64 points and return
+    /// [`ErrorKind::Cancelled`] on stop. A pulse that cannot be shared, such
+    /// as `StopOnly::borrowed`, is checked only before and after the build,
+    /// and the issue is recorded on it; own the stop token (`StopOnly::new`)
+    /// for in-loop checks.
+    ///
+    /// ```
+    /// use lcms::api::*;
+    /// struct Cancelled; // a stop token that has already fired
+    /// impl Stop for Cancelled {
+    ///     fn check(&self) -> std::result::Result<(), StopReason> {
+    ///         Err(StopReason::Cancelled)
+    ///     }
+    /// }
+    /// let stop = StopOnly::new(Cancelled);
+    /// let err = Plan::with_options_with_pulse(
+    ///     &Profile::srgb(), &Profile::lab4(), Format::RGB_8, Format::LAB_DBL,
+    ///     &PlanOptions::new(),
+    ///     &stop,
+    /// )
+    /// .unwrap_err();
+    /// assert_eq!(err.error().kind(), ErrorKind::Cancelled(StopReason::Cancelled));
+    /// ```
+    pub fn with_options_with_pulse(
+        src: &Profile,
+        dst: &Profile,
+        fmt_in: Format,
+        fmt_out: Format,
+        options: &PlanOptions,
+        pulse: &dyn Pulse,
+    ) -> Result<Self> {
+        Self::link(&[src, dst], None, fmt_in, fmt_out, options, None, pulse)
     }
 
     /// `cmsCreateMultiprofileTransform` — a chain of profiles (`input ->
@@ -2300,6 +2274,18 @@ impl Plan {
         fmt_out: Format,
         options: &PlanOptions,
     ) -> Result<Self> {
+        Self::multiprofile_with_options_with_pulse(profiles, fmt_in, fmt_out, options, &NoPulse)
+    }
+
+    /// [`Plan::multiprofile_with_options`] with cooperative cancellation via
+    /// `pulse` (cancellation only; see [`Plan::with_options_with_pulse`]).
+    pub fn multiprofile_with_options_with_pulse(
+        profiles: &[&Profile],
+        fmt_in: Format,
+        fmt_out: Format,
+        options: &PlanOptions,
+        pulse: &dyn Pulse,
+    ) -> Result<Self> {
         if profiles.is_empty() || profiles.len() > 255 {
             return fail(
                 types::ERROR_RANGE,
@@ -2309,7 +2295,7 @@ impl Plan {
                 ),
             );
         }
-        Self::link(profiles, None, fmt_in, fmt_out, options, None)
+        Self::link(profiles, None, fmt_in, fmt_out, options, None, pulse)
     }
 
     /// `cmsCreateProofingTransform` — `input -> output` while simulating
@@ -2342,7 +2328,7 @@ impl Plan {
 
     /// [`Plan::new_proofing`] with [`PlanOptions`]: the options carry the
     /// intent, the flags (including [`flags::SOFT_PROOFING`] /
-    /// [`flags::GAMUT_CHECK`]), the adaptation state and the pulse.
+    /// [`flags::GAMUT_CHECK`]), and the adaptation state.
     pub fn proofing_with_options(
         input: &Profile,
         output: &Profile,
@@ -2350,11 +2336,36 @@ impl Plan {
         fmt_in: Format,
         fmt_out: Format,
         proofing_intent: Intent,
-        options: &PlanOptions<'_>,
+        options: &PlanOptions,
+    ) -> Result<Self> {
+        Self::proofing_with_options_with_pulse(
+            input,
+            output,
+            proofing,
+            fmt_in,
+            fmt_out,
+            proofing_intent,
+            options,
+            &NoPulse,
+        )
+    }
+
+    /// [`Plan::proofing_with_options`] with cooperative cancellation via
+    /// `pulse` (cancellation only; see [`Plan::with_options_with_pulse`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn proofing_with_options_with_pulse(
+        input: &Profile,
+        output: &Profile,
+        proofing: &Profile,
+        fmt_in: Format,
+        fmt_out: Format,
+        proofing_intent: Intent,
+        options: &PlanOptions,
+        pulse: &dyn Pulse,
     ) -> Result<Self> {
         let (intent, flags) = (options.intent, options.flags);
         if flags & (flags::SOFT_PROOFING | flags::GAMUT_CHECK) == 0 {
-            return Self::with_options(input, output, fmt_in, fmt_out, options);
+            return Self::with_options_with_pulse(input, output, fmt_in, fmt_out, options, pulse);
         }
         let opts = *options;
         // C: {Input, Proofing, Proofing, Output}, intents {nIntent, nIntent,
@@ -2377,6 +2388,7 @@ impl Plan {
             fmt_out,
             &opts,
             Some(per_profile),
+            pulse,
         )
     }
 
@@ -2390,7 +2402,9 @@ impl Plan {
         fmt_out: Format,
         options: &PlanOptions,
         per_profile: Option<(Vec<u32>, Vec<bool>)>,
+        pulse: &dyn Pulse,
     ) -> Result<Self> {
+        stop_check(pulse)?;
         let mode = profiles[0].behavior_mode();
         // create_extended_transform takes &mut [Box<IccProfile>] — work on
         // clones so `&Profile` suffices.
@@ -2402,8 +2416,6 @@ impl Plan {
             per_profile.unwrap_or_else(|| (vec![options.intent.code(); n], vec![options.bpc(); n]));
         let states = vec![options.adaptation(); n];
         let gamut_pcs_position = if gamut.is_some() { 1 } else { 0 };
-        let pulse: &dyn Pulse = options.pulse.unwrap_or(&NoPulse);
-        pulse.check().map_err(|reason| at!(Error::from(reason)))?;
         // The CLUT sampling below checks a shared view of the pulse.
         let scope = crate::cancel::scope_for(pulse);
         let built = attempt(types::ERROR_NOT_SUITABLE, "create_transform", || {
@@ -2426,7 +2438,7 @@ impl Plan {
             return Err(at!(Error::from(reason)));
         }
         let t = built?;
-        pulse.check().map_err(|reason| at!(Error::from(reason)))?;
+        stop_check(pulse)?;
         let xform::Transform { mut plan, .. } = *t;
         plan.prepare_packed_mat_shaper8();
         #[cfg(target_arch = "x86_64")]
@@ -2725,13 +2737,11 @@ impl Plan {
     }
 
     /// [`Plan::transform`] with cancellation and progress. `pulse` is
-    /// checked before the first pixel and after every
-    /// [`PULSE_PIXELS`] pixels, and told the pixel total and each chunk done
+    /// checked before the first pixel and after every chunk of pixels
+    /// (currently 16K pixels), and told the pixel total and each chunk done
     /// (one unit = one pixel). Stops with [`ErrorKind::Cancelled`]; the
     /// pixels finished before the stop are written. Output equals
-    /// [`Plan::transform`]'s.
-    ///
-    /// Planar formats run as one call between the two checks.
+    /// [`Plan::transform`]'s, planar formats included.
     ///
     /// # Panics
     /// As [`Plan::apply`].
@@ -2759,16 +2769,54 @@ impl Plan {
         stop_check(pulse)?;
         let n = self.pixel_count(input.len(), output.len()) as usize;
         declare_total(pulse, n);
-        if self.input_format().is_planar() || self.output_format().is_planar() {
-            if n > 0 {
-                self.inner.apply(&mut scratch.0, input, output, n as u32);
-            }
-            return pulse_step(pulse, n);
+        if n == 0 {
+            return Ok(());
         }
-        let (pi, po) = (
-            self.input_format().pixel_size(),
-            self.output_format().pixel_size(),
-        );
+        let (fi, fo) = (self.input_format(), self.output_format());
+        if fi.is_planar() || fo.is_planar() {
+            let in_step = if fi.is_planar() {
+                fi.bytes_per_channel()
+            } else {
+                fi.pixel_size()
+            };
+            let out_step = if fo.is_planar() {
+                fo.bytes_per_channel()
+            } else {
+                fo.pixel_size()
+            };
+            let stride = xform::Stride {
+                bytes_per_line_in: 0,
+                bytes_per_line_out: 0,
+                bytes_per_plane_in: if fi.is_planar() {
+                    u32::try_from(n * fi.bytes_per_channel())
+                        .expect("planar input exceeds u32 plane size")
+                } else {
+                    0
+                },
+                bytes_per_plane_out: if fo.is_planar() {
+                    u32::try_from(n * fo.bytes_per_channel())
+                        .expect("planar output exceeds u32 plane size")
+                } else {
+                    0
+                },
+            };
+            let mut off = 0;
+            while off < n {
+                let k = PULSE_PIXELS.min(n - off);
+                self.inner.apply_strided(
+                    &mut scratch.0,
+                    &input[off * in_step..],
+                    &mut output[off * out_step..],
+                    k as u32,
+                    1,
+                    &stride,
+                );
+                off += k;
+                pulse_step(pulse, k)?;
+            }
+            return Ok(());
+        }
+        let (pi, po) = (fi.pixel_size(), fo.pixel_size());
         for (inp, out) in input
             .chunks(PULSE_PIXELS * pi)
             .zip(output.chunks_mut(PULSE_PIXELS * po))
@@ -2781,10 +2829,9 @@ impl Plan {
     }
 
     /// [`Plan::apply_strided`] with cancellation and progress: rows run in
-    /// bands of about [`PULSE_PIXELS`] pixels (at least one row), and
-    /// `pulse` is checked before the first band and after each one. One
-    /// unit = one pixel. Output equals [`Plan::apply_strided`]'s, planar
-    /// formats included.
+    /// bands (about 16K pixels, at least one row), and `pulse` is checked
+    /// before the first band and after each one. One unit = one pixel.
+    /// Output equals [`Plan::apply_strided`]'s, planar formats included.
     ///
     /// # Panics
     /// As [`Plan::apply_strided`].
@@ -2849,8 +2896,8 @@ impl Plan {
     }
 
     /// [`Plan::apply_par`] with cancellation and progress: each worker
-    /// checks `pulse` after every [`PULSE_PIXELS`] pixels and stops when it
-    /// does. One unit = one pixel. Output equals [`Plan::apply`]'s.
+    /// checks `pulse` after every chunk (currently 16K pixels) and stops
+    /// when it does. One unit = one pixel. Output equals [`Plan::apply`]'s.
     ///
     /// # Panics
     /// As [`Plan::apply_par`].
@@ -2865,13 +2912,13 @@ impl Plan {
             !self.input_format().is_planar() && !self.output_format().is_planar(),
             "apply_par splits interleaved pixels; use apply for planar formats"
         );
-        stop_check(pulse)?;
         let n = self.pixel_count(input.len(), output.len()) as usize;
-        declare_total(pulse, n);
         let threads = threads.clamp(1, n.max(1));
         if threads <= 1 {
             return self.apply_with_pulse(&mut self.scratch(), input, output, pulse);
         }
+        stop_check(pulse)?;
+        declare_total(pulse, n);
         let (pi, po) = (
             self.input_format().pixel_size(),
             self.output_format().pixel_size(),
@@ -2910,7 +2957,7 @@ impl Plan {
 /// Pixels between two pulse checks in the `*_with_pulse` transforms. The
 /// slowest measured plans (float CLUTs) run about 6 Mpixel/s on one core,
 /// so a chunk takes under 3 ms there.
-pub const PULSE_PIXELS: usize = 16 * 1024;
+pub(crate) const PULSE_PIXELS: usize = 16 * 1024;
 
 #[track_caller]
 fn stop_check(pulse: &dyn Pulse) -> Result<()> {

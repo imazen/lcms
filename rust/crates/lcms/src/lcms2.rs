@@ -1375,6 +1375,9 @@ impl Tag<'_> {
 /// saves. A profile opened from bytes therefore also keeps the unread
 /// profile, receives every edit in both, and saves (and computes its MD5 ID)
 /// from the unread one: the bytes the lcms2 crate writes for the same calls.
+/// Because `read_tag` takes `&self` and does not materialize tags in the
+/// unread copy, calling `read_tag` followed by `icc()` copies the original
+/// on-disk tag bytes instead of re-encoding them.
 pub struct Profile<C = GlobalContext> {
     pub(crate) icc: Box<crate::profile::IccProfile>,
     /// The profile as opened, before `freeze`; `None` for built-ins.
@@ -1386,6 +1389,7 @@ impl<C> Profile<C> {
     fn opened(mut icc: Box<crate::profile::IccProfile>) -> Self {
         let pristine = Some(icc.clone());
         prof::freeze(&mut icc);
+        let _ = crate::err::take_last_error();
         Profile {
             icc,
             pristine,
@@ -1468,6 +1472,7 @@ impl Profile<GlobalContext> {
     fn wrap(icc: Option<Box<crate::profile::IccProfile>>) -> Self {
         let mut icc = icc.expect("lcms profile create failed");
         prof::freeze(&mut icc);
+        let _ = crate::err::take_last_error();
         Profile {
             icc,
             pristine: None,
@@ -1657,7 +1662,7 @@ impl<C> Profile<C> {
         };
         match obj {
             TagObject::Xyz(x) => Tag::CIEXYZ(x),
-            TagObject::Mlu(m) => Tag::MLU(m),
+            TagObject::Mlu(m) | TagObject::Text(m) | TagObject::TextDescription(m) => Tag::MLU(m),
             TagObject::Curve(c) | TagObject::ParametricCurve(c) => Tag::ToneCurve(c),
             TagObject::NamedColor(l) | TagObject::ColorantTable(l) => Tag::NamedColorList(l),
             TagObject::Vcgt(VcgtData::Curves(c)) => Tag::VcgtCurves([&c[0], &c[1], &c[2]]),
@@ -1758,7 +1763,7 @@ impl<C> Profile<C> {
             InfoType::Copyright => tag::SigCopyrightTag,
         };
         let obj = prof::read_tag_frozen(&self.icc, sig)?;
-        if let TagObject::Mlu(m) = obj {
+        if let TagObject::Mlu(m) | TagObject::Text(m) | TagObject::TextDescription(m) = obj {
             let (n, mut buf) = crate::named::mlu_get_utf8(m, &locale.l3(), &locale.c3(), Some(256));
             if n == 0 {
                 None
@@ -2462,6 +2467,7 @@ impl<C: sealed::Context> Profile<C> {
         let mut icc =
             icc.ok_or_else(|| last_or(types::ERROR_UNDEFINED, "profile creation failed"))?;
         prof::freeze(&mut icc);
+        let _ = crate::err::take_last_error();
         Ok(Profile {
             icc,
             pristine: None,
@@ -2610,10 +2616,10 @@ impl Profile<GlobalContext> {
     pub fn new_device_link<I: Copy + bytemuck::Pod, O: Copy + bytemuck::Pod>(
         transform: &Transform<I, O>,
         version: f64,
-        _flags: Flags,
+        flags: Flags,
     ) -> LCMSResult<Self> {
         let mut xf = transform.inner.lock().unwrap_or_else(|e| e.into_inner());
-        virt::transform2_device_link(&mut xf, version, 0)
+        virt::transform2_device_link(&mut xf, version, flags.0)
             .map(|icc| Profile {
                 icc,
                 pristine: None,

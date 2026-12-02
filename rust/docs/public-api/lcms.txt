@@ -12,29 +12,31 @@
 #
 #   pub modules                                17
 #   pub types (struct/enum/trait/alias)        69
-#   pub consts/statics                        475
+#   pub consts/statics                        473
 #   free functions                             30
-#   inherent methods                          215
+#   inherent methods                          218
 #   struct fields                             103
 #   enum variants                             112
-#   re-exports                                  6
+#   re-exports                                  8
 #   trait roster entries (type × trait)       233
-#   auto-trait-complete types                  47
-#   auto-trait exceptions                       2
+#   auto-trait-complete types                  48
+#   auto-trait exceptions                       1
 #
 # per-module pub lines:
-#   (root)                           36
-#   api                             599
+#   (root)                           35
+#   api                             603
 #   signatures                      249
 #   types                           143
 
-## items (1019 lines)
+## items (1022 lines)
 
 pub mod lcms
 pub mod api
+pub use api::AsStopReason
 pub use api::At
 pub use api::NoPulse
 pub use api::Pulse
+pub use api::ResultAtExt
 pub use api::Stop
 pub use api::StopOnly
 pub use api::StopReason
@@ -395,29 +397,31 @@ pub fn api::Plan::input_color_space(&self) -> api::ColorSpace
 pub fn api::Plan::input_colorants(&self) -> core::option::Option<&api::NamedColorList>
 pub fn api::Plan::input_format(&self) -> api::Format
 pub fn api::Plan::intent(&self) -> core::option::Option<api::Intent>
-pub fn api::Plan::multiprofile_with_options(&[&api::Profile], api::Format, api::Format, &api::PlanOptions<'_>) -> api::Result<Self>
+pub fn api::Plan::multiprofile_with_options(&[&api::Profile], api::Format, api::Format, &api::PlanOptions) -> api::Result<Self>
+pub fn api::Plan::multiprofile_with_options_with_pulse(&[&api::Profile], api::Format, api::Format, &api::PlanOptions, &dyn how_far::pulse::Pulse) -> api::Result<Self>
 pub fn api::Plan::new(&api::Profile, &api::Profile, api::Format, api::Format) -> api::Result<Self>
 pub fn api::Plan::new_multiprofile(&[&api::Profile], api::Format, api::Format, api::Intent, u32) -> api::Result<Self>
 pub fn api::Plan::new_proofing(&api::Profile, &api::Profile, &api::Profile, api::Format, api::Format, api::Intent, api::Intent, u32) -> api::Result<Self>
 pub fn api::Plan::output_color_space(&self) -> api::ColorSpace
 pub fn api::Plan::output_colorants(&self) -> core::option::Option<&api::NamedColorList>
 pub fn api::Plan::output_format(&self) -> api::Format
-pub fn api::Plan::proofing_with_options(&api::Profile, &api::Profile, &api::Profile, api::Format, api::Format, api::Intent, &api::PlanOptions<'_>) -> api::Result<Self>
+pub fn api::Plan::proofing_with_options(&api::Profile, &api::Profile, &api::Profile, api::Format, api::Format, api::Intent, &api::PlanOptions) -> api::Result<Self>
+pub fn api::Plan::proofing_with_options_with_pulse(&api::Profile, &api::Profile, &api::Profile, api::Format, api::Format, api::Intent, &api::PlanOptions, &dyn how_far::pulse::Pulse) -> api::Result<Self>
 pub fn api::Plan::scratch(&self) -> api::Scratch
 pub fn api::Plan::to_device_link(self, f64) -> api::Result<api::Profile>
 pub fn api::Plan::to_device_link_flags(self, f64, u32) -> api::Result<api::Profile>
 pub fn api::Plan::transform(&self, &[u8], &mut [u8])
 pub fn api::Plan::transform_pixels<I: bytemuck::pod::Pod, O: bytemuck::pod::Pod>(&self, &[I], &mut [O])
 pub fn api::Plan::transform_with_pulse(&self, &[u8], &mut [u8], &dyn how_far::pulse::Pulse) -> api::Result<()>
-pub fn api::Plan::with_options(&api::Profile, &api::Profile, api::Format, api::Format, &api::PlanOptions<'_>) -> api::Result<Self>
-pub struct api::PlanOptions<'a>
-pub const fn api::PlanOptions<'static>::new() -> api::PlanOptions<'static>
-pub const fn api::PlanOptions<'a>::adaptation_state(self, f64) -> api::PlanOptions<'a>
-pub const fn api::PlanOptions<'a>::approximate_float_curves(self, bool) -> api::PlanOptions<'a>
-pub const fn api::PlanOptions<'a>::black_point_compensation(self, bool) -> api::PlanOptions<'a>
-pub const fn api::PlanOptions<'a>::flags(self, u32) -> api::PlanOptions<'a>
-pub const fn api::PlanOptions<'a>::intent(self, api::Intent) -> api::PlanOptions<'a>
-pub const fn api::PlanOptions<'a>::pulse<'b>(self, &'b dyn how_far::pulse::Pulse) -> api::PlanOptions<'b>
+pub fn api::Plan::with_options(&api::Profile, &api::Profile, api::Format, api::Format, &api::PlanOptions) -> api::Result<Self>
+pub fn api::Plan::with_options_with_pulse(&api::Profile, &api::Profile, api::Format, api::Format, &api::PlanOptions, &dyn how_far::pulse::Pulse) -> api::Result<Self>
+pub struct api::PlanOptions
+pub const fn api::PlanOptions::adaptation_state(self, f64) -> api::PlanOptions
+pub const fn api::PlanOptions::approximate_float_curves(self, bool) -> api::PlanOptions
+pub const fn api::PlanOptions::black_point_compensation(self, bool) -> api::PlanOptions
+pub const fn api::PlanOptions::flags(self, u32) -> api::PlanOptions
+pub const fn api::PlanOptions::intent(self, api::Intent) -> api::PlanOptions
+pub const fn api::PlanOptions::new() -> api::PlanOptions
 pub struct api::Profile
 pub fn api::Profile::bchsw_abstract(u32, f64, f64, f64, f64, u32, u32) -> api::Result<Self>
 pub fn api::Profile::behavior_mode(&self) -> api::BehaviorMode
@@ -635,7 +639,6 @@ pub api::VideoSignal::video_full_range_flag: u8
 pub const api::D50: types::CiexyY
 pub const api::D50_XYZ: types::CieXyz
 pub const api::D65: types::CiexyY
-pub const api::PULSE_PIXELS: usize
 pub const api::REC709_PRIMARIES: types::CiexyYTriple
 pub fn api::adaptation_state() -> f64
 pub fn api::alarm_codes() -> [u16; 16]
@@ -1050,7 +1053,7 @@ pub type types::Signature = u32
 pub type types::U16Fixed16 = u32
 pub type types::U8Fixed8 = u16
 
-## trait impls (58 types)
+## trait impls (56 types)
 
 &'a api::NamedColorList: IntoIterator
 &'a api::Pipeline: IntoIterator
@@ -1074,9 +1077,7 @@ api::NamedColorIter<'a>: Clone, Debug
 api::NamedColorList: Clone, Debug
 api::Pipeline: Clone, Debug
 api::Plan: Debug
-api::PlanOptions<'_>: Debug, PartialEq
-api::PlanOptions<'a>: Clone, Copy, Default
-api::PlanOptions<'static>: From<api::Intent>
+api::PlanOptions: Clone, Copy, Debug, Default, From<api::Intent>, PartialEq
 api::Profile: Clone, Debug
 api::ProfileClass: Clone, Copy, Debug, Display, Eq, From<u32>, Hash, PartialEq
 api::ProfileFactory: Clone, Copy, Debug
@@ -1113,6 +1114,5 @@ u32: From<api::ColorSpace>, From<api::Format>, From<api::Intent>, From<api::Prof
 
 ## auto traits
 
-47 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+48 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 api::Plan: !Freeze !RefUnwindSafe !UnwindSafe
-api::PlanOptions<'a>: !RefUnwindSafe !UnwindSafe

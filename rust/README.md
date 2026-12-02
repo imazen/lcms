@@ -55,15 +55,16 @@ writes, and link construction return typed errors: `api::Result<T>` is
 `Result<T, At<Error>>`, where [`whereat`](https://docs.rs/whereat)'s `At`
 records where the error started (`err.error().kind()` reads it).
 
-Plan building and transforms take a [`how_far`](https://docs.rs/how-far)
-`Pulse` for cancellation and progress. Builds check it inside the CLUT
-sampling (at most 2.3 ms apart on the slowest measured links, a 222 ms
-proofing build); the `*_with_pulse` transforms check it every 16K pixels
-and report pixels done:
+Plan building takes a [`how_far`](https://docs.rs/how-far) `Pulse` for
+cancellation (no progress reporting), and transforms take a `Pulse` for
+both cancellation and progress. Builds check it inside the CLUT sampling
+(at most 2.3 ms apart on the slowest measured links, a 222 ms proofing
+build); the `*_with_pulse` transforms check it every 16K pixels and
+report pixels done:
 
 ```rust
-let opts = PlanOptions::new().intent(Intent::Perceptual).pulse(&pulse);
-let plan = Plan::with_options(&src, &dst, Format::CMYK_8, Format::RGB_8, &opts)?;
+let opts = PlanOptions::new().intent(Intent::Perceptual);
+let plan = Plan::with_options_with_pulse(&src, &dst, Format::CMYK_8, Format::RGB_8, &opts, &pulse)?;
 plan.transform_with_pulse(&input, &mut output, &pulse)?; // ErrorKind::Cancelled on stop
 ```
 
