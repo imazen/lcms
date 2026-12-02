@@ -522,13 +522,6 @@ impl PixelFormat {
     pub const ARGB_HALF_FLT: PixelFormat = PixelFormat(4472986);
     pub const BGR_HALF_FLT: PixelFormat = PixelFormat(4457498);
     pub const BGRA_HALF_FLT: PixelFormat = PixelFormat(4474010);
-    // Shim-only spellings kept for existing callers (`lcms2-sys` writes `Lab_*`;
-    // C has no `TYPE_RGBA_DBL`).
-    pub const LAB_8: PixelFormat = PixelFormat(f8(PT_LAB, 3));
-    pub const LAB_16: PixelFormat = PixelFormat(f16(PT_LAB, 3));
-    pub const LAB_FLT: PixelFormat = PixelFormat(ff32(PT_LAB, 3));
-    pub const LAB_DBL: PixelFormat = PixelFormat(fdbl(PT_LAB, 3));
-    pub const RGBA_DBL: PixelFormat = PixelFormat(fdble(PT_RGB, 3, 1));
     /// Any packed `cmsFORMAT` — escape hatch.
     pub const fn raw(code: u32) -> PixelFormat {
         PixelFormat(code)
@@ -599,25 +592,6 @@ impl PixelFormat {
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub struct PixelType(pub u32);
 
-const PT_RGB: u32 = 4;
-const PT_LAB: u32 = 10;
-const fn f8(pt: u32, ch: u32) -> u32 {
-    pt << 16 | ch << 3 | 1
-}
-const fn f16(pt: u32, ch: u32) -> u32 {
-    pt << 16 | ch << 3 | 2
-}
-const fn ff32(pt: u32, ch: u32) -> u32 {
-    1 << 22 | pt << 16 | ch << 3 | 4
-}
-// `TYPE_*_DBL`: FLOAT_SH(1) | BYTES_SH(0) — 8-byte doubles (lcms's 0 = 8).
-const fn fdbl(pt: u32, ch: u32) -> u32 {
-    1 << 22 | pt << 16 | ch << 3
-}
-const fn fdble(pt: u32, ch: u32, ex: u32) -> u32 {
-    1 << 22 | pt << 16 | ex << 7 | ch << 3
-}
-
 // -- CIE type aliases --------------------------------------------------------
 
 /// lcms2-crate type aliases — `CIEXYZ`/`CIExyY`/`CIExyYTRIPLE`/`CIELab`/`CIELCh`.
@@ -625,13 +599,8 @@ pub type CIEXYZ = types::CieXyz;
 pub type CIExyY = types::CiexyY;
 /// `CIExyYTRIPLE` — three chromaticities (red, green, blue primaries).
 pub type CIExyYTRIPLE = types::CiexyYTriple;
-/// The former spelling of [`CIExyYTRIPLE`]; it was always an xyY triple.
-#[deprecated(note = "an xyY triple: use CIExyYTRIPLE, the lcms2 crate's name")]
-pub type CIEXYZTRIPLE = types::CiexyYTriple;
 /// `CIELab` — the lcms2 crate's name for a Lab color.
 pub type CIELab = types::CieLab;
-/// The shim's original spelling of [`CIELab`].
-pub type CIELAB = types::CieLab;
 pub type CIELCh = types::CieLCh;
 /// `ProfileID` — the 16-byte profile ID in the header.
 pub type ProfileID = types::ProfileId;
@@ -1948,31 +1917,6 @@ impl<I: Copy + bytemuck::Pod, O: Copy + bytemuck::Pod> Transform<I, O, GlobalCon
             flags,
         )
     }
-
-    /// The same as [`Transform::new_proofing`]; kept for existing callers.
-    #[allow(clippy::too_many_arguments)]
-    #[deprecated(note = "identical to new_proofing")]
-    pub fn new_proofing_flags(
-        input: &Profile,
-        in_format: PixelFormat,
-        output: &Profile,
-        out_format: PixelFormat,
-        proofing: &Profile,
-        intent: Intent,
-        proofing_intent: Intent,
-        flags: Flags,
-    ) -> LCMSResult<Self> {
-        Self::new_proofing(
-            input,
-            in_format,
-            output,
-            out_format,
-            proofing,
-            intent,
-            proofing_intent,
-            flags,
-        )
-    }
 }
 
 impl<I: Copy + bytemuck::Pod, O: Copy + bytemuck::Pod, C: sealed::Context>
@@ -2271,7 +2215,7 @@ pub trait CIEXYZExt: Sized {
         illuminant: &CIEXYZ,
     ) -> Option<CIEXYZ>;
     /// `cmsXYZ2Lab`.
-    fn to_lab(&self, white_point: &CIEXYZ) -> CIELAB;
+    fn to_lab(&self, white_point: &CIEXYZ) -> CIELab;
     /// `cmsXYZ2Encoded` — decode an ICC-encoded XYZ.
     fn from_encoded(icc: &[u16; 3]) -> Self;
 }
@@ -2279,7 +2223,7 @@ impl CIEXYZExt for CIEXYZ {
     fn adapt_to_illuminant(&self, swp: &CIEXYZ, ill: &CIEXYZ) -> Option<CIEXYZ> {
         crate::wtpnt::adapt_to_illuminant(swp, ill, self)
     }
-    fn to_lab(&self, white_point: &CIEXYZ) -> CIELAB {
+    fn to_lab(&self, white_point: &CIEXYZ) -> CIELab {
         crate::pcs::xyz2lab(Some(white_point), self)
     }
     fn from_encoded(icc: &[u16; 3]) -> Self {
@@ -2302,15 +2246,15 @@ impl CIExzYExt for CIExyY {
 /// `CIELabExt` — the delta-E family + encoded/convert + desaturate.
 pub trait CIELabExt: Sized {
     /// `cmsCIE2000DeltaE`
-    fn cie2000_delta_e(&self, other: &CIELAB, kl: f64, kc: f64, kh: f64) -> f64;
+    fn cie2000_delta_e(&self, other: &CIELab, kl: f64, kc: f64, kh: f64) -> f64;
     /// `cmsCIE94DeltaE`
-    fn cie94_delta_e(&self, other: &CIELAB) -> f64;
+    fn cie94_delta_e(&self, other: &CIELab) -> f64;
     /// `cmsCMCdeltaE`
-    fn cmc_delta_e(&self, other: &CIELAB, l: f64, c: f64) -> f64;
+    fn cmc_delta_e(&self, other: &CIELab, l: f64, c: f64) -> f64;
     /// `cmsBFDdeltaE`
-    fn bfd_delta_e(&self, other: &CIELAB) -> f64;
+    fn bfd_delta_e(&self, other: &CIELab) -> f64;
     /// `cmsDeltaE`
-    fn delta_e(&self, other: &CIELAB) -> f64;
+    fn delta_e(&self, other: &CIELab) -> f64;
     /// `cmsDesaturateLab`
     fn desaturate(&mut self, amax: f64, amin: f64, bmax: f64, bmin: f64) -> bool;
     /// `cmsFloat2LabEncoded` — ICC-encoded Lab.
@@ -2324,20 +2268,20 @@ pub trait CIELabExt: Sized {
     /// `cmsLab2XYZ` — white point is D50-relative.
     fn to_xyz(&self, white_point: &CIEXYZ) -> CIEXYZ;
 }
-impl CIELabExt for CIELAB {
-    fn cie2000_delta_e(&self, o: &CIELAB, kl: f64, kc: f64, kh: f64) -> f64 {
+impl CIELabExt for CIELab {
+    fn cie2000_delta_e(&self, o: &CIELab, kl: f64, kc: f64, kh: f64) -> f64 {
         crate::pcs::cie2000_delta_e(self, o, kl, kc, kh)
     }
-    fn cie94_delta_e(&self, o: &CIELAB) -> f64 {
+    fn cie94_delta_e(&self, o: &CIELab) -> f64 {
         crate::pcs::cie94_delta_e(self, o)
     }
-    fn cmc_delta_e(&self, o: &CIELAB, l: f64, c: f64) -> f64 {
+    fn cmc_delta_e(&self, o: &CIELab, l: f64, c: f64) -> f64 {
         crate::pcs::cmc_delta_e(self, o, l, c)
     }
-    fn bfd_delta_e(&self, o: &CIELAB) -> f64 {
+    fn bfd_delta_e(&self, o: &CIELab) -> f64 {
         crate::pcs::bfd_delta_e(self, o)
     }
-    fn delta_e(&self, o: &CIELAB) -> f64 {
+    fn delta_e(&self, o: &CIELab) -> f64 {
         crate::pcs::delta_e(self, o)
     }
     fn desaturate(&mut self, amax: f64, amin: f64, bmax: f64, bmin: f64) -> bool {

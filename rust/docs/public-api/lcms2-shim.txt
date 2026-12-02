@@ -1,7 +1,7 @@
 f32: lcms2::FloatOrU16
 f64: lcms2::FloatOrU16
 lcms2::AllowCache: Clone, Copy, Debug, Default, Eq, PartialEq, lcms2::CacheFlag
-lcms2::CIELAB: lcms2::CIELabExt
+lcms2::CIELab: lcms2::CIELabExt
 lcms2::CIExyY: lcms2::CIExzYExt
 lcms2::CIEXYZ: lcms2::CIEXYZExt
 lcms2::ColorimetricIntentImageState: Clone, Copy, Debug, Eq, Hash, PartialEq
@@ -181,14 +181,10 @@ pub const lcms2::PixelFormat::KYMC9_16: lcms2::PixelFormat
 pub const lcms2::PixelFormat::KYMC9_16_SE: lcms2::PixelFormat
 pub const lcms2::PixelFormat::KYMC9_8: lcms2::PixelFormat
 pub const lcms2::PixelFormat::Lab_16: lcms2::PixelFormat
-pub const lcms2::PixelFormat::LAB_16: lcms2::PixelFormat
 pub const lcms2::PixelFormat::Lab_8: lcms2::PixelFormat
-pub const lcms2::PixelFormat::LAB_8: lcms2::PixelFormat
 pub const lcms2::PixelFormat::LabA_FLT: lcms2::PixelFormat
 pub const lcms2::PixelFormat::Lab_DBL: lcms2::PixelFormat
-pub const lcms2::PixelFormat::LAB_DBL: lcms2::PixelFormat
 pub const lcms2::PixelFormat::Lab_FLT: lcms2::PixelFormat
-pub const lcms2::PixelFormat::LAB_FLT: lcms2::PixelFormat
 pub const lcms2::PixelFormat::LabV2_16: lcms2::PixelFormat
 pub const lcms2::PixelFormat::LabV2_8: lcms2::PixelFormat
 pub const lcms2::PixelFormat::NAMED_COLOR_INDEX: lcms2::PixelFormat
@@ -202,7 +198,6 @@ pub const lcms2::PixelFormat::RGBA_16_PLANAR: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGBA_16_SE: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGBA_8: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGBA_8_PLANAR: lcms2::PixelFormat
-pub const lcms2::PixelFormat::RGBA_DBL: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGBA_FLT: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGBA_HALF_FLT: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGB_DBL: lcms2::PixelFormat
@@ -237,11 +232,11 @@ pub fn gamma::ToneCurve::to_owned(&self) -> lcms2::ToneCurve
 pub fn lcms2::CIECAM02::forward(&mut self, &lcms2::CIEXYZ) -> lcms2::JCh
 pub fn lcms2::CIECAM02::new(lcms2::ViewingConditions) -> lcms2::LCMSResult<Self>
 pub fn lcms2::CIECAM02::reverse(&mut self, &lcms2::JCh) -> lcms2::CIEXYZ
-pub fn lcms2::CIELabExt::bfd_delta_e(&self, &lcms2::CIELAB) -> f64
-pub fn lcms2::CIELabExt::cie2000_delta_e(&self, &lcms2::CIELAB, f64, f64, f64) -> f64
-pub fn lcms2::CIELabExt::cie94_delta_e(&self, &lcms2::CIELAB) -> f64
-pub fn lcms2::CIELabExt::cmc_delta_e(&self, &lcms2::CIELAB, f64, f64) -> f64
-pub fn lcms2::CIELabExt::delta_e(&self, &lcms2::CIELAB) -> f64
+pub fn lcms2::CIELabExt::bfd_delta_e(&self, &lcms2::CIELab) -> f64
+pub fn lcms2::CIELabExt::cie2000_delta_e(&self, &lcms2::CIELab, f64, f64, f64) -> f64
+pub fn lcms2::CIELabExt::cie94_delta_e(&self, &lcms2::CIELab) -> f64
+pub fn lcms2::CIELabExt::cmc_delta_e(&self, &lcms2::CIELab, f64, f64) -> f64
+pub fn lcms2::CIELabExt::delta_e(&self, &lcms2::CIELab) -> f64
 pub fn lcms2::CIELabExt::desaturate(&mut self, f64, f64, f64, f64) -> bool
 pub fn lcms2::CIELabExt::encoded(&self) -> [u16; 3]
 pub fn lcms2::CIELabExt::encoded_v2(&self) -> [u16; 3]
@@ -250,7 +245,7 @@ pub fn lcms2::CIELabExt::from_encoded_v2(&[u16; 3]) -> Self
 pub fn lcms2::CIELabExt::to_xyz(&self, &lcms2::CIEXYZ) -> lcms2::CIEXYZ
 pub fn lcms2::CIEXYZExt::adapt_to_illuminant(&self, &lcms2::CIEXYZ, &lcms2::CIEXYZ) -> core::option::Option<lcms2::CIEXYZ>
 pub fn lcms2::CIEXYZExt::from_encoded(&[u16; 3]) -> Self
-pub fn lcms2::CIEXYZExt::to_lab(&self, &lcms2::CIEXYZ) -> lcms2::CIELAB
+pub fn lcms2::CIEXYZExt::to_lab(&self, &lcms2::CIEXYZ) -> lcms2::CIELab
 pub fn lcms2::CIExzYExt::temp(&self) -> core::option::Option<f64>
 pub fn lcms2::ColorimetricIntentImageState::from_u32(u32) -> core::option::Option<Self>
 pub fn lcms2::ColorimetricIntentImageState::to_u32(self) -> u32
@@ -412,7 +407,6 @@ pub fn lcms2::Transform<I, O, lcms2::GlobalContext, F>::set_global_alarm_codes([
 pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::new_flags<Fl: lcms2::CacheFlag>(&lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::PixelFormat, lcms2::Intent, lcms2::Flags<Fl>) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::new(&lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::PixelFormat, lcms2::Intent) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::new_multiprofile(&[&lcms2::Profile], lcms2::PixelFormat, lcms2::PixelFormat, lcms2::Intent, lcms2::Flags) -> lcms2::LCMSResult<Self>
-pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::new_proofing_flags(&lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::Intent, lcms2::Intent, lcms2::Flags) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::new_proofing(&lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::Intent, lcms2::Intent, lcms2::Flags) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::with_flags(&lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::PixelFormat, lcms2::Intent, lcms2::Flags) -> lcms2::LCMSResult<Self>
 pub fn lcms2::version() -> u32
@@ -652,11 +646,9 @@ pub trait lcms2::CIExzYExt: core::marker::Sized
 pub trait lcms2::ColorSpaceSignatureExt: core::marker::Sized + core::marker::Copy
 pub trait lcms2::FloatOrU16: core::marker::Copy
 pub type lcms2::CIELab = types::CieLab
-pub type lcms2::CIELAB = types::CieLab
 pub type lcms2::CIELCh = types::CieLCh
 pub type lcms2::CIExyYTRIPLE = types::CiexyYTriple
 pub type lcms2::CIExyY = types::CiexyY
-pub type lcms2::CIEXYZTRIPLE = types::CiexyYTriple
 pub type lcms2::CIEXYZ = types::CieXyz
 pub type lcms2::ICCData = tagtypes::IccData
 pub type lcms2::ICCMeasurementConditions = types::IccMeasurementConditions

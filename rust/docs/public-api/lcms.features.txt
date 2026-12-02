@@ -10,10 +10,10 @@
 ## summary
 #
 #   pub modules                                30
-#   pub types (struct/enum/trait/alias)       183
-#   pub consts/statics                        266
+#   pub types (struct/enum/trait/alias)       181
+#   pub consts/statics                        261
 #   free functions                            394
-#   inherent methods                          522
+#   inherent methods                          521
 #   struct fields                             398
 #   enum variants                             352
 #   re-exports                                  3
@@ -38,7 +38,7 @@
 #   intrp                            65
 #   io                               47
 #   io1                              12
-#   lcms2                           625
+#   lcms2                           617
 #   lut                             162
 #   md5                               6
 #   mtrx                             13
@@ -55,7 +55,7 @@
 #   wtpnt                             7
 #   xform                            74
 
-## items (2133 lines)
+## items (2125 lines)
 
 pub mod alpha
 pub fn alpha::get_formatter_alpha(core::option::Option<&context::Context>, u32, u32) -> core::option::Option<alpha::FormatterAlphaFn>
@@ -1138,10 +1138,6 @@ pub const lcms2::PixelFormat::KYMC9_8: lcms2::PixelFormat
 pub const lcms2::PixelFormat::KYMC_16: lcms2::PixelFormat
 pub const lcms2::PixelFormat::KYMC_16_SE: lcms2::PixelFormat
 pub const lcms2::PixelFormat::KYMC_8: lcms2::PixelFormat
-pub const lcms2::PixelFormat::LAB_16: lcms2::PixelFormat
-pub const lcms2::PixelFormat::LAB_8: lcms2::PixelFormat
-pub const lcms2::PixelFormat::LAB_DBL: lcms2::PixelFormat
-pub const lcms2::PixelFormat::LAB_FLT: lcms2::PixelFormat
 pub const lcms2::PixelFormat::LabA_FLT: lcms2::PixelFormat
 pub const lcms2::PixelFormat::LabV2_16: lcms2::PixelFormat
 pub const lcms2::PixelFormat::LabV2_8: lcms2::PixelFormat
@@ -1155,7 +1151,6 @@ pub const lcms2::PixelFormat::RGBA_16_PLANAR: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGBA_16_SE: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGBA_8: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGBA_8_PLANAR: lcms2::PixelFormat
-pub const lcms2::PixelFormat::RGBA_DBL: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGBA_FLT: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGBA_HALF_FLT: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGB_16: lcms2::PixelFormat
@@ -1312,7 +1307,6 @@ pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::new(&lcm
 pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::new_flags<Fl: lcms2::CacheFlag>(&lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::PixelFormat, lcms2::Intent, lcms2::Flags<Fl>) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::new_multiprofile(&[&lcms2::Profile], lcms2::PixelFormat, lcms2::PixelFormat, lcms2::Intent, lcms2::Flags) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::new_proofing(&lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::Intent, lcms2::Intent, lcms2::Flags) -> lcms2::LCMSResult<Self>
-pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::new_proofing_flags(&lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::Intent, lcms2::Intent, lcms2::Flags) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::with_flags(&lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::PixelFormat, lcms2::Intent, lcms2::Flags) -> lcms2::LCMSResult<Self>
 pub struct lcms2::ViewingConditions
 pub lcms2::ViewingConditions::D_value: f64
@@ -1322,11 +1316,11 @@ pub lcms2::ViewingConditions::surround: lcms2::Surround
 pub lcms2::ViewingConditions::whitePoint: lcms2::CIEXYZ
 pub const lcms2::D_CALCULATE: f64
 pub trait lcms2::CIELabExt: core::marker::Sized
-pub fn lcms2::CIELabExt::bfd_delta_e(&self, &lcms2::CIELAB) -> f64
-pub fn lcms2::CIELabExt::cie2000_delta_e(&self, &lcms2::CIELAB, f64, f64, f64) -> f64
-pub fn lcms2::CIELabExt::cie94_delta_e(&self, &lcms2::CIELAB) -> f64
-pub fn lcms2::CIELabExt::cmc_delta_e(&self, &lcms2::CIELAB, f64, f64) -> f64
-pub fn lcms2::CIELabExt::delta_e(&self, &lcms2::CIELAB) -> f64
+pub fn lcms2::CIELabExt::bfd_delta_e(&self, &lcms2::CIELab) -> f64
+pub fn lcms2::CIELabExt::cie2000_delta_e(&self, &lcms2::CIELab, f64, f64, f64) -> f64
+pub fn lcms2::CIELabExt::cie94_delta_e(&self, &lcms2::CIELab) -> f64
+pub fn lcms2::CIELabExt::cmc_delta_e(&self, &lcms2::CIELab, f64, f64) -> f64
+pub fn lcms2::CIELabExt::delta_e(&self, &lcms2::CIELab) -> f64
 pub fn lcms2::CIELabExt::desaturate(&mut self, f64, f64, f64, f64) -> bool
 pub fn lcms2::CIELabExt::encoded(&self) -> [u16; 3]
 pub fn lcms2::CIELabExt::encoded_v2(&self) -> [u16; 3]
@@ -1336,7 +1330,7 @@ pub fn lcms2::CIELabExt::to_xyz(&self, &lcms2::CIEXYZ) -> lcms2::CIEXYZ
 pub trait lcms2::CIEXYZExt: core::marker::Sized
 pub fn lcms2::CIEXYZExt::adapt_to_illuminant(&self, &lcms2::CIEXYZ, &lcms2::CIEXYZ) -> core::option::Option<lcms2::CIEXYZ>
 pub fn lcms2::CIEXYZExt::from_encoded(&[u16; 3]) -> Self
-pub fn lcms2::CIEXYZExt::to_lab(&self, &lcms2::CIEXYZ) -> lcms2::CIELAB
+pub fn lcms2::CIEXYZExt::to_lab(&self, &lcms2::CIEXYZ) -> lcms2::CIELab
 pub trait lcms2::CIExzYExt: core::marker::Sized
 pub fn lcms2::CIExzYExt::temp(&self) -> core::option::Option<f64>
 pub trait lcms2::CacheFlag
@@ -1350,11 +1344,9 @@ pub fn lcms2::XYZ2xyY(&lcms2::CIEXYZ) -> lcms2::CIExyY
 pub fn lcms2::version() -> u32
 pub fn lcms2::white_point_from_temp(f64) -> core::option::Option<lcms2::CIExyY>
 pub fn lcms2::xyY2XYZ(&lcms2::CIExyY) -> lcms2::CIEXYZ
-pub type lcms2::CIELAB = types::CieLab
 pub type lcms2::CIELCh = types::CieLCh
 pub type lcms2::CIELab = types::CieLab
 pub type lcms2::CIEXYZ = types::CieXyz
-pub type lcms2::CIEXYZTRIPLE = types::CiexyYTriple
 pub type lcms2::CIExyY = types::CiexyY
 pub type lcms2::CIExyYTRIPLE = types::CiexyYTriple
 pub type lcms2::ICCData = tagtypes::IccData
@@ -2228,7 +2220,7 @@ io::FileMem: Clone
 io::IoHandler: Clone
 io::IoStream: Clone
 lcms2::AllowCache: Clone, Copy, Debug, Default, Eq, PartialEq, lcms2::CacheFlag
-lcms2::CIELAB: lcms2::CIELabExt
+lcms2::CIELab: lcms2::CIELabExt
 lcms2::CIEXYZ: lcms2::CIEXYZExt
 lcms2::CIExyY: lcms2::CIExzYExt
 lcms2::ColorSpaceSignature: Clone, Copy, Debug, Eq, Hash, PartialEq, lcms2::ColorSpaceSignatureExt

@@ -47,7 +47,7 @@ fn dbl_and_flt_formats_carry_f64_and_f32() {
         &srgb,
         PixelFormat::RGB_8,
         &lab,
-        PixelFormat::LAB_DBL,
+        PixelFormat::Lab_DBL,
         Intent::Perceptual,
     )
     .unwrap();

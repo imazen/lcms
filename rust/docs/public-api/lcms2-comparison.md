@@ -76,11 +76,9 @@ impl of `lcms2` is present except `Drop`, the `foreign-types` traits and
 - `Profile::set_encoded_icc_version` takes `&mut self`; `lcms2` takes
   `&self` because C mutates through the handle.
 
-**Shim-only additions kept for existing callers**
-- `Profile::new_lab2`/`new_lab4` (no context), `PixelFormat::LAB_*` and
-  `RGBA_DBL`, `CIELAB` (also spelled `CIELab`), deprecated `CIEXYZTRIPLE`
-  (an xyY triple; use `CIExyYTRIPLE`) and `Transform::new_proofing_flags`
-  (identical to `new_proofing`), `LcmsError`, `Profile::inner(_mut)`.
+**Shim-only additions**
+- `Profile::new_lab2`/`new_lab4` (no context), `LcmsError`,
+  `Profile::inner(_mut)`.
 
 ## Behavior notes
 

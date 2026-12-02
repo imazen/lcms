@@ -969,7 +969,7 @@ fn lcms2_smoke() {
         &srgb,
         PixelFormat::RGB_8,
         &lab4,
-        PixelFormat::LAB_8,
+        PixelFormat::Lab_8,
         Intent::Perceptual,
     )
     .unwrap();
