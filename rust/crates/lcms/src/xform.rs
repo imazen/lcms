@@ -2769,6 +2769,16 @@ impl TransformPlan {
             }
             match (self.input_format, self.output_format) {
                 (RGB_FLT, RGB_FLT) => {
+                    #[cfg(all(
+                        feature = "math-zen",
+                        not(feature = "math-rust"),
+                        not(feature = "math-libm")
+                    ))]
+                    if crate::math_zen_simd::try_packed_float_matrix_shaper::<3>(
+                        l, input, output, ppl, lines, stride,
+                    ) {
+                        return;
+                    }
                     return packed_float_to_rgb::<3, 3>(
                         l,
                         input,
@@ -2780,6 +2790,16 @@ impl TransformPlan {
                     );
                 }
                 (RGBA_FLT, RGBA_FLT) => {
+                    #[cfg(all(
+                        feature = "math-zen",
+                        not(feature = "math-rust"),
+                        not(feature = "math-libm")
+                    ))]
+                    if crate::math_zen_simd::try_packed_float_matrix_shaper::<4>(
+                        l, input, output, ppl, lines, stride,
+                    ) {
+                        return;
+                    }
                     return packed_float_to_rgb::<4, 4>(
                         l,
                         input,

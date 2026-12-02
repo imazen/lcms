@@ -141,6 +141,12 @@ pub(crate) mod math_zen;
     not(feature = "math-rust"),
     not(feature = "math-libm")
 ))]
+pub(crate) mod math_zen_simd;
+#[cfg(all(
+    feature = "math-zen",
+    not(feature = "math-rust"),
+    not(feature = "math-libm")
+))]
 mod math_zen_tables;
 
 /// Internal bridge for the test-only `lcms-cref` oracle crate so its

@@ -29,7 +29,7 @@ use crate::math_zen_tables::{
     LOG2_POLY1, LOG2_TAB, POW_LOG_LN2HI, POW_LOG_LN2LO, POW_LOG_POLY, POW_LOG_TAB,
 };
 
-const POW_LOG_OFF: u64 = 0x3fe6_9555_0000_0000;
+pub(crate) const POW_LOG_OFF: u64 = 0x3fe6_9555_0000_0000;
 const LOG_OFF: u64 = 0x3fe6_0000_0000_0000;
 const SIGN_BIAS: u32 = 0x800 << 7; // 0x4_0000
 const INF_BITS: u64 = f64::INFINITY.to_bits();
@@ -46,7 +46,7 @@ const SCALE_DOWN_1022: f64 = f64::from_bits(0x0010_0000_0000_0000); // 0x1p-1022
 const DOMAIN_NAN: f64 = f64::from_bits(0xfff8_0000_0000_0000);
 
 #[inline(always)]
-fn top12(x: f64) -> u32 {
+pub(crate) fn top12(x: f64) -> u32 {
     (x.to_bits() >> 52) as u32
 }
 
@@ -200,7 +200,7 @@ fn pow_exp_specialcase(tmp: f64, mut sbits: u64, ki: u64) -> f64 {
 }
 
 #[inline(always)]
-fn pow_exp_inline(x: f64, xtail: f64, sign_bias: u32) -> f64 {
+pub(crate) fn pow_exp_inline(x: f64, xtail: f64, sign_bias: u32) -> f64 {
     let mut abstop = top12(x) & 0x7ff;
     // top12(0x1p-54) = 0x3c9, top12(512.0) = 0x408, top12(1024.0) = 0x409
     if abstop.wrapping_sub(0x3c9) >= 0x408 - 0x3c9 {
