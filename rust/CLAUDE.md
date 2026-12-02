@@ -26,7 +26,10 @@ writable cases, typed refusals and unimplemented semantics in
 2. **The oracle build flags are the contract**: `cc -O2
    -fno-strict-aliasing`. Changing them changes what "bit-exact" means
    (`sincos` merging, `pow` lowering). Bump `STAMP`/comment loudly if flags
-   ever change.
+   ever change. **One exception (2026-12-02, stamp v4):** 32-bit x86 adds
+   `-msse2 -mfpmath=sse`, because C's default x87 math rounds differently
+   from Rust's SSE2 i686 targets (a one-code RGB_FLT difference in
+   `api_c_parity` before the change). x86_64 and other targets are unchanged.
 3. **bit-exact is libm-exact on this platform.** lcms2's transcendentals go
    through the system libm; Rust's f64 methods call the same libm on
    Linux/glibc. Same-box parity is the gate; cross-platform parity is a

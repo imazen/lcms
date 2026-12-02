@@ -47,7 +47,10 @@ fn main() {
     if math_mode == "sys" {
         println!("cargo:rustc-cfg=math_sys");
     }
-    let mut stamp_key = format!("lcms-cref-v3:{math_mode}:");
+    // 32-bit x86 compiles with SSE2 math (below); the target is part of the
+    // key so a cached archive built with other flags is never reused.
+    let target = env::var("TARGET").unwrap_or_default();
+    let mut stamp_key = format!("lcms-cref-v4:{math_mode}:{target}:");
     if submodule_head.exists() {
         println!("cargo:rerun-if-changed={}", submodule_head.display());
         stamp_key.push_str(&fs::read_to_string(&submodule_head).unwrap_or_default());
@@ -106,6 +109,18 @@ fn main() {
         .warnings(false)
         .flag_if_supported("-fno-strict-aliasing") // the half-float union trick
         .out_dir(&out_dir);
+    // On 32-bit x86, C compilers default to x87 math with 80-bit
+    // intermediates, while Rust's i686 targets use SSE2: the oracle would
+    // round differently from the port (seen as one-code differences in
+    // float RGB transforms). Match Rust's float model there. Other targets
+    // keep the -O2 -fno-strict-aliasing contract unchanged.
+    // (MSVC already defaults to SSE2 on x86; flag_if_supported's probe can
+    // fail for a cross target and drop the flags silently, so set them.)
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86")
+        && env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc")
+    {
+        b.flag("-msse2").flag("-mfpmath=sse");
+    }
     b.compile("lcms2cref");
 
     fs::write(&stamp_path, &stamp_key).unwrap();
