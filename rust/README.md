@@ -222,7 +222,9 @@ Ordinary Rust consumers can use the default features. Cargo selects
 `math-libm` for the transcendental math backend. Builds that disable
 default features select one provider explicitly. `math-rust` uses
 `f64` methods, and `math-zen` currently uses the same implementation
-while reserving the feature name for a future provider.
+while reserving the feature name for a future provider. When features
+unify to more than one provider, the opt-in wins: `math-rust`, then
+`math-zen`, then `math-libm`.
 
 Use `little-cms-api` for the C-shaped Rust surface and `lcms2-api`
 for the migration facade. ICC behavior modes are runtime API choices.

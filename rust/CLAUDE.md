@@ -47,7 +47,10 @@ writable cases, typed refusals and unimplemented semantics in
    - **macOS** (`mlu_multi_entry`): upstream's `#if (WCHAR_MAX > 0xFFFF)` in
      cmstypes.c is false under glibc (header not included) and true on
      macOS, so C writes '?' for astral MLU characters there.
-   The port follows x86_64 glibc in both. Windows parity is unverified.
+   The port follows x86_64 glibc in both. Windows x64 (MSVC, 2026-12-02):
+   the CI matrix targets pass; `api_c_parity` is 7/8 because the oracle
+   uses the UCRT math library there (`device_link_bytes_match_c`), so
+   Windows is not a parity platform.
 
 ## Known Bugs
 

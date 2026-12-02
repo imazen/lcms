@@ -1,26 +1,24 @@
 //! Safe wrappers over a compile-time-selectable math provider.
 //!
-//! Three providers, picked by Cargo feature (default `math-sys`):
+//! Three providers, picked by Cargo feature:
 //!
-//! - **`math-sys`** — a tiny `cc`-built C shim whose `cos`/`sin`/`pow`/...
-//!   calls stay PLT calls into the *local* system libm (glibc on GNU,
-//!   Apple libm, MSVCRT, musl). This is the oracle-parity provider: the
-//!   C reference resolves the same symbols on the same box.
-//! - **`math-rust`** — pure `f64` methods (compiler_builtins/fdlibm).
-//!   Deterministic across hosts on a given toolchain, but not oracle-exact.
-//! - **`math-zen`** — reserved for a correctly-rounded `zenmath` impl.
-//!   Selected by feature; no API surface yet.
+//! - **`math-libm`** (default) — the pure-Rust `libm` crate. The same
+//!   results on every host; the C oracle (`lcms-cref`) resolves its math
+//!   calls to this provider too, so parity holds by construction.
+//! - **`math-rust`** — `f64` methods, which call the platform's math
+//!   library. Faster for float transforms, but results follow the host.
+//! - **`math-zen`** — reserved for a correctly-rounded provider; today it
+//!   uses the `math-rust` implementation.
+//!
+//! Features unify across a dependency graph, so several may be on at once:
+//! an explicit opt-in wins over the default, `math-rust` over `math-zen`
+//! over `math-libm`.
 //!
 #![forbid(unsafe_code)]
 
-//! Rust's `f64` intrinsics (`llvm.cos`, `llvm.sin`, `llvm.pow`, ...) can
-//! resolve to `compiler_builtins`/fdlibm in the final binary, which differs
-//! from the system libm by ~1 ULP on some inputs — the shim keeps the
-//! call bound to the same libm the C oracle uses.
-
 // --- provider impls — one `mod imp` per feature -------------------------
 
-#[cfg(all(not(feature = "math-libm"), feature = "math-rust"))]
+#[cfg(feature = "math-rust")]
 #[allow(
     dead_code,
     reason = "the full libm surface lcms2 calls, kept complete so a newly ported call site uses the glibc-exact wrapper instead of std"
@@ -120,7 +118,11 @@ mod imp {
 /// system-libm oracle wherever libm's approximation differs (the
 /// correctly-rounded glibc fns on 2.39+ mostly match; musl/fdlibm and
 /// MSVCRT diverge more).
-#[cfg(all(not(feature = "math-rust"), feature = "math-libm"))]
+#[cfg(all(
+    not(feature = "math-rust"),
+    not(feature = "math-zen"),
+    feature = "math-libm"
+))]
 #[allow(
     dead_code,
     reason = "the full libm surface lcms2 calls, kept complete so a newly ported call site uses the glibc-exact wrapper instead of std"
@@ -215,11 +217,7 @@ mod imp {
     }
 }
 
-#[cfg(all(
-    not(feature = "math-rust"),
-    not(feature = "math-libm"),
-    feature = "math-zen"
-))]
+#[cfg(all(not(feature = "math-rust"), feature = "math-zen"))]
 #[allow(
     dead_code,
     reason = "the full libm surface lcms2 calls, kept complete so a newly ported call site uses the glibc-exact wrapper instead of std"

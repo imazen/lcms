@@ -141,6 +141,7 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: taiki-e/install-action@just
+      - uses: taiki-e/install-action@cargo-hack
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
@@ -154,6 +155,8 @@ jobs:
         run: cargo clippy -p lcms --all-targets --no-default-features --features math-libm -- -D warnings
       - name: Clippy (math-rust only)
         run: cargo clippy -p lcms --all-targets --no-default-features --features math-rust -- -D warnings
+      - name: Feature combinations (a math provider is required)
+        run: cargo hack check -p lcms --feature-powerset --at-least-one-of math-libm,math-rust,math-zen --all-targets
       - name: Docs
         env:
           RUSTDOCFLAGS: -D warnings
