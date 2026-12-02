@@ -8,7 +8,26 @@ apply the implemented specification rules and report unsupported exports.
 See the [Rust quickstart](rust/README.md#quickstart) for a runnable RGB
 to Lab example and the [conformance audit](rust/docs/CONFORMANCE.md)
 for the differences between modes. The core crate forbids unsafe Rust.
-The C ABI and compiled differential oracle live in separate crates.
+The C ABI and compiled differential oracle live in separate crates and
+exist for parity testing.
+
+## C and C++ users
+
+[Little CMS](https://github.com/mm2/Little-CMS) is the authoritative
+implementation, and C and C++ projects should use it. We test this port's
+accuracy against the ICC specification, Little CMS 2.20 and moxcms (the
+[conformance audit](rust/docs/CONFORMANCE.md) lists the gates and their
+limits). The C API in this repository, the `lcms2-ffi` C ABI and the
+`lcms-cref` oracle, exists only for parity testing and is not for
+production use.
+
+We recommend that C and C++ users use the official Little CMS and support
+its development. Its [Fast Float and Multithreaded
+plug-ins](https://www.littlecms.com/plugin/) are GPL3, with commercial
+licences for closed-source products, and the vendor reports roughly ×8 to
+×12 throughput for the multithreaded plug-in.
+[LittleCMS PRO](https://www.littlecms.com/color-engine/) is the commercial
+edition, with new features and direct support.
 
 ## Status
 
@@ -33,6 +52,8 @@ Use the recorded benchmark commands below to measure your target.
 | 32-bit float CLUT | ~6.7 MPix/s | ~6.4 MPix/s | ~1.05× |
 
 The 32-bit float paths sit at ~0.94–1.05× of C — roughly parity.
+The C column is stock Little CMS 2.20, built without its Fast Float or
+Multithreaded plug-ins.
 
 `rust/bench/*.c` are the benchmark sources, linked once against
 `liblcms2_ffi.so` (the Rust build) and once against `liblcms2_c.a` (the oracle

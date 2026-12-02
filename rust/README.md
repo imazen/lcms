@@ -4,7 +4,9 @@ Open ICC profiles and build reusable color transforms with the Rust API.
 The default mode tracks the pinned Little CMS 2.20 implementation.
 `SpecExact` and `SpecDefault` apply the implemented ICC.1 transform and
 export rules. The Rust core forbids unsafe code. The optional C ABI and
-differential test oracle have separate crates.
+differential test oracle have separate crates. They exist for parity testing
+and are not for production use; C and C++ projects should use
+[Little CMS](https://github.com/mm2/Little-CMS) itself.
 
 ## Quickstart
 

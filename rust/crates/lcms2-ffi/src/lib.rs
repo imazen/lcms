@@ -1,5 +1,7 @@
-//! `lcms2-ffi` — C-compatible drop-in replacement for Little-CMS 2 backed by
-//! the pure-Rust `lcms` port. Opaque `cmsHPROFILE`/`cmsHTRANSFORM` handles are
+//! `lcms2-ffi` — the Little CMS 2 C ABI backed by the pure-Rust `lcms` port,
+//! for parity testing (the upstream testbed and the benchmarks) only. It is not
+//! for production use: C and C++ projects should use Little CMS itself
+//! (<https://github.com/mm2/Little-CMS>). Opaque `cmsHPROFILE`/`cmsHTRANSFORM` handles are
 //! `Box<IccProfile>`/`Box<Transform>` behind `*mut c_void`.
 //!
 //! # Threading

@@ -4,7 +4,8 @@ version = "0.1.0"
 edition = "2024"
 rust-version.workspace = true
 license = "AGPL-3.0-only OR LicenseRef-Imazen-Commercial"
-description = "C-compatible drop-in replacement for Little-CMS 2 (lcms2) backed by the pure-Rust port"
+description = "Parity-testing C ABI for the Rust Little CMS port; not for production use (use Little CMS itself)"
+publish = false
 
 [lib]
 crate-type = ["cdylib", "rlib"]

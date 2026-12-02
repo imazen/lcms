@@ -476,11 +476,17 @@ A disagreement is settled against the specification text:
   iccDEV's exclusion list for links contains (`CIccProfile::CheckTagExclusion`).
   ICC.1:2022 8.6 only says a link is not required to have one.
 - "Empty tag" warns on the zero-record mluc placeholders that 10.19 itself
-  recommends, and language code 0x0000 is called malformed, where 10.1 makes
-  0 the "unknown" value of enumerated fields.
+  recommends.
 - iccDEV expects mluc descriptions inside 'pseq' to start on 4-byte
   boundaries; Table 70 places the descriptions back to back. The
   SpecExact CMYK-to-sRGB profiles above exercise this disagreement.
 
-Upstream reports to iccDEV would be posts outside the imazen/lilith orgs and
-need the owner's approval.
+iccDEV also calls language code 0x0000 malformed. No clause found so far
+permits 0 as an mluc language code, so this is not counted as a
+disagreement.
+
+The one-entry 'pseq', the 'B2A0' lut16 input tables and the "Empty tag"
+placeholders are reported upstream as iccDEV issue #3128, with profiles
+written by Little CMS 2.20. The 'wtpt' exclusion and the 'pseq' alignment
+are not filed: Annex G does not settle the first, and the second has not
+been checked against a minimal profile.
