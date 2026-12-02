@@ -571,8 +571,12 @@ macro_rules! int_array_handler {
             size_of_tag: u32,
         ) -> Option<TagObject> {
             *n_items = 0;
+            let remaining = io.reported_size.saturating_sub(io.tell());
+            if size_of_tag > remaining {
+                return None;
+            }
             let n = size_of_tag / std::mem::size_of::<$elem>() as u32;
-            let mut arr = vec![0 as $elem; n as usize];
+            let mut arr = bytemuck::try_zeroed_vec::<$elem>(n as usize).ok()?;
             let rd: fn(&mut IoHandler, &mut $elem) -> bool = $rd;
             for v in &mut arr {
                 if !rd(io, v) {
@@ -630,8 +634,12 @@ fn type_s15_fixed16_read(
     size_of_tag: u32,
 ) -> Option<TagObject> {
     *n_items = 0;
+    let remaining = io.reported_size.saturating_sub(io.tell());
+    if size_of_tag > remaining {
+        return None;
+    }
     let n = size_of_tag / 4;
-    let mut arr = vec![0.0f64; n as usize];
+    let mut arr = bytemuck::try_zeroed_vec::<f64>(n as usize).ok()?;
     for v in &mut arr {
         if !io::read_15_fixed16(io, v) {
             return None;
@@ -666,8 +674,12 @@ fn type_u16_fixed16_read(
     size_of_tag: u32,
 ) -> Option<TagObject> {
     *n_items = 0;
+    let remaining = io.reported_size.saturating_sub(io.tell());
+    if size_of_tag > remaining {
+        return None;
+    }
     let n = size_of_tag / 4;
-    let mut arr = vec![0.0f64; n as usize];
+    let mut arr = bytemuck::try_zeroed_vec::<f64>(n as usize).ok()?;
     for v in &mut arr {
         let mut raw = 0u32;
         if !io::read_u32(io, &mut raw) {
@@ -731,7 +743,11 @@ fn type_text_read(
     if size_of_tag == u32::MAX {
         return None;
     }
-    let mut text = vec![0u8; size_of_tag as usize + 1];
+    let remaining = io.reported_size.saturating_sub(io.tell());
+    if size_of_tag > remaining {
+        return None;
+    }
+    let mut text = bytemuck::try_zeroed_vec::<u8>(size_of_tag as usize + 1).ok()?;
     if io.read(&mut text, 1, size_of_tag) != size_of_tag {
         return None;
     }
@@ -791,7 +807,11 @@ fn type_data_read(
     if !io::read_u32(io, &mut flag) {
         return None;
     }
-    let mut data = vec![0u8; len as usize];
+    let remaining = io.reported_size.saturating_sub(io.tell());
+    if len > remaining {
+        return None;
+    }
+    let mut data = bytemuck::try_zeroed_vec::<u8>(len as usize).ok()?;
     if io.read(&mut data, 1, len) != len {
         return None;
     }
@@ -1397,10 +1417,21 @@ fn type_mlu_read(
         return None;
     }
 
+    if count > 0 {
+        let remaining_tag = size_of_tag.checked_sub(8)?;
+        let dir_bytes = count.checked_mul(12)?;
+        let remaining_io = io.reported_size.saturating_sub(io.tell());
+        if dir_bytes > remaining_tag || dir_bytes > remaining_io {
+            return None;
+        }
+    }
+
     let mut mlu = crate::named::mlu_alloc(None, count)?;
     mlu.used_entries = count;
 
-    let size_of_header = 12u32.wrapping_mul(count).wrapping_add(8); // + _cmsTagBase
+    let size_of_header = 12u32.checked_mul(count)?.checked_add(8)?; // + _cmsTagBase
+    let header_plus_8 = size_of_header.checked_add(8)?;
+    let tag_end = size_of_tag.checked_add(8)?;
     let mut largest_position = 0u32;
 
     for i in 0..count as usize {
@@ -1419,27 +1450,28 @@ fn type_mlu_read(
         if offset & 1 != 0 {
             return None;
         }
-        if offset < size_of_header + 8 {
+        if offset < header_plus_8 {
             return None;
         }
-        if offset.wrapping_add(len) < len || offset.wrapping_add(len) > size_of_tag + 8 {
+        let end_offset = offset.checked_add(len)?;
+        if end_offset > tag_end {
             return None;
         }
 
-        let begin = offset - size_of_header - 8;
-        mlu.entries[i].len = len.wrapping_mul(2); // utf16 bytes → utf32 bytes
-        mlu.entries[i].str_w = begin.wrapping_mul(2);
+        let begin = offset - header_plus_8;
+        mlu.entries[i].len = len.checked_mul(2)?; // utf16 bytes → utf32 bytes
+        mlu.entries[i].str_w = begin.checked_mul(2)?;
         mlu.entries[i].language = lang;
         mlu.entries[i].country = country;
 
-        let end = begin.wrapping_add(len);
+        let end = begin.checked_add(len)?;
         if end > largest_position {
             largest_position = end;
         }
     }
 
     // Remaining tag = utf16 block → utf32 pool
-    size_of_tag = largest_position.wrapping_mul(2);
+    size_of_tag = largest_position.checked_mul(2)?;
     if size_of_tag != 0 {
         if size_of_tag & 1 != 0 {
             return None;
@@ -1450,7 +1482,7 @@ fn type_mlu_read(
             return None;
         }
         // Pool bytes = size_of_tag; produced wchars fill the head, rest zeros
-        let mut pool = vec![0u8; size_of_tag as usize];
+        let mut pool = bytemuck::try_zeroed_vec::<u8>(size_of_tag as usize).ok()?;
         for (i, &w) in wchars.iter().enumerate() {
             pool[i * 4..i * 4 + 4].copy_from_slice(&w.to_ne_bytes());
         }
@@ -2270,7 +2302,11 @@ fn type_lut8_read(
         return None;
     }
     if n_tab > 0 {
-        let mut temp = vec![0u8; n_tab as usize];
+        let remaining = io.reported_size.saturating_sub(io.tell());
+        if n_tab > remaining {
+            return None;
+        }
+        let mut temp = bytemuck::try_zeroed_vec::<u8>(n_tab as usize).ok()?;
         if io.read(&mut temp, n_tab, 1) != 1 {
             return None;
         }
@@ -2649,6 +2685,22 @@ fn read_clut(io: &mut IoHandler, offset: u32, in_ch: u32, out_ch: u32) -> Option
         if !io::read_u8(io, &mut pad) {
             return None;
         }
+    }
+    let elem_bytes: u64 = match precision {
+        1 => 1,
+        2 => 2,
+        _ => {
+            err::signal_error(None, ERROR_UNKNOWN_EXTENSION, "Unknown precision");
+            return None;
+        }
+    };
+    let mut n_entries = out_ch as u64;
+    for &g in &grid[..(in_ch as usize).min(CMS_MAX_CHANNELS)] {
+        n_entries = n_entries.checked_mul(g as u64)?;
+    }
+    let remaining = io.reported_size.saturating_sub(io.tell()) as u64;
+    if n_entries.checked_mul(elem_bytes)? > remaining {
+        return None;
     }
     let mut clut = stage_alloc_clut16bit_granular(None, &grid, in_ch, out_ch, None)?;
     if let StageData::CLut(d) = &mut clut.data {
@@ -3266,12 +3318,16 @@ fn read_segmented_curve(_s: &TagTypeHandler, io: &mut IoHandler) -> Option<ToneC
                 if !io::read_u32(io, &mut count) {
                     return None;
                 }
+                let remaining = io.reported_size.saturating_sub(io.tell());
+                if (count as u64) * 4 > remaining as u64 {
+                    return None;
+                }
                 // First point is implicit in the last stage — extra slot
-                count += 1;
-                segments[i].n_grid_points = count;
-                let mut pts = vec![0.0f32; count as usize];
+                let total = count.checked_add(1)?;
+                segments[i].n_grid_points = total;
+                let mut pts = bytemuck::try_zeroed_vec::<f32>(total as usize).ok()?;
                 pts[0] = 0.0;
-                for j in 1..count as usize {
+                for j in 1..total as usize {
                     if !io::read_float32(io, &mut pts[j]) {
                         return None;
                     }
@@ -3503,6 +3559,14 @@ fn type_mpe_clut_read(
             return None;
         }
         grid[i] = dims8[i] as u32;
+    }
+    let mut n_entries = out_ch as u64;
+    for &g in &grid[..n_max] {
+        n_entries = n_entries.checked_mul(g as u64)?;
+    }
+    let remaining = io.reported_size.saturating_sub(io.tell()) as u64;
+    if n_entries.checked_mul(4)? > remaining {
+        return None;
     }
     let mut mpe = stage_alloc_clut_float_granular(None, &grid, in_ch as u32, out_ch as u32, None)?;
     if let StageData::CLut(clut) = &mut mpe.data {
@@ -4196,6 +4260,12 @@ fn type_dictionary_read(
             ERROR_UNKNOWN_EXTENSION,
             "Unknown record length in dictionary",
         );
+        return None;
+    }
+
+    let remaining_io = io.reported_size.saturating_sub(io.tell());
+    let dir_bytes = (count as u64).checked_mul(length as u64)?;
+    if dir_bytes > signed_size as u64 || dir_bytes > remaining_io as u64 {
         return None;
     }
 

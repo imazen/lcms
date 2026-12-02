@@ -320,7 +320,7 @@ pub fn detect_destination_black_point(
         in_ramp[l] = lab.L;
         out_ramp[l] = dl;
     }
-    for l in (0..255).rev() {
+    for l in (1..255).rev() {
         out_ramp[l] = out_ramp[l].min(out_ramp[l + 1]);
     }
     if !(out_ramp[0] < out_ramp[255]) {

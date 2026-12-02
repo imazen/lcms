@@ -3122,23 +3122,66 @@ fn seed_cache(t: &mut Transform, flags: u32) {
 pub fn dbg_detect_rgb_profile_gamma(icc: &mut IccProfile, threshold: f64) -> f64 {
     detect_rgb_profile_gamma(icc, threshold)
 }
+/// `cmsDetectRGBProfileGamma` — measure Y-curve gamma of an RGB profile.
 fn detect_rgb_profile_gamma(icc: &mut IccProfile, threshold: f64) -> f64 {
-    use crate::signatures::tag as tg;
-    use crate::tagtypes::TagObject;
-    let mut sum = 0.0;
-    let mut n = 0usize;
-    for sig in [tg::SigRedTRCTag, tg::SigGreenTRCTag, tg::SigBlueTRCTag] {
-        if let Some(TagObject::Curve(c)) | Some(TagObject::ParametricCurve(c)) =
-            crate::profile::cms_read_tag(icc, sig)
-        {
-            let e = crate::gamma::estimate_gamma(c, threshold);
-            if e > 0.0 {
-                sum += e;
-                n += 1;
-            }
-        }
+    use crate::signatures::colorspace as cs;
+    use crate::signatures::profileclass as pclass;
+    if icc.color_space != cs::SigRgbData {
+        return -1.0;
     }
-    if n == 0 { 0.0 } else { sum / n as f64 }
+    let cl = icc.device_class;
+    if cl != pclass::SigInputClass
+        && cl != pclass::SigDisplayClass
+        && cl != pclass::SigOutputClass
+        && cl != pclass::SigColorSpaceClass
+    {
+        return -1.0;
+    }
+    let Some(h_xyz) = crate::virt::create_xyz_profile(icc.ctx.clone()) else {
+        return -1.0;
+    };
+    const TYPE_RGB_16: u32 = (4 << 16) | (3 << 3) | 2;
+    const TYPE_XYZ_DBL: u32 = (1 << 22) | (crate::types::PT_XYZ << 16) | (3 << 3);
+    let mut profs = [Box::new(icc.clone()), h_xyz];
+    let mut bpc = [false, false];
+    let Some(mut xf) = create_extended_transform(
+        icc.ctx.clone(),
+        &mut profs,
+        &mut bpc,
+        &[
+            crate::types::INTENT_RELATIVE_COLORIMETRIC,
+            crate::types::INTENT_RELATIVE_COLORIMETRIC,
+        ],
+        &[1.0, 1.0],
+        None,
+        0,
+        TYPE_RGB_16,
+        TYPE_XYZ_DBL,
+        FLAGS_NOOPTIMIZE,
+    ) else {
+        return -1.0;
+    };
+    let mut rgb = [0u16; 256 * 3];
+    for i in 0..256 {
+        let v = crate::pack::f8to16(i as u8);
+        rgb[i * 3] = v;
+        rgb[i * 3 + 1] = v;
+        rgb[i * 3 + 2] = v;
+    }
+    let mut xyz = [0f64; 256 * 3];
+    xf.do_transform(
+        bytemuck::cast_slice(&rgb),
+        bytemuck::cast_slice_mut(&mut xyz),
+        256,
+    );
+    let mut y_norm = [0f32; 256];
+    for i in 0..256 {
+        y_norm[i] = xyz[i * 3 + 1] as f32;
+    }
+    let Some(y_curve) = crate::gamma::build_tabulated_tone_curve_float(None, &y_norm) else {
+        return -1.0;
+    };
+    crate::gamma::estimate_gamma(&y_curve, threshold)
 }
 
 /// `cmsCreateExtendedTransform` — link + colorspace checks + alloc

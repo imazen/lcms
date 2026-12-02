@@ -312,18 +312,12 @@ pub(crate) fn fast_identity16(input: &[u16], output: &mut [u16], _d: &OptData) -
     true
 }
 
-/// `AllCurvesAreLinear` — every curve maps x→x exactly
+/// `AllCurvesAreLinear` — every curve is linear within `cmsIsToneCurveLinear`
 fn all_curves_are_linear(stage: &Stage) -> bool {
     let StageData::ToneCurves(curves) = &stage.data else {
         return false;
     };
-    curves.iter().all(|c| {
-        let n = c.table16.len();
-        (0..n).all(|i| {
-            let expected = (i as f64 * 65535.0 / (n - 1).max(1) as f64).round() as i64;
-            (c.table16[i] as i64 - expected).abs() <= 0
-        })
-    })
+    curves.iter().all(crate::gamma::is_tone_curve_linear)
 }
 
 fn optimize_by_joining_curves(

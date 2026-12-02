@@ -48,10 +48,13 @@ pub struct Mlu {
 pub fn mlu_alloc(_ctx: Option<&Context>, n_items: u32) -> Option<Mlu> {
     // nItems should be positive if given
     let n_items = if n_items == 0 { 2 } else { n_items };
+    let mut entries = Vec::new();
+    entries.try_reserve_exact(n_items as usize).ok()?;
+    entries.resize(n_items as usize, MluEntry::default());
     Some(Mlu {
         allocated_entries: n_items,
         used_entries: 0,
-        entries: vec![MluEntry::default(); n_items as usize],
+        entries,
         pool: Vec::new(),
         pool_used: 0,
     })
@@ -62,9 +65,13 @@ fn grow_mlu_pool(mlu: &mut Mlu) -> bool {
     let size = if mlu.pool.is_empty() {
         256usize
     } else {
-        mlu.pool.len() * 2
+        mlu.pool.len().saturating_mul(2)
     };
-    if size < mlu.pool.len() {
+    if size <= mlu.pool.len() {
+        return false;
+    }
+    let additional = size - mlu.pool.len();
+    if mlu.pool.try_reserve_exact(additional).is_err() {
         return false;
     }
     mlu.pool.resize(size, 0);
@@ -78,6 +85,10 @@ fn grow_mlu_table(mlu: &mut Mlu) -> bool {
         return false;
     }
     if allocated.wrapping_mul(16) / 16 != allocated {
+        return false;
+    }
+    let additional = (allocated - mlu.allocated_entries) as usize;
+    if mlu.entries.try_reserve_exact(additional).is_err() {
         return false;
     }
     mlu.entries.resize(allocated as usize, MluEntry::default());
