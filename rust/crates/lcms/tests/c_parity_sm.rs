@@ -26,6 +26,9 @@ const PROFILES: &[&str] = &[
     "nullcms2.icc",
     "bchslcms2.icc",
     "brightness.icc",
+    // An input-only profile: C's BlackPointAsDarkerColorant rejects intents
+    // it can't use as input (the port once returned a zero black point).
+    "../reference/lcms2/testbed/test3.icc",
 ];
 
 fn path(name: &str) -> String {

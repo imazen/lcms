@@ -166,6 +166,11 @@ fn black_point_using_perceptual_black(icc: &mut IccProfile) -> Option<CieXyz> {
 
 /// `BlackPointAsDarkerColorant` — the ink-space black endpoint through the transform
 fn black_point_as_darker_colorant(icc: &mut IccProfile, intent: u32) -> Option<CieXyz> {
+    // C: a profile that can't be used as input in this intent has no black
+    // point (FALSE, zero XYZ).
+    if !crate::io1::is_intent_supported(icc, intent, crate::io1::LCMS_USED_AS_INPUT) {
+        return None;
+    }
     let fmt = formatter_for_colorspace(icc, 2, false);
     let space = icc.color_space;
     let (_, black, n_ch) = crate::pcs::end_points_by_space(space)?;
