@@ -4,6 +4,14 @@
 
 ### QUEUED BREAKING CHANGES
 
+## [0.1.0] - 2026-12-02
+
+First release: a safe-Rust port of Little CMS 2.20 that reproduces its
+output bit for bit by default (`lcms::api`), with opt-in ICC.1
+specification modes, `how-far` cancellation, `whereat` error traces, and
+an `lcms2`-crate migration layer (`lcms2-api`). The entries below record
+changes made while preparing it.
+
 ### Added
 
 - Cancellation and progress for `lcms::api` through `how-far`: `Plan::with_options_with_pulse`, `multiprofile_with_options_with_pulse` and `proofing_with_options_with_pulse` stop plan building from inside CLUT sampling and between optimizer stages (at most 2.3 ms between checks on the slowest measured links), and `transform_with_pulse` / `apply_with_pulse` / `apply_strided_with_pulse` / `apply_par_with_pulse` check every 16K pixels (planar formats included) and report pixels done. `Plan::proofing_with_options` joins the options-taking constructors; `lcms::api` re-exports `how_far::AsStopReason` and `whereat::ResultAtExt`. (5ed3d5cc, 1d93a612)
@@ -35,6 +43,7 @@
 
 ### Fixed
 
+- Math providers combine when Cargo features unify: enabling `math-rust` next to the default `math-libm` failed to compile (no provider selected). An opt-in now wins: `math-rust`, then `math-zen`, then `math-libm`. (2ebbc38c)
 - `detect_black_point` returns no black point for intents a profile can't use as input, as C does (was a zero XYZ). (0737bfa5)
 - Parity C ABI: `cmsCreateProofingTransform` builds a plain transform without the proofing flags and applies BPC to the first two profiles only, as C does. (4e2ff8ef)
 
