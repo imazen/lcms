@@ -6,7 +6,7 @@
 
 ## [0.1.0] - 2026-12-02
 
-First release: a safe-Rust port of Little CMS 2.20 that reproduces its
+First release, licensed MIT OR Apache-2.0: a safe-Rust port of Little CMS 2.20 that reproduces its
 output bit for bit by default (`lcms::api`), with opt-in ICC.1
 specification modes, `how-far` cancellation, `whereat` error traces, and
 an `lcms2`-crate migration layer (`lcms2-api`). The entries below record
@@ -49,6 +49,7 @@ changes made while preparing it.
 
 - `lcms2-api` shim: `Profile::read_tag` and `info` read v2 `desc` and `text` tags (were `Tag::None`/`None` on v2 profiles), and `Profile::new_device_link` honors its flags (was always 16-bit). (1d93a612)
 - The crate package includes Little CMS's MIT copyright notice (`LICENSE-LCMS2-MIT`). (8df98f9a)
+- License: MIT OR Apache-2.0 (was AGPL-3.0 or commercial). (2c24eca1)
 
 - `lcms2-api` shim transforms now honor black-point compensation, use the global adaptation state (was 3.0) and build C's proofing layout; opened profiles save and hash as the lcms2 crate does instead of re-encoding every tag. (25393b12)
 
