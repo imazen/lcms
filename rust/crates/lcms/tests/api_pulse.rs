@@ -186,12 +186,20 @@ fn transform_stops_at_a_chunk_boundary() {
 /// A named plan build that takes the pulse to check.
 type Build = (&'static str, Box<dyn Fn(&dyn Pulse) -> Result<Plan>>);
 
+/// Profiles open before the timed builds, so parsing doesn't count as a
+/// stretch without checks.
 fn slow_builds() -> Vec<Build> {
+    let (cmyk1, cmyk2, rgb) = (
+        testbed("test1.icc"),
+        testbed("test2.icc"),
+        testbed("test5.icc"),
+    );
+    let (a, b) = (cmyk1, cmyk2.clone());
+    let cmyk = cmyk2;
     vec![
         (
             "CMYK->CMYK black-preserving K-plane",
-            Box::new(|p: &dyn Pulse| {
-                let (a, b) = (testbed("test1.icc"), testbed("test2.icc"));
+            Box::new(move |p: &dyn Pulse| {
                 Plan::with_options(
                     &a,
                     &b,
@@ -205,8 +213,7 @@ fn slow_builds() -> Vec<Build> {
         ),
         (
             "RGB->sRGB proofing on CMYK with gamut check",
-            Box::new(|p: &dyn Pulse| {
-                let (rgb, cmyk) = (testbed("test5.icc"), testbed("test2.icc"));
+            Box::new(move |p: &dyn Pulse| {
                 Plan::proofing_with_options(
                     &rgb,
                     &Profile::srgb(),
@@ -233,11 +240,14 @@ fn max_gap(start: Instant, times: &[Instant], end: Instant) -> Duration {
     all.windows(2).map(|w| w[1] - w[0]).max().unwrap()
 }
 
-/// 20 ms is the cancellation target; unoptimized builds run the sampling
-/// many times slower, so the test build allows 10x.
-fn latency_bound() -> Duration {
+/// 20 ms is the cancellation target for optimized builds. Unoptimized
+/// builds run 10-100x slower depending on the target, so there the bound is
+/// relative: no stretch may exceed 5% of the build. Measured debug gaps are
+/// 1.6-2.7% of the build; the missing curve-inversion check found during
+/// development was 8.5% (19 of 222 ms).
+fn latency_bound(total: Duration) -> Duration {
     if cfg!(debug_assertions) {
-        Duration::from_millis(200)
+        total / 20
     } else {
         Duration::from_millis(20)
     }
@@ -259,10 +269,10 @@ fn plan_building_checks_often_enough() {
             times.len()
         );
         assert!(times.len() > 10, "{name}: sampled without checks");
+        let bound = latency_bound(end - start);
         assert!(
-            gap <= latency_bound(),
-            "{name}: {gap:?} without a check (bound {:?})",
-            latency_bound()
+            gap <= bound,
+            "{name}: {gap:?} without a check (bound {bound:?})"
         );
     }
 }
@@ -274,23 +284,24 @@ fn plan_building_stops_mid_sampling_and_recovers() {
         // promptly and as Cancelled.
         let watch = Watch::new(20);
         let pulse = StopOnly::new(Shared(watch.clone()));
-        let start = Instant::now();
         let err = build(&pulse).expect_err(name);
-        let end = Instant::now();
+        let returned = Instant::now();
         assert_eq!(
             err.error().kind(),
             ErrorKind::Cancelled(StopReason::Cancelled),
             "{name}: {err}"
         );
         let fired = watch.times.lock().unwrap()[20];
-        assert!(
-            end - fired <= latency_bound(),
-            "{name}: returned {:?} after the stop",
-            end - fired
-        );
-        let _ = start;
-        // The scope is gone: the same build with no pulse succeeds.
+        // The scope is gone: the same build with no pulse succeeds. Its
+        // duration sets the unoptimized-build bound.
+        let start = Instant::now();
         build(&NoPulse).unwrap_or_else(|e| panic!("{name} after a cancel: {e}"));
+        let bound = latency_bound(start.elapsed());
+        assert!(
+            returned - fired <= bound,
+            "{name}: returned {:?} after the stop (bound {bound:?})",
+            returned - fired
+        );
     }
 }
 
