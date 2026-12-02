@@ -1,6 +1,7 @@
 # lcms port — common recipes
 #
 # Gates:      test / gate / verify / testbed / conformance / icc-validate
+# lcms2 crate: test-lcms2 / lcms2-api-probe / lcms2-api-tests
 # Benches:    bench / bench-one / c-oracle
 # Coverage:   coverage / coverage-all / coverage-testbed
 # API docs:   api-doc / api-doc-check
@@ -22,9 +23,21 @@ test-math-rust:
 test-default:
     cargo test --workspace --no-default-features --features math-libm
 
-# The lcms2-crate compat gate only.
+# The lcms2-crate compat gates: the lcms2 crate's own tests, and the shim
+# against the C oracle.
 test-lcms2:
-    cargo test -p lcms --features lcms2-api --test lcms2_compat
+    cargo test -p lcms --features lcms2-api --test lcms2_compat --test lcms2_shim_c_parity
+
+# How closely `lcms::lcms2` matches the lcms2 crate's API (name and signature
+# compile probes; docs/public-api/lcms2-comparison.md). Needs cargo-read,
+# nightly cargo-public-api and a C compiler.
+lcms2-api-probe lcms2="6.3.0" sys="4.2.0":
+    python3 tools/lcms2-api-probe/probe.py --lcms2 {{lcms2}} --sys {{sys}} --work target/lcms2-api-probe
+
+# Re-extract the lcms2 crate's #[test] fns into the compat suite, then format.
+lcms2-api-tests lcms2="6.3.0" sys="4.2.0":
+    python3 tools/lcms2-api-probe/probe.py --lcms2 {{lcms2}} --sys {{sys}} --work target/lcms2-api-probe --tests crates/lcms/tests/lcms2_crate/mod.rs
+    cargo fmt -p lcms
 
 # Run one module's parity gate: `just gate pcs`
 gate name:
@@ -160,10 +173,12 @@ coverage-cref:
 # Regenerate the public-API surface snapshots (docs/public-api/).
 api-doc:
     cargo test --manifest-path apidoc/Cargo.toml
+    grep 'lcms2::' docs/public-api/lcms.features.txt | sort -u > docs/public-api/lcms2-shim.txt
 
 # Verify the committed snapshots are current
 api-doc-check:
     ZEN_API_DOC=check cargo test --manifest-path apidoc/Cargo.toml
+    grep 'lcms2::' docs/public-api/lcms.features.txt | sort -u | diff - docs/public-api/lcms2-shim.txt
 
 ## Misc ------------------------------------------------------------------------
 

@@ -132,8 +132,9 @@ error fits the application. [Supported paths and measurements](docs/TRANSFORM-TH
 lcms = { path = "lcms", features = ["lcms2-api"] }
 ```
 
-Change one line — `use lcms2::*` → `use lcms::lcms2::*` — and the same code
-compiles:
+Change one line — `use lcms2::*` → `use lcms::lcms2::*` — and code written
+for `lcms2` 6.3.0 compiles in most cases (563 of its 571 public API items
+exist with the same paths; the rest are C-handle methods):
 
 ```rust
 use lcms::lcms2::*;
@@ -149,17 +150,19 @@ let mut mlu = MLU::new(1);
 mlu.set_text("My profile", Locale::none());
 ```
 
-The official `lcms2` crate's own test suite runs verbatim against this
-shim (`tests/lcms2_crate/` — 15/15, MIT-credited extraction). Every public
-type is `Send` + `Sync`.
+The `lcms2` 6.3.0 crate's own test suite runs against this shim
+(`tests/lcms2_crate/`, 16 of 16, MIT-credited extraction), and
+`tests/lcms2_shim_c_parity.rs` checks its transforms and profile queries
+byte for byte against Little CMS 2.20. Every public type is `Send` + `Sync`.
 
 **Differences to know when migrating:**
 
 - `transform_pixels_uninit` doesn't exist — `forbid(unsafe_code)` can't
   return `&mut [O]` over `MaybeUninit`. Use `transform_pixels` or
   `transform_in_place`.
-- FFI-shaped methods (`as_ptr`/`from_ptr`/`CType`/`Owned`/`Target`) don't
-  exist — there's no raw-handle layer. `Deref` gives the same `Ref` model.
+- FFI-shaped methods (`as_ptr`/`from_ptr`/`CType`/`Owned`/`Target`,
+  `Tag::new`, C plugin and error-callback hooks) don't exist — there's no
+  raw-handle layer. `Deref` gives the same `Ref` model.
 - `Transform` is `Sync` *stronger* than the C crate — `transform_pixels
   (&self)` locks the per-transform pixel cache (`Mutex` inside), so a
   shared `Arc<Transform>` is safe. For lock-free parallelism use
@@ -167,8 +170,9 @@ type is `Send` + `Sync`.
 - `read_tag` returns `Tag<'a>` borrowed from a frozen profile — `&self`,
   zero-cost, `Tag::None` for missing tags (same shape as the crate).
 
-See `docs/public-api/lcms2-comparison.md` for the full surface diff vs
-`lcms2` 6.2.0.
+See `docs/public-api/lcms2-comparison.md` for the measured comparison with
+`lcms2` 6.3.0 and every remaining difference (`just lcms2-api-probe`
+regenerates it).
 
 ### `lcms::*` — the C-parity layer
 

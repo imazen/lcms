@@ -406,6 +406,11 @@ name = "lcms2_compat"
 path = "tests/lcms2_compat.rs"
 required-features = ["lcms2-api"]
 
+[[test]]
+name = "lcms2_shim_c_parity"
+path = "tests/lcms2_shim_c_parity.rs"
+required-features = ["lcms2-api"]
+
 [[example]]
 name = "bisect_lab"
 path = "examples/bisect_lab.rs"

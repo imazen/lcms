@@ -1343,6 +1343,38 @@ impl Pipeline {
         prev
     }
 }
+// `cmsPipelineCat` is public for the C-shaped API and the lcms2 shim
+// (`PipelineRef::cat`), crate-internal otherwise.
+impl Pipeline {
+    /// `cmsPipelineCat` — append dups of l2's stages.
+    #[cfg(any(feature = "little-cms-api", feature = "lcms2-api"))]
+    pub fn cat(&mut self, l2: &Pipeline) -> bool {
+        self.cat_stages(l2)
+    }
+    /// `cmsPipelineCat` — append dups of l2's stages.
+    #[cfg(not(any(feature = "little-cms-api", feature = "lcms2-api")))]
+    pub(crate) fn cat(&mut self, l2: &Pipeline) -> bool {
+        self.cat_stages(l2)
+    }
+    fn cat_stages(&mut self, l2: &Pipeline) -> bool {
+        // If both LUTs are empty, inherit channel counts
+        if self.elements.is_none() && l2.elements.is_none() {
+            self.input_channels = l2.input_channels;
+            self.output_channels = l2.output_channels;
+        }
+        let mut mpe = l2.elements.as_deref();
+        while let Some(s) = mpe {
+            let mut dup = (*s).clone();
+            dup.next = None;
+            if !self.insert_stage(StageLoc::AtEnd, dup) {
+                return false;
+            }
+            mpe = s.next.as_deref();
+        }
+        bless_lut(self)
+    }
+}
+
 parity_impl! {
 impl Pipeline {
     /// `cmsPipelineInsertStage` — `mpe` is consumed into the chain.
@@ -1393,24 +1425,6 @@ impl Pipeline {
         };
         let _ = bless_lut(self);
         unlinked
-    }
-    /// `cmsPipelineCat` — append dups of l2's stages.
-    pub fn cat(&mut self, l2: &Pipeline) -> bool {
-        // If both LUTs are empty, inherit channel counts
-        if self.elements.is_none() && l2.elements.is_none() {
-            self.input_channels = l2.input_channels;
-            self.output_channels = l2.output_channels;
-        }
-        let mut mpe = l2.elements.as_deref();
-        while let Some(s) = mpe {
-            let mut dup = (*s).clone();
-            dup.next = None;
-            if !self.insert_stage(StageLoc::AtEnd, dup) {
-                return false;
-            }
-            mpe = s.next.as_deref();
-        }
-        bless_lut(self)
     }
     /// `cmsPipelineDup`
     pub fn dup(&self) -> Option<Pipeline> {

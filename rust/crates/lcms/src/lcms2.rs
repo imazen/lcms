@@ -1,5 +1,6 @@
-//! `lcms::lcms2` — a drop-in API shim shaped like the `lcms2` crate
-//! (6.x, `kornelski/rust-lcms2`) for easy migrations.
+//! `lcms::lcms2` — an API shim shaped like the `lcms2` crate 6.3.0
+//! (`kornelski/rust-lcms2`) and the `lcms2-sys` types it re-exports, for
+//! easy migrations.
 //!
 //! Swap `use lcms2::...` for `use lcms::lcms2::...` — same constructors,
 //! same typed `transform_pixels(&[I], &mut [O])`, same `Tag<'a>`/`*Ref`
@@ -7,18 +8,16 @@
 //! no C library.
 //!
 //! The `lcms2` crate's own test suite, extracted with MIT credit, lives
-//! in `tests/lcms2_crate/` — it is the compat gate for this shim.
+//! in `tests/lcms2_crate/`; `tests/lcms2_shim_c_parity.rs` checks the
+//! shim's transforms and profile queries against Little CMS 2.20.
 //!
 //! ## Coverage
 //!
-//! The full tag/metadata surface is implemented: `Profile` (constructors +
-//! `read_tag`/`write_tag`/`has_tag`/`remove_tag`/`info`/`icc`/`set_*`),
-//! `Transform<I,O>` (+ `new_multiprofile`/`new_proofing`), `Tag<'a>` (all
-//! 19 variants), `ToneCurve`/`ToneCurveRef`, `MLU`/`MLURef` + `Locale`,
-//! `NamedColorList`, `Pipeline`/`Stage` + `StagesIter`, `Dict`, `CIECAM02`,
-//! the `*Ext` traits (`CIELabExt`/`CIEXYZExt`/`CIExzYExt`/
-//! `ColorSpaceSignatureExt`), `Flags`/`Intent`, the signature enums, and
-//! `GlobalContext`/`ThreadContext` markers.
+//! 563 of the 571 public API items of `lcms2` 6.3.0 (with the `lcms2-sys`
+//! types it re-exports) exist under the same paths, and 126 of 139 checked
+//! function signatures are identical. The rest, and the reasons, are listed
+//! in `docs/public-api/lcms2-comparison.md`; `just lcms2-api-probe`
+//! remeasures.
 //!
 //! ## Threading / `Send` / `Sync`
 //!
@@ -51,11 +50,11 @@
 //!   rows apply in parallel with per-chunk scratch — the old C model
 //!   deep-cloned the whole transform per thread.
 //!
-//! Intentional omissions (documented, not gaps):
-//! * `transform_pixels_uninit` — `forbid(unsafe_code)` can't return
-//!   `&mut [O]` over `MaybeUninit`.
-//! * `as_ptr`/`from_ptr`/`handle` — no raw-handle FFI layer exists in
-//!   a pure-Rust port.
+//! Intentional omissions:
+//! * `transform_pixels_uninit` — returning `&mut [O]` over `MaybeUninit`
+//!   needs `unsafe` here.
+//! * `as_ptr`/`from_ptr`/`Tag::new`/C plugin and callback hooks — no
+//!   raw-handle FFI layer exists in a pure-Rust port.
 //!
 //! ```no_run
 //! use lcms::lcms2::*;
@@ -132,8 +131,57 @@ fn last_or(fallback_id: i32, fallback: &str) -> Error {
 /// `GlobalContext` — the lcms2-crate global-context marker (our `None`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GlobalContext;
-/// `ThreadContext` — the lcms2-crate thread-context marker.
+impl GlobalContext {
+    /// The global context.
+    pub fn new() -> Self {
+        GlobalContext
+    }
+}
+impl AsRef<GlobalContext> for GlobalContext {
+    fn as_ref(&self) -> &Self {
+        self
+    }
+}
+/// `ThreadContext` — the lcms2-crate thread context. Profiles and
+/// transforms made with it carry a copy of its state (adaptation state,
+/// alarm codes) taken when they are created.
 pub struct ThreadContext(pub(crate) crate::context::Context);
+impl Clone for ThreadContext {
+    fn clone(&self) -> Self {
+        ThreadContext(self.0.clone())
+    }
+}
+impl AsRef<ThreadContext> for ThreadContext {
+    fn as_ref(&self) -> &Self {
+        self
+    }
+}
+impl fmt::Debug for ThreadContext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ThreadContext")
+            .field("adaptation_state", &self.adaptation_state())
+            .finish_non_exhaustive()
+    }
+}
+
+mod sealed {
+    /// The lcms2 crate's context bound: `GlobalContext` or `ThreadContext`.
+    pub trait Context {
+        /// The port context a profile or transform made here carries.
+        fn port_context(&self) -> Option<crate::context::Context>;
+    }
+}
+impl sealed::Context for GlobalContext {
+    fn port_context(&self) -> Option<crate::context::Context> {
+        None
+    }
+}
+impl sealed::Context for ThreadContext {
+    fn port_context(&self) -> Option<crate::context::Context> {
+        Some(self.0.clone())
+    }
+}
+
 impl ThreadContext {
     /// `ThreadContext::new` — a fresh context.
     pub fn new() -> Self {
@@ -142,18 +190,42 @@ impl ThreadContext {
     /// `unregister_plugins` — clear plugin state (context-local no-op here;
     /// plugin registries live on the global context).
     pub fn unregister_plugins(&mut self) {}
-    /// `cmsGetContextUserData` — the context's user-data pointer.
-    pub fn user_data(&self) -> *const std::ffi::c_void {
-        std::ptr::null()
+    /// `cmsGetContextUserData` — always null: the port keeps no user data.
+    pub fn user_data(&self) -> *mut std::ffi::c_void {
+        std::ptr::null_mut()
     }
-    /// `supported_intents` — the intent->code map (all intents supported).
-    pub fn supported_intents(&self) -> std::collections::HashMap<Intent, u32> {
-        use std::collections::HashMap;
-        HashMap::from([
-            (Intent::Perceptual, 0u32),
-            (Intent::RelativeColorimetric, 1),
-            (Intent::Saturation, 2),
-            (Intent::AbsoluteColorimetric, 3),
+    /// `cmsGetSupportedIntentsTHR` — the built-in intents and C's
+    /// descriptions of them (`DefaultIntents` in `cmscnvrt.c`).
+    pub fn supported_intents(&self) -> std::collections::HashMap<Intent, &'static std::ffi::CStr> {
+        std::collections::HashMap::from([
+            (Intent::Perceptual, c"Perceptual"),
+            (Intent::RelativeColorimetric, c"Relative colorimetric"),
+            (Intent::Saturation, c"Saturation"),
+            (Intent::AbsoluteColorimetric, c"Absolute colorimetric"),
+            (
+                Intent::PreserveKOnlyPerceptual,
+                c"Perceptual preserving black ink",
+            ),
+            (
+                Intent::PreserveKOnlyRelativeColorimetric,
+                c"Relative colorimetric preserving black ink",
+            ),
+            (
+                Intent::PreserveKOnlySaturation,
+                c"Saturation preserving black ink",
+            ),
+            (
+                Intent::PreserveKPlanePerceptual,
+                c"Perceptual preserving black plane",
+            ),
+            (
+                Intent::PreserveKPlaneRelativeColorimetric,
+                c"Relative colorimetric preserving black plane",
+            ),
+            (
+                Intent::PreserveKPlaneSaturation,
+                c"Saturation preserving black plane",
+            ),
         ])
     }
 }
@@ -229,29 +301,55 @@ impl core::ops::BitOr<Flags<DisallowCache>> for Flags<AllowCache> {
     }
 }
 impl<F> Flags<F> {
-    /// `has(flag)` — flags.contains(flag).
-    pub fn has(&self, flag: Flags<F>) -> bool {
+    /// Whether any bit of `flag` is set; `flag` may carry either cache marker.
+    pub fn has<G>(&self, flag: Flags<G>) -> bool {
         self.0 & flag.0 != 0
+    }
+    pub(crate) fn allow_cache(&self) -> Flags {
+        Flags(self.0, AllowCache)
     }
 }
 
-/// `Intent` — the lcms2-crate rendering intent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// `Intent` — the rendering intents of `lcms2-sys` `Intent`: the four ICC
+/// intents and Little CMS's black-preserving intents (10..=15).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u32)]
 pub enum Intent {
+    #[default]
     Perceptual = 0,
     RelativeColorimetric = 1,
     Saturation = 2,
     AbsoluteColorimetric = 3,
+    PreserveKOnlyPerceptual = 10,
+    PreserveKOnlyRelativeColorimetric = 11,
+    PreserveKOnlySaturation = 12,
+    PreserveKPlanePerceptual = 13,
+    PreserveKPlaneRelativeColorimetric = 14,
+    PreserveKPlaneSaturation = 15,
 }
-impl From<u32> for Intent {
-    fn from(v: u32) -> Self {
-        match v {
+impl Intent {
+    /// The intent for a raw code, `None` for codes Little CMS doesn't define.
+    pub fn from_u32(v: u32) -> Option<Self> {
+        Some(match v {
             0 => Intent::Perceptual,
             1 => Intent::RelativeColorimetric,
             2 => Intent::Saturation,
-            _ => Intent::AbsoluteColorimetric,
-        }
+            3 => Intent::AbsoluteColorimetric,
+            10 => Intent::PreserveKOnlyPerceptual,
+            11 => Intent::PreserveKOnlyRelativeColorimetric,
+            12 => Intent::PreserveKOnlySaturation,
+            13 => Intent::PreserveKPlanePerceptual,
+            14 => Intent::PreserveKPlaneRelativeColorimetric,
+            15 => Intent::PreserveKPlaneSaturation,
+            _ => return None,
+        })
+    }
+}
+/// Unknown codes map to the default intent, `Perceptual`, as the lcms2
+/// crate does for header fields (`try_into().unwrap_or_default()`).
+impl From<u32> for Intent {
+    fn from(v: u32) -> Self {
+        Intent::from_u32(v).unwrap_or_default()
     }
 }
 
@@ -260,44 +358,248 @@ impl From<u32> for Intent {
 /// `PixelFormat` — the lcms2-crate packed-format descriptor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PixelFormat(pub u32);
+#[allow(
+    non_upper_case_globals,
+    reason = "lcms2-sys spellings (`Lab_8`, `YCbCr_16`), for drop-in compatibility"
+)]
 impl PixelFormat {
-    pub const GRAY_8: PixelFormat = PixelFormat(f8(PT_GRAY, 1));
-    pub const GRAY_16: PixelFormat = PixelFormat(f16(PT_GRAY, 1));
-    pub const GRAY_FLT: PixelFormat = PixelFormat(ff32(PT_GRAY, 1));
-    pub const GRAY_DBL: PixelFormat = PixelFormat(fdbl(PT_GRAY, 1));
-    pub const RGB_8: PixelFormat = PixelFormat(f8(PT_RGB, 3));
-    pub const RGB_16: PixelFormat = PixelFormat(f16(PT_RGB, 3));
-    pub const RGB_FLT: PixelFormat = PixelFormat(ff32(PT_RGB, 3));
-    pub const RGB_DBL: PixelFormat = PixelFormat(fdbl(PT_RGB, 3));
-    pub const RGBA_8: PixelFormat = PixelFormat(f8e(PT_RGB, 3, 1));
-    pub const RGBA_16: PixelFormat = PixelFormat(f16e(PT_RGB, 3, 1));
-    pub const RGBA_FLT: PixelFormat = PixelFormat(ff32e(PT_RGB, 3, 1));
-    pub const RGBA_DBL: PixelFormat = PixelFormat(fdble(PT_RGB, 3, 1));
+    // The `TYPE_*` constants of `lcms2.h`, under the names and values of
+    // `lcms2-sys` 4.2.0 `PixelFormat` (the type the lcms2 crate re-exports).
+    pub const GRAY_8: PixelFormat = PixelFormat(196617);
+    pub const GRAY_8_REV: PixelFormat = PixelFormat(204809);
+    pub const GRAY_16: PixelFormat = PixelFormat(196618);
+    pub const GRAY_16_REV: PixelFormat = PixelFormat(204810);
+    pub const GRAY_16_SE: PixelFormat = PixelFormat(198666);
+    pub const GRAYA_8: PixelFormat = PixelFormat(196745);
+    pub const GRAYA_16: PixelFormat = PixelFormat(196746);
+    pub const GRAYA_16_SE: PixelFormat = PixelFormat(198794);
+    pub const GRAYA_8_PLANAR: PixelFormat = PixelFormat(200841);
+    pub const GRAYA_16_PLANAR: PixelFormat = PixelFormat(200842);
+    pub const RGB_8: PixelFormat = PixelFormat(262169);
+    pub const RGB_8_PLANAR: PixelFormat = PixelFormat(266265);
+    pub const BGR_8: PixelFormat = PixelFormat(263193);
+    pub const BGR_8_PLANAR: PixelFormat = PixelFormat(267289);
+    pub const RGB_16: PixelFormat = PixelFormat(262170);
+    pub const RGB_16_PLANAR: PixelFormat = PixelFormat(266266);
+    pub const RGB_16_SE: PixelFormat = PixelFormat(264218);
+    pub const BGR_16: PixelFormat = PixelFormat(263194);
+    pub const BGR_16_PLANAR: PixelFormat = PixelFormat(267290);
+    pub const BGR_16_SE: PixelFormat = PixelFormat(265242);
+    pub const RGBA_8: PixelFormat = PixelFormat(262297);
+    pub const RGBA_8_PLANAR: PixelFormat = PixelFormat(266393);
+    pub const RGBA_16: PixelFormat = PixelFormat(262298);
+    pub const RGBA_16_PLANAR: PixelFormat = PixelFormat(266394);
+    pub const RGBA_16_SE: PixelFormat = PixelFormat(264346);
+    pub const ARGB_8: PixelFormat = PixelFormat(278681);
+    pub const ARGB_8_PLANAR: PixelFormat = PixelFormat(282777);
+    pub const ARGB_16: PixelFormat = PixelFormat(278682);
+    pub const ABGR_8: PixelFormat = PixelFormat(263321);
+    pub const ABGR_8_PLANAR: PixelFormat = PixelFormat(267417);
+    pub const ABGR_16: PixelFormat = PixelFormat(263322);
+    pub const ABGR_16_PLANAR: PixelFormat = PixelFormat(267418);
+    pub const ABGR_16_SE: PixelFormat = PixelFormat(265370);
+    pub const BGRA_8: PixelFormat = PixelFormat(279705);
+    pub const BGRA_8_PLANAR: PixelFormat = PixelFormat(283801);
+    pub const BGRA_16: PixelFormat = PixelFormat(279706);
+    pub const BGRA_16_SE: PixelFormat = PixelFormat(281754);
+    pub const CMY_8: PixelFormat = PixelFormat(327705);
+    pub const CMY_8_PLANAR: PixelFormat = PixelFormat(331801);
+    pub const CMY_16: PixelFormat = PixelFormat(327706);
+    pub const CMY_16_PLANAR: PixelFormat = PixelFormat(331802);
+    pub const CMY_16_SE: PixelFormat = PixelFormat(329754);
+    pub const CMYK_8: PixelFormat = PixelFormat(393249);
+    pub const CMYKA_8: PixelFormat = PixelFormat(393377);
+    pub const CMYK_8_REV: PixelFormat = PixelFormat(401441);
+    pub const CMYK_8_PLANAR: PixelFormat = PixelFormat(397345);
+    pub const CMYK_16: PixelFormat = PixelFormat(393250);
+    pub const CMYK_16_REV: PixelFormat = PixelFormat(401442);
+    pub const CMYK_16_PLANAR: PixelFormat = PixelFormat(397346);
+    pub const CMYK_16_SE: PixelFormat = PixelFormat(395298);
+    pub const KYMC_8: PixelFormat = PixelFormat(394273);
+    pub const KYMC_16: PixelFormat = PixelFormat(394274);
+    pub const KYMC_16_SE: PixelFormat = PixelFormat(396322);
+    pub const KCMY_8: PixelFormat = PixelFormat(409633);
+    pub const KCMY_8_REV: PixelFormat = PixelFormat(417825);
+    pub const KCMY_16: PixelFormat = PixelFormat(409634);
+    pub const KCMY_16_REV: PixelFormat = PixelFormat(417826);
+    pub const KCMY_16_SE: PixelFormat = PixelFormat(411682);
+    pub const CMYK5_8: PixelFormat = PixelFormat(1245225);
+    pub const CMYK5_16: PixelFormat = PixelFormat(1245226);
+    pub const CMYK5_16_SE: PixelFormat = PixelFormat(1247274);
+    pub const KYMC5_8: PixelFormat = PixelFormat(1246249);
+    pub const KYMC5_16: PixelFormat = PixelFormat(1246250);
+    pub const KYMC5_16_SE: PixelFormat = PixelFormat(1248298);
+    pub const CMYK6_8: PixelFormat = PixelFormat(1310769);
+    pub const CMYK6_8_PLANAR: PixelFormat = PixelFormat(1314865);
+    pub const CMYK6_16: PixelFormat = PixelFormat(1310770);
+    pub const CMYK6_16_PLANAR: PixelFormat = PixelFormat(1314866);
+    pub const CMYK6_16_SE: PixelFormat = PixelFormat(1312818);
+    pub const CMYK7_8: PixelFormat = PixelFormat(1376313);
+    pub const CMYK7_16: PixelFormat = PixelFormat(1376314);
+    pub const CMYK7_16_SE: PixelFormat = PixelFormat(1378362);
+    pub const KYMC7_8: PixelFormat = PixelFormat(1377337);
+    pub const KYMC7_16: PixelFormat = PixelFormat(1377338);
+    pub const KYMC7_16_SE: PixelFormat = PixelFormat(1379386);
+    pub const CMYK8_8: PixelFormat = PixelFormat(1441857);
+    pub const CMYK8_16: PixelFormat = PixelFormat(1441858);
+    pub const CMYK8_16_SE: PixelFormat = PixelFormat(1443906);
+    pub const KYMC8_8: PixelFormat = PixelFormat(1442881);
+    pub const KYMC8_16: PixelFormat = PixelFormat(1442882);
+    pub const KYMC8_16_SE: PixelFormat = PixelFormat(1444930);
+    pub const CMYK9_8: PixelFormat = PixelFormat(1507401);
+    pub const CMYK9_16: PixelFormat = PixelFormat(1507402);
+    pub const CMYK9_16_SE: PixelFormat = PixelFormat(1509450);
+    pub const KYMC9_8: PixelFormat = PixelFormat(1508425);
+    pub const KYMC9_16: PixelFormat = PixelFormat(1508426);
+    pub const KYMC9_16_SE: PixelFormat = PixelFormat(1510474);
+    pub const CMYK10_8: PixelFormat = PixelFormat(1572945);
+    pub const CMYK10_16: PixelFormat = PixelFormat(1572946);
+    pub const CMYK10_16_SE: PixelFormat = PixelFormat(1574994);
+    pub const KYMC10_8: PixelFormat = PixelFormat(1573969);
+    pub const KYMC10_16: PixelFormat = PixelFormat(1573970);
+    pub const KYMC10_16_SE: PixelFormat = PixelFormat(1576018);
+    pub const CMYK11_8: PixelFormat = PixelFormat(1638489);
+    pub const CMYK11_16: PixelFormat = PixelFormat(1638490);
+    pub const CMYK11_16_SE: PixelFormat = PixelFormat(1640538);
+    pub const KYMC11_8: PixelFormat = PixelFormat(1639513);
+    pub const KYMC11_16: PixelFormat = PixelFormat(1639514);
+    pub const KYMC11_16_SE: PixelFormat = PixelFormat(1641562);
+    pub const CMYK12_8: PixelFormat = PixelFormat(1704033);
+    pub const CMYK12_16: PixelFormat = PixelFormat(1704034);
+    pub const CMYK12_16_SE: PixelFormat = PixelFormat(1706082);
+    pub const KYMC12_8: PixelFormat = PixelFormat(1705057);
+    pub const KYMC12_16: PixelFormat = PixelFormat(1705058);
+    pub const KYMC12_16_SE: PixelFormat = PixelFormat(1707106);
+    pub const XYZ_16: PixelFormat = PixelFormat(589850);
+    pub const Lab_8: PixelFormat = PixelFormat(655385);
+    pub const LabV2_8: PixelFormat = PixelFormat(1966105);
+    pub const ALab_8: PixelFormat = PixelFormat(671897);
+    pub const ALabV2_8: PixelFormat = PixelFormat(1982617);
+    pub const Lab_16: PixelFormat = PixelFormat(655386);
+    pub const LabV2_16: PixelFormat = PixelFormat(1966106);
+    pub const Yxy_16: PixelFormat = PixelFormat(917530);
+    pub const YCbCr_8: PixelFormat = PixelFormat(458777);
+    pub const YCbCr_8_PLANAR: PixelFormat = PixelFormat(462873);
+    pub const YCbCr_16: PixelFormat = PixelFormat(458778);
+    pub const YCbCr_16_PLANAR: PixelFormat = PixelFormat(462874);
+    pub const YCbCr_16_SE: PixelFormat = PixelFormat(460826);
+    pub const YUV_8: PixelFormat = PixelFormat(524313);
+    pub const YUV_8_PLANAR: PixelFormat = PixelFormat(528409);
+    pub const YUV_16: PixelFormat = PixelFormat(524314);
+    pub const YUV_16_PLANAR: PixelFormat = PixelFormat(528410);
+    pub const YUV_16_SE: PixelFormat = PixelFormat(526362);
+    pub const HLS_8: PixelFormat = PixelFormat(851993);
+    pub const HLS_8_PLANAR: PixelFormat = PixelFormat(856089);
+    pub const HLS_16: PixelFormat = PixelFormat(851994);
+    pub const HLS_16_PLANAR: PixelFormat = PixelFormat(856090);
+    pub const HLS_16_SE: PixelFormat = PixelFormat(854042);
+    pub const HSV_8: PixelFormat = PixelFormat(786457);
+    pub const HSV_8_PLANAR: PixelFormat = PixelFormat(790553);
+    pub const HSV_16: PixelFormat = PixelFormat(786458);
+    pub const HSV_16_PLANAR: PixelFormat = PixelFormat(790554);
+    pub const HSV_16_SE: PixelFormat = PixelFormat(788506);
+    pub const NAMED_COLOR_INDEX: PixelFormat = PixelFormat(10);
+    pub const XYZ_FLT: PixelFormat = PixelFormat(4784156);
+    pub const Lab_FLT: PixelFormat = PixelFormat(4849692);
+    pub const LabA_FLT: PixelFormat = PixelFormat(4849820);
+    pub const GRAY_FLT: PixelFormat = PixelFormat(4390924);
+    pub const RGB_FLT: PixelFormat = PixelFormat(4456476);
+    pub const RGBA_FLT: PixelFormat = PixelFormat(4456604);
+    pub const ARGB_FLT: PixelFormat = PixelFormat(4472988);
+    pub const BGR_FLT: PixelFormat = PixelFormat(4457500);
+    pub const BGRA_FLT: PixelFormat = PixelFormat(4474012);
+    pub const CMYK_FLT: PixelFormat = PixelFormat(4587556);
+    pub const XYZ_DBL: PixelFormat = PixelFormat(4784152);
+    pub const Lab_DBL: PixelFormat = PixelFormat(4849688);
+    pub const GRAY_DBL: PixelFormat = PixelFormat(4390920);
+    pub const RGB_DBL: PixelFormat = PixelFormat(4456472);
+    pub const BGR_DBL: PixelFormat = PixelFormat(4457496);
+    pub const CMYK_DBL: PixelFormat = PixelFormat(4587552);
+    pub const GRAY_HALF_FLT: PixelFormat = PixelFormat(4390922);
+    pub const RGB_HALF_FLT: PixelFormat = PixelFormat(4456474);
+    pub const RGBA_HALF_FLT: PixelFormat = PixelFormat(4456602);
+    pub const CMYK_HALF_FLT: PixelFormat = PixelFormat(4587554);
+    pub const ARGB_HALF_FLT: PixelFormat = PixelFormat(4472986);
+    pub const BGR_HALF_FLT: PixelFormat = PixelFormat(4457498);
+    pub const BGRA_HALF_FLT: PixelFormat = PixelFormat(4474010);
+    // Shim-only spellings kept for existing callers (`lcms2-sys` writes `Lab_*`;
+    // C has no `TYPE_RGBA_DBL`).
     pub const LAB_8: PixelFormat = PixelFormat(f8(PT_LAB, 3));
     pub const LAB_16: PixelFormat = PixelFormat(f16(PT_LAB, 3));
     pub const LAB_FLT: PixelFormat = PixelFormat(ff32(PT_LAB, 3));
     pub const LAB_DBL: PixelFormat = PixelFormat(fdbl(PT_LAB, 3));
-    pub const XYZ_16: PixelFormat = PixelFormat(f16(PT_XYZ, 3));
-    pub const XYZ_FLT: PixelFormat = PixelFormat(ff32(PT_XYZ, 3));
-    pub const XYZ_DBL: PixelFormat = PixelFormat(fdbl(PT_XYZ, 3));
-    pub const CMYK_8: PixelFormat = PixelFormat(f8(PT_CMYK, 4));
-    pub const CMYK_16: PixelFormat = PixelFormat(f16(PT_CMYK, 4));
-    pub const CMYK_FLT: PixelFormat = PixelFormat(ff32(PT_CMYK, 4));
-    pub const CMYK_DBL: PixelFormat = PixelFormat(fdbl(PT_CMYK, 4));
+    pub const RGBA_DBL: PixelFormat = PixelFormat(fdble(PT_RGB, 3, 1));
     /// Any packed `cmsFORMAT` — escape hatch.
     pub const fn raw(code: u32) -> PixelFormat {
         PixelFormat(code)
     }
-    /// Bytes per pixel.
+    /// `T_BYTES` — bytes per channel as encoded (0 means 8, the doubles).
     pub fn bytes(self) -> usize {
         crate::pack::t_bytes(self.0) as usize
     }
+    /// `T_PREMUL` — alpha is premultiplied.
+    pub fn premultiplied(&self) -> bool {
+        (self.0 >> 23) & 1 != 0
+    }
+    /// `T_FLOAT` — floating-point samples.
+    pub fn float(&self) -> bool {
+        (self.0 >> 22) & 1 != 0
+    }
+    /// `T_OPTIMIZED` — the format was marked as optimized.
+    pub fn optimized(&self) -> bool {
+        (self.0 >> 21) & 1 != 0
+    }
+    /// `T_COLORSPACE` — the `PT_*` pixel type.
+    pub fn pixel_type(&self) -> PixelType {
+        PixelType((self.0 >> 16) & 31)
+    }
+    /// `T_SWAPFIRST` — the first channel is moved to the end.
+    pub fn swapfirst(&self) -> bool {
+        (self.0 >> 14) & 1 != 0
+    }
+    /// `T_FLAVOR` — 0 is white (subtractive).
+    pub fn min_is_white(&self) -> bool {
+        (self.0 >> 13) & 1 != 0
+    }
+    /// `T_PLANAR` — planar rather than chunky.
+    pub fn planar(&self) -> bool {
+        (self.0 >> 12) & 1 != 0
+    }
+    /// `T_ENDIAN16` — 16-bit samples are byte-swapped.
+    pub fn endian16(&self) -> bool {
+        (self.0 >> 11) & 1 != 0
+    }
+    /// `T_DOSWAP` — channels are in reverse order (BGR).
+    pub fn doswap(&self) -> bool {
+        (self.0 >> 10) & 1 != 0
+    }
+    /// `T_EXTRA` — extra (alpha) channels.
+    pub fn extra(&self) -> usize {
+        ((self.0 >> 7) & 7) as usize
+    }
+    /// `T_CHANNELS` — color channels.
+    pub fn channels(&self) -> usize {
+        ((self.0 >> 3) & 15) as usize
+    }
+    /// Bytes per channel; 8 for the doubles, whose `T_BYTES` field is 0.
+    pub fn bytes_per_channel(&self) -> usize {
+        match (self.0 & 7) as usize {
+            0 => 8,
+            n => n,
+        }
+    }
+    /// Bytes per pixel: `bytes_per_channel * (channels + extra)`.
+    pub fn bytes_per_pixel(&self) -> usize {
+        self.bytes_per_channel() * (self.extra() + self.channels())
+    }
 }
 
-const PT_GRAY: u32 = 3;
+/// `PixelType` — the `PT_*` color-space code inside a [`PixelFormat`]
+/// (`lcms2-sys` `PixelType`).
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+pub struct PixelType(pub u32);
+
 const PT_RGB: u32 = 4;
-const PT_CMYK: u32 = 6;
-const PT_XYZ: u32 = 9;
 const PT_LAB: u32 = 10;
 const fn f8(pt: u32, ch: u32) -> u32 {
     pt << 16 | ch << 3 | 1
@@ -305,17 +607,8 @@ const fn f8(pt: u32, ch: u32) -> u32 {
 const fn f16(pt: u32, ch: u32) -> u32 {
     pt << 16 | ch << 3 | 2
 }
-const fn f8e(pt: u32, ch: u32, ex: u32) -> u32 {
-    pt << 16 | ex << 7 | ch << 3 | 1
-}
-const fn f16e(pt: u32, ch: u32, ex: u32) -> u32 {
-    pt << 16 | ex << 7 | ch << 3 | 2
-}
 const fn ff32(pt: u32, ch: u32) -> u32 {
     1 << 22 | pt << 16 | ch << 3 | 4
-}
-const fn ff32e(pt: u32, ch: u32, ex: u32) -> u32 {
-    1 << 22 | pt << 16 | ex << 7 | ch << 3 | 4
 }
 // `TYPE_*_DBL`: FLOAT_SH(1) | BYTES_SH(0) — 8-byte doubles (lcms's 0 = 8).
 const fn fdbl(pt: u32, ch: u32) -> u32 {
@@ -327,12 +620,21 @@ const fn fdble(pt: u32, ch: u32, ex: u32) -> u32 {
 
 // -- CIE type aliases --------------------------------------------------------
 
-/// lcms2-crate type aliases — `CIEXYZ`/`CIExyY`/`CIEXYZTRIPLE`/`CIELAB`/`CIELCh`.
+/// lcms2-crate type aliases — `CIEXYZ`/`CIExyY`/`CIExyYTRIPLE`/`CIELab`/`CIELCh`.
 pub type CIEXYZ = types::CieXyz;
 pub type CIExyY = types::CiexyY;
+/// `CIExyYTRIPLE` — three chromaticities (red, green, blue primaries).
+pub type CIExyYTRIPLE = types::CiexyYTriple;
+/// The former spelling of [`CIExyYTRIPLE`]; it was always an xyY triple.
+#[deprecated(note = "an xyY triple: use CIExyYTRIPLE, the lcms2 crate's name")]
 pub type CIEXYZTRIPLE = types::CiexyYTriple;
+/// `CIELab` — the lcms2 crate's name for a Lab color.
+pub type CIELab = types::CieLab;
+/// The shim's original spelling of [`CIELab`].
 pub type CIELAB = types::CieLab;
 pub type CIELCh = types::CieLCh;
+/// `ProfileID` — the 16-byte profile ID in the header.
+pub type ProfileID = types::ProfileId;
 /// `ICCData` — the data-tag payload type.
 pub type ICCData = crate::tagtypes::IccData;
 /// `VideoSignalType` — the video-signal tag.
@@ -350,14 +652,6 @@ pub type SEQ = crate::named::ProfileSeqDesc;
 /// — the measurement/viewing wrappers.
 pub type ICCMeasurementConditions = types::IccMeasurementConditions;
 pub type ICCViewingConditions = crate::tagtypes::IccViewingConditions;
-/// `ColorimetricIntentImageState` — the ciii-tag state.
-pub enum ColorimetricIntentImageState {
-    Unknown = 0,
-    NormalAppearance,
-    Vivid,
-    Contrast,
-    Simulation,
-}
 
 impl CIEXYZ {
     /// `CIEXYZ::d50()` — the D50 white point.
@@ -547,6 +841,16 @@ impl Locale {
     pub fn country_ptr(&self) -> *const c_char {
         self.country.as_ptr()
     }
+    fn from_codes(l: [u8; 3], c: [u8; 3]) -> Self {
+        let mut loc = Locale::none();
+        for (d, s) in loc.language.iter_mut().zip(&l[..2]) {
+            *d = *s as c_char;
+        }
+        for (d, s) in loc.country.iter_mut().zip(&c[..2]) {
+            *d = *s as c_char;
+        }
+        loc
+    }
     /// The `[u8;3]` form our MLU fns take.
     fn l3(&self) -> [u8; 3] {
         [self.language[0] as u8, self.language[1] as u8, 0]
@@ -591,8 +895,8 @@ impl core::ops::DerefMut for MLU {
 }
 impl MLU {
     /// `MLU::new(n)` — allocate for `n` translations.
-    pub fn new(n: u32) -> Self {
-        MLU(crate::named::mlu_alloc(None, n).unwrap_or_default())
+    pub fn new(n: usize) -> Self {
+        MLU(crate::named::mlu_alloc(None, n.try_into().unwrap_or(u32::MAX)).unwrap_or_default())
     }
 }
 /// Methods on `MLURef` (= `named::Mlu`) carrying the lcms2-crate names.
@@ -637,6 +941,21 @@ impl crate::named::Mlu {
     pub fn translations_count(&self) -> u32 {
         crate::named::mlu_translations_count(self)
     }
+    /// `cmsMLUgetTranslation` — the locale the text for `locale` resolves
+    /// to. The name keeps the lcms2 crate's spelling.
+    pub fn tanslation(&self, locale: Locale) -> LCMSResult<Locale> {
+        crate::named::mlu_get_translation(self, &locale.l3(), &locale.c3())
+            .map(|(l, c)| Locale::from_codes(l, c))
+            .ok_or(Error::MissingData)
+    }
+    /// `cmsMLUtranslationsCodes` — every stored locale. The name keeps the
+    /// lcms2 crate's spelling.
+    pub fn tanslations(&self) -> Vec<Locale> {
+        (0..crate::named::mlu_translations_count(self))
+            .filter_map(|i| crate::named::mlu_translations_codes(self, i))
+            .map(|(l, c)| Locale::from_codes(l, c))
+            .collect()
+    }
 }
 
 // -- named colors ------------------------------------------------------------
@@ -657,7 +976,7 @@ impl core::ops::DerefMut for NamedColorList {
     }
 }
 /// `NamedColorInfo` — a single named-color entry (lcms2-crate shape).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedColorInfo {
     pub name: String,
     pub prefix: String,
@@ -797,25 +1116,6 @@ impl Pipeline {
     pub fn output_channels(&self) -> usize {
         self.0.output_channels as usize
     }
-    /// `cmsPipelineEval*` on `FloatOrU16`.
-    pub fn eval<V: FloatOrU16>(&self, input: &[V], output: &mut [V]) {
-        V::eval_pipeline(&self.0, input, output);
-    }
-    /// `cmsPipelineCat` — append a pipeline's stages.
-    pub fn cat(&mut self, append: &PipelineRef) -> bool {
-        // append `append`'s stage chain to the tail
-        let mut tail = &mut self.0.elements;
-        while let Some(t) = tail {
-            tail = &mut t.next;
-        }
-        let mut src = append.elements.as_deref();
-        while let Some(st) = src {
-            *tail = Some(Box::new(st.clone()));
-            tail = &mut tail.as_mut().unwrap().next;
-            src = st.next.as_deref();
-        }
-        true
-    }
 }
 impl Stage {
     /// `Stage::new_identity(channels)` — `cmsStageAllocIdentity`.
@@ -872,7 +1172,7 @@ macro_rules! sig_enum {
 }
 
 use crate::signatures::*;
-// Variant names and values follow lcms2-sys 4.0.7 `TagSignature` (the
+// Variant names and values follow lcms2-sys 4.2.0 `TagSignature` (the
 // enum the lcms2 crate re-exports), in its order.
 sig_enum! { TagSignature {
     AToB0Tag = tag::SigAToB0Tag,
@@ -967,6 +1267,31 @@ sig_enum! { ColorSpaceSignature {
     MCH6Data = colorspace::SigMCH6Data,
     MCH7Data = colorspace::SigMCH7Data,
     MCH8Data = colorspace::SigMCH8Data,
+    // The remaining `lcms2-sys` 4.2.0 variants.
+    YxyData = colorspace::SigYxyData,
+    MCH9Data = colorspace::SigMCH9Data,
+    MCHAData = colorspace::SigMCHAData,
+    MCHBData = colorspace::SigMCHBData,
+    MCHCData = colorspace::SigMCHCData,
+    MCHDData = colorspace::SigMCHDData,
+    MCHEData = colorspace::SigMCHEData,
+    MCHFData = colorspace::SigMCHFData,
+    NamedData = colorspace::SigNamedData,
+    Sig2colorData = colorspace::Sig2colorData,
+    Sig3colorData = colorspace::Sig3colorData,
+    Sig4colorData = colorspace::Sig4colorData,
+    Sig5colorData = colorspace::Sig5colorData,
+    Sig6colorData = colorspace::Sig6colorData,
+    Sig7colorData = colorspace::Sig7colorData,
+    Sig8colorData = colorspace::Sig8colorData,
+    Sig9colorData = colorspace::Sig9colorData,
+    Sig10colorData = colorspace::Sig10colorData,
+    Sig11colorData = colorspace::Sig11colorData,
+    Sig12colorData = colorspace::Sig12colorData,
+    Sig13colorData = colorspace::Sig13colorData,
+    Sig14colorData = colorspace::Sig14colorData,
+    Sig15colorData = colorspace::Sig15colorData,
+    LuvKData = colorspace::SigLuvKData,
 }}
 
 sig_enum! { ProfileClassSignature {
@@ -977,6 +1302,15 @@ sig_enum! { ProfileClassSignature {
     AbstractClass = profileclass::SigAbstractClass,
     ColorSpaceClass = profileclass::SigColorSpaceClass,
     NamedColorClass = profileclass::SigNamedColorClass,
+}}
+
+// `ColorimetricIntentImageState` — the 'ciis' tag values (lcms2-sys names).
+sig_enum! { ColorimetricIntentImageState {
+    SceneColorimetryEstimates = misc::SigSceneColorimetryEstimates,
+    SceneAppearanceEstimates = misc::SigSceneAppearanceEstimates,
+    FocalPlaneColorimetryEstimates = misc::SigFocalPlaneColorimetryEstimates,
+    ReflectionHardcopyOriginalColorimetry = misc::SigReflectionHardcopyOriginalColorimetry,
+    ReflectionPrintOutputColorimetry = misc::SigReflectionPrintOutputColorimetry,
 }}
 
 sig_enum! { TechnologySignature {
@@ -1012,10 +1346,11 @@ pub enum InfoType {
 /// `Tag<'a>` — the lcms2-crate borrowed tag object.
 /// `&'a` borrows point at the `TagObject` stored in the profile — reads
 /// are `&self` against a frozen profile.
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum Tag<'a> {
     /// Chromaticity (xyY triple).
-    CIExyYTRIPLE(&'a CIEXYZTRIPLE),
+    CIExyYTRIPLE(&'a CIExyYTRIPLE),
     /// A white-point / colorant XYZ.
     CIEXYZ(&'a CIEXYZ),
     /// Raw ICC data payload.
@@ -1066,41 +1401,45 @@ impl Tag<'_> {
 /// `C` is the lcms2 context-generic (default `GlobalContext`).
 /// Profiles are **frozen at construction** so `read_tag`/`has_tag`/`info`
 /// are `&self` — `read_tag` borrows the stored `&TagObject` directly.
+///
+/// Freezing reads every tag, and C re-encodes a tag it has read when it
+/// saves. A profile opened from bytes therefore also keeps the unread
+/// profile, receives every edit in both, and saves (and computes its MD5 ID)
+/// from the unread one: the bytes the lcms2 crate writes for the same calls.
 pub struct Profile<C = GlobalContext> {
     pub(crate) icc: Box<crate::profile::IccProfile>,
+    /// The profile as opened, before `freeze`; `None` for built-ins.
+    pristine: Option<Box<crate::profile::IccProfile>>,
     _ctx: PhantomData<C>,
+}
+
+impl<C> Profile<C> {
+    fn opened(mut icc: Box<crate::profile::IccProfile>) -> Self {
+        let pristine = Some(icc.clone());
+        prof::freeze(&mut icc);
+        Profile {
+            icc,
+            pristine,
+            _ctx: PhantomData,
+        }
+    }
+    /// Apply one edit to the frozen profile and to the unread copy.
+    fn edit<R>(&mut self, f: impl Fn(&mut crate::profile::IccProfile) -> R) -> R {
+        if let Some(p) = self.pristine.as_mut() {
+            f(p);
+        }
+        f(&mut self.icc)
+    }
+    /// The profile that saving starts from.
+    fn for_save(&self) -> &crate::profile::IccProfile {
+        self.pristine.as_deref().unwrap_or(&self.icc)
+    }
 }
 
 impl Profile<GlobalContext> {
     /// `cmsOpenProfileFromMem`
     pub fn new_icc(data: &[u8]) -> LCMSResult<Self> {
-        match prof::open_profile_from_mem(None, data) {
-            Some(mut icc) => {
-                prof::freeze(&mut icc);
-                Ok(Profile {
-                    icc,
-                    _ctx: PhantomData,
-                })
-            }
-            None => Err(last_or(types::ERROR_READ, "open_profile_from_mem failed")),
-        }
-    }
-    /// `cmsOpenProfileFromMemTHR` — the context-generic constructor.
-    /// For `GlobalContext` (`None`) it behaves as `new_icc`.
-    pub fn new_icc_context(
-        _ctx: &ThreadContext,
-        data: &[u8],
-    ) -> LCMSResult<Profile<ThreadContext>> {
-        match prof::open_profile_from_mem(None, data) {
-            Some(mut icc) => {
-                prof::freeze(&mut icc);
-                Ok(Profile {
-                    icc,
-                    _ctx: PhantomData,
-                })
-            }
-            None => Err(last_or(types::ERROR_READ, "open_profile_from_mem failed")),
-        }
+        Self::new_icc_context(GlobalContext, data)
     }
     /// `cmsOpenProfileFromFile`
     pub fn new_file<P: AsRef<std::path::Path>>(path: P) -> std::io::Result<Self> {
@@ -1112,36 +1451,18 @@ impl Profile<GlobalContext> {
     pub fn new_srgb() -> Self {
         Self::wrap(virt::create_srgb_profile(None))
     }
-    /// `cmsCreateRGBProfileTHR`
+    /// `cmsCreateRGBProfile` — `transfer_function` holds the red, green
+    /// and blue curves.
     pub fn new_rgb(
         white_point: &CIExyY,
-        primaries: &CIEXYZTRIPLE,
-        red: &ToneCurveRef,
-        green: &ToneCurveRef,
-        blue: &ToneCurveRef,
+        primaries: &CIExyYTRIPLE,
+        transfer_function: &[&ToneCurve],
     ) -> LCMSResult<Self> {
-        match virt::create_rgb_profile(
-            None,
-            Some(white_point),
-            Some(primaries),
-            Some([red, green, blue]),
-        ) {
-            Some(icc) => Ok(Profile {
-                icc,
-                _ctx: PhantomData,
-            }),
-            None => Err(last_or(types::ERROR_WRITE, "create_rgb_profile failed")),
-        }
+        Self::new_rgb_context(GlobalContext, white_point, primaries, transfer_function)
     }
-    /// `cmsCreateGrayProfileTHR`
+    /// `cmsCreateGrayProfile`
     pub fn new_gray(white_point: &CIExyY, curve: &ToneCurveRef) -> LCMSResult<Self> {
-        match virt::create_gray_profile(None, Some(white_point), Some(curve)) {
-            Some(icc) => Ok(Profile {
-                icc,
-                _ctx: PhantomData,
-            }),
-            None => Err(last_or(types::ERROR_WRITE, "create_gray_profile failed")),
-        }
+        Self::new_gray_context(GlobalContext, white_point, curve)
     }
     /// `cmsCreateLab4ProfileTHR`
     pub fn new_lab4() -> Self {
@@ -1170,6 +1491,7 @@ impl Profile<GlobalContext> {
         };
         Profile {
             icc: Box::new(icc),
+            pristine: None,
             _ctx: PhantomData,
         }
     }
@@ -1179,6 +1501,7 @@ impl Profile<GlobalContext> {
         prof::freeze(&mut icc);
         Profile {
             icc,
+            pristine: None,
             _ctx: PhantomData,
         }
     }
@@ -1189,24 +1512,131 @@ impl<C> Profile<C> {
     /// lazy-materialize; we save a clone so the caller's profile stays
     /// untouched).
     pub fn icc(&self) -> LCMSResult<Vec<u8>> {
-        let mut icc = self.icc.clone();
+        let mut icc = Box::new(self.for_save().clone());
         match prof::save_profile_to_mem(&mut icc) {
             Some(b) => Ok(b),
             None => Err(last_or(types::ERROR_WRITE, "save_profile_to_mem failed")),
         }
     }
     /// `cmsGetDeviceClass`
+    /// An unknown class reads as `InputClass`, as in the lcms2 crate.
     pub fn device_class(&self) -> ProfileClassSignature {
         ProfileClassSignature::from_u32(self.icc.device_class)
-            .unwrap_or(ProfileClassSignature::DisplayClass)
+            .unwrap_or(ProfileClassSignature::InputClass)
     }
-    /// `cmsGetColorSpace`
+    /// `cmsGetColorSpace`; an unknown space reads as `Sig1colorData`, as in
+    /// the lcms2 crate.
     pub fn color_space(&self) -> ColorSpaceSignature {
-        ColorSpaceSignature::from_u32(self.icc.color_space).unwrap_or(ColorSpaceSignature::RgbData)
+        ColorSpaceSignature::from_u32(self.icc.color_space)
+            .unwrap_or(ColorSpaceSignature::Sig1colorData)
     }
-    /// `cmsGetPCS` — raw signature u32.
-    pub fn pcs(&self) -> u32 {
-        self.icc.pcs
+    /// `cmsGetPCS`; an unknown space reads as `XYZData`, as in the lcms2 crate.
+    pub fn pcs(&self) -> ColorSpaceSignature {
+        ColorSpaceSignature::from_u32(self.icc.pcs).unwrap_or(ColorSpaceSignature::XYZData)
+    }
+    /// `cmsSetPCS`
+    pub fn set_pcs(&mut self, pcs: ColorSpaceSignature) {
+        self.edit(|p| p.pcs = pcs.to_u32());
+    }
+    /// `cmsGetProfileVersion` — the header version as `n.m`.
+    pub fn version(&self) -> f64 {
+        prof::get_profile_version(&self.icc)
+    }
+    /// `cmsSetProfileVersion`
+    pub fn set_version(&mut self, ver: f64) {
+        self.edit(|p| prof::set_profile_version(p, ver));
+    }
+    /// `cmsSetEncodedICCversion`. Takes `&mut self`; the lcms2 crate takes
+    /// `&self` because C mutates through the handle.
+    pub fn set_encoded_icc_version(&mut self, v: u32) {
+        self.edit(|p| prof::set_encoded_icc_version(p, v));
+    }
+    /// `cmsGetHeaderManufacturer`
+    pub fn header_manufacturer(&self) -> u32 {
+        self.icc.manufacturer
+    }
+    /// `cmsSetHeaderManufacturer`
+    pub fn set_header_manufacturer(&mut self, m: u32) {
+        self.edit(|p| p.manufacturer = m);
+    }
+    /// `cmsGetHeaderModel`
+    pub fn header_model(&self) -> u32 {
+        self.icc.model
+    }
+    /// `cmsSetHeaderModel`
+    pub fn set_header_model(&mut self, m: u32) {
+        self.edit(|p| p.model = m);
+    }
+    /// `cmsSetHeaderAttributes`
+    pub fn set_header_attributes(&mut self, flags: u64) {
+        self.edit(|p| p.attributes = flags);
+    }
+    /// `cmsSetHeaderFlags`
+    pub fn set_header_flags(&mut self, flags: u32) {
+        self.edit(|p| p.flags = flags);
+    }
+    /// `cmsSetHeaderRenderingIntent`
+    pub fn set_header_rendering_intent(&mut self, intent: Intent) {
+        self.edit(|p| p.rendering_intent = intent as u32);
+    }
+    /// `cmsGetHeaderProfileID`
+    pub fn profile_id(&self) -> ProfileID {
+        self.icc.profile_id
+    }
+    /// `cmsSetHeaderProfileID`
+    pub fn set_profile_id(&mut self, id: ProfileID) {
+        self.edit(|p| p.profile_id = id);
+    }
+    /// `cmsMD5computeID` — store the profile's MD5 ID in the header.
+    pub fn set_default_profile_id(&mut self) {
+        // C hashes the saved bytes; the unread copy saves as the lcms2 crate
+        // would.
+        let base = self.pristine.as_deref_mut().unwrap_or(&mut self.icc);
+        crate::md5::compute_id(base);
+        let id = base.profile_id;
+        self.icc.profile_id = id;
+    }
+    /// The signature of every tag, in tag-table order; an unknown signature
+    /// reads as `AToB0Tag`, as in the lcms2 crate.
+    pub fn tag_signatures(&self) -> Vec<TagSignature> {
+        self.icc.tag_names[..self.icc.tag_count as usize]
+            .iter()
+            .map(|&t| TagSignature::from_u32(t).unwrap_or(TagSignature::AToB0Tag))
+            .collect()
+    }
+    /// `cmsLinkTag` — make `sig` share `dst`'s data.
+    pub fn link_tag(&mut self, sig: TagSignature, dst: TagSignature) -> bool {
+        self.edit(|p| crate::profile::cms_link_tag(p, sig.to_u32(), dst.to_u32()))
+    }
+    /// `cmsIsMatrixShaper`
+    pub fn is_matrix_shaper(&self) -> bool {
+        crate::sm::is_matrix_shaper(&self.icc)
+    }
+    /// `cmsIsCLUT` — `used_direction` is `LCMS_USED_AS_INPUT` (0),
+    /// `_OUTPUT` (1) or `_PROOF` (2).
+    pub fn is_clut(&self, intent: Intent, used_direction: u32) -> bool {
+        crate::io1::is_clut(&self.icc, intent as u32, used_direction as i32)
+    }
+    /// `cmsIsIntentSupported`
+    pub fn is_intent_supported(&self, intent: Intent, used_direction: u32) -> bool {
+        crate::io1::is_intent_supported(&self.icc, intent as u32, used_direction as i32)
+    }
+    /// `cmsDetectBlackPoint(.., intent, 0)`
+    pub fn detect_black_point(&self, intent: Intent) -> Option<CIEXYZ> {
+        crate::sm::detect_black_point(&mut self.icc.clone(), intent as u32, 0)
+    }
+    /// `cmsDetectDestinationBlackPoint(.., intent, 0)`
+    pub fn detect_destination_black_point(&self, intent: Intent) -> Option<CIEXYZ> {
+        crate::sm::detect_destination_black_point(&mut self.icc.clone(), intent as u32, 0)
+    }
+    /// `cmsDetectTAC` — total area coverage, in percent.
+    pub fn detect_tac(&self) -> f64 {
+        crate::cnvrt::dbg_detect_tac(&mut self.icc.clone())
+    }
+    /// Save the profile to a file (`icc()` then a write).
+    pub fn save_profile_to_file(&mut self, path: &std::path::Path) -> std::io::Result<()> {
+        let data = self.icc().map_err(std::io::Error::other)?;
+        std::fs::write(path, data)
     }
     /// `cmsGetEncodedICCversion`
     pub fn encoded_icc_version(&self) -> u32 {
@@ -1230,12 +1660,7 @@ impl<C> Profile<C> {
     }
     /// `cmsGetHeaderRenderingIntent`
     pub fn header_rendering_intent(&self) -> Intent {
-        match self.icc.rendering_intent {
-            0 => Intent::Perceptual,
-            1 => Intent::RelativeColorimetric,
-            2 => Intent::Saturation,
-            _ => Intent::AbsoluteColorimetric,
-        }
+        Intent::from(self.icc.rendering_intent)
     }
     /// `cmsGetTagCount`
     pub fn tag_count(&self) -> u32 {
@@ -1280,13 +1705,22 @@ impl<C> Profile<C> {
             TagObject::Screening(s) => Tag::Screening(s),
             TagObject::ProfileSeqDesc(s) | TagObject::ProfileSeqId(s) => Tag::SEQ(s),
             TagObject::Mhc2(m) => Tag::MHC2(m),
-            TagObject::Signature(s) => match *s {
-                0 => Tag::Intent(Intent::Perceptual),
-                1 => Tag::Intent(Intent::RelativeColorimetric),
-                2 => Tag::Intent(Intent::Saturation),
-                3 => Tag::Intent(Intent::AbsoluteColorimetric),
+            // signatureType tags, decoded per tag as the lcms2 crate does
+            TagObject::Signature(s) => match sig {
+                TagSignature::ColorimetricIntentImageStateTag => {
+                    ColorimetricIntentImageState::from_u32(*s)
+                        .map_or(Tag::None, Tag::ColorimetricIntentImageState)
+                }
+                TagSignature::PerceptualRenderingIntentGamutTag
+                | TagSignature::SaturationRenderingIntentGamutTag => {
+                    Intent::from_u32(*s).map_or(Tag::None, Tag::Intent)
+                }
+                TagSignature::TechnologyTag => {
+                    TechnologySignature::from_u32(*s).map_or(Tag::None, Tag::Technology)
+                }
                 _ => Tag::None,
             },
+            TagObject::VideoSignal(v) => Tag::VideoSignal(v),
             _ => Tag::None,
         }
     }
@@ -1321,29 +1755,29 @@ impl<C> Profile<C> {
             Tag::Screening(s) => TagObject::Screening(s.clone()),
             Tag::SEQ(s) => TagObject::ProfileSeqDesc(s.clone()),
             Tag::MHC2(m) => TagObject::Mhc2(m.clone()),
-            Tag::Intent(_)
-            | Tag::ColorimetricIntentImageState(_)
-            | Tag::Technology(_)
-            | Tag::VideoSignal(_)
-            | Tag::None => return false,
+            Tag::ColorimetricIntentImageState(state) => TagObject::Signature(state.to_u32()),
+            Tag::Intent(intent) => TagObject::Signature(intent as u32),
+            Tag::Technology(tech) => TagObject::Signature(tech.to_u32()),
+            Tag::VideoSignal(v) => TagObject::VideoSignal(*v),
+            Tag::None => return false,
         };
-        crate::profile::cms_write_tag(&mut self.icc, sig.to_u32(), Some(obj))
+        self.edit(|p| crate::profile::cms_write_tag(p, sig.to_u32(), Some(obj.clone())))
     }
     /// `has_tag` — `&self`, tag present.
     pub fn has_tag(&self, sig: TagSignature) -> bool {
         self.is_tag(sig)
     }
-    /// `remove_tag` — `&mut self`, clear a tag.
-    pub fn remove_tag(&mut self, sig: TagSignature) {
-        crate::profile::cms_write_tag(&mut self.icc, sig.to_u32(), None);
+    /// `remove_tag` — `cmsWriteTag(.., NULL)`; `false` if nothing was removed.
+    pub fn remove_tag(&mut self, sig: TagSignature) -> bool {
+        self.edit(|p| crate::profile::cms_write_tag(p, sig.to_u32(), None))
     }
     /// `set_color_space` — `&mut self`.
     pub fn set_color_space(&mut self, s: ColorSpaceSignature) {
-        self.icc.color_space = s.to_u32();
+        self.edit(|p| p.color_space = s.to_u32());
     }
     /// `set_device_class` — `&mut self`.
     pub fn set_device_class(&mut self, c: ProfileClassSignature) {
-        self.icc.device_class = c.to_u32();
+        self.edit(|p| p.device_class = c.to_u32());
     }
     /// `info(InfoType, Locale)` — `&self`; description/manufacturer/
     /// copyright text from the MLU tags.
@@ -1376,6 +1810,9 @@ impl<C> Profile<C> {
     }
     /// `&mut` — for plan-building (lazy materialization).
     pub fn inner_mut(&mut self) -> &mut crate::profile::IccProfile {
+        // Edits made here reach only the frozen profile; later saves
+        // re-encode every tag from it.
+        self.pristine = None;
         &mut self.icc
     }
 }
@@ -1421,7 +1858,7 @@ impl<I: Copy + bytemuck::Pod, O: Copy + bytemuck::Pod> Transform<I, O, GlobalCon
         out_format: PixelFormat,
         intent: Intent,
     ) -> LCMSResult<Self> {
-        Self::with_flags(input, in_format, output, out_format, intent, Flags::NONE)
+        Self::new_context(GlobalContext, input, in_format, output, out_format, intent)
     }
 
     /// `cmsCreateTransform` with flags.
@@ -1433,23 +1870,176 @@ impl<I: Copy + bytemuck::Pod, O: Copy + bytemuck::Pod> Transform<I, O, GlobalCon
         intent: Intent,
         flags: Flags,
     ) -> LCMSResult<Self> {
-        let mut profs = [input.icc.clone(), output.icc.clone()];
-        let mut bpc = [false, false];
-        let intents = [intent as u32; 2];
-        let states = [3.0f64; 2];
+        Self::new_flags_context(
+            GlobalContext,
+            input,
+            in_format,
+            output,
+            out_format,
+            intent,
+            flags,
+        )
+    }
+
+    /// `cmsCreateTransform` with flags of either cache marker; the
+    /// transform keeps the default `AllowCache` type, as in the lcms2 crate.
+    pub fn new_flags<Fl: CacheFlag>(
+        input: &Profile,
+        in_format: PixelFormat,
+        output: &Profile,
+        out_format: PixelFormat,
+        intent: Intent,
+        flags: Flags<Fl>,
+    ) -> LCMSResult<Self> {
+        Self::new_flags_context(
+            GlobalContext,
+            input,
+            in_format,
+            output,
+            out_format,
+            intent,
+            flags.allow_cache(),
+        )
+    }
+
+    /// `cmsCreateMultiprofileTransform` — a chain of profiles.
+    pub fn new_multiprofile(
+        profiles: &[&Profile],
+        in_format: PixelFormat,
+        out_format: PixelFormat,
+        intent: Intent,
+        flags: Flags,
+    ) -> LCMSResult<Self> {
+        Self::new_multiprofile_context(
+            GlobalContext,
+            profiles,
+            in_format,
+            out_format,
+            intent,
+            flags,
+        )
+    }
+
+    /// `cmsCreateProofingTransform` — `input -> output` while simulating
+    /// `proofing`. With `SOFT_PROOFING` the output shows what `proofing`
+    /// would reproduce (via `proofing_intent`); with `GAMUT_CHECK` colors it
+    /// can't reproduce become the alarm codes. Without either flag this is a
+    /// plain transform, as in C.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_proofing(
+        input: &Profile,
+        in_format: PixelFormat,
+        output: &Profile,
+        out_format: PixelFormat,
+        proofing: &Profile,
+        intent: Intent,
+        proofing_intent: Intent,
+        flags: Flags,
+    ) -> LCMSResult<Self> {
+        Self::new_proofing_context(
+            GlobalContext,
+            input,
+            in_format,
+            output,
+            out_format,
+            proofing,
+            intent,
+            proofing_intent,
+            flags,
+        )
+    }
+
+    /// The same as [`Transform::new_proofing`]; kept for existing callers.
+    #[allow(clippy::too_many_arguments)]
+    #[deprecated(note = "identical to new_proofing")]
+    pub fn new_proofing_flags(
+        input: &Profile,
+        in_format: PixelFormat,
+        output: &Profile,
+        out_format: PixelFormat,
+        proofing: &Profile,
+        intent: Intent,
+        proofing_intent: Intent,
+        flags: Flags,
+    ) -> LCMSResult<Self> {
+        Self::new_proofing(
+            input,
+            in_format,
+            output,
+            out_format,
+            proofing,
+            intent,
+            proofing_intent,
+            flags,
+        )
+    }
+}
+
+impl<I: Copy + bytemuck::Pod, O: Copy + bytemuck::Pod, C: sealed::Context>
+    Transform<I, O, C, AllowCache>
+{
+    /// `cmsCreateTransformTHR` — no flags.
+    pub fn new_context(
+        context: impl AsRef<C>,
+        input: &Profile<C>,
+        in_format: PixelFormat,
+        output: &Profile<C>,
+        out_format: PixelFormat,
+        intent: Intent,
+    ) -> LCMSResult<Self> {
+        Self::new_flags_context(
+            context,
+            input,
+            in_format,
+            output,
+            out_format,
+            intent,
+            Flags::NONE,
+        )
+    }
+}
+
+impl<I: Copy + bytemuck::Pod, O: Copy + bytemuck::Pod, C: sealed::Context, F: CacheFlag>
+    Transform<I, O, C, F>
+{
+    /// `cmsCreateExtendedTransform` with C's per-profile settings:
+    /// black-point compensation from the flags (unless `bpc` overrides it)
+    /// and the context's adaptation state for every profile.
+    #[allow(clippy::too_many_arguments)]
+    fn link(
+        context: &C,
+        profiles: &[&crate::profile::IccProfile],
+        intents: &[u32],
+        bpc: Option<&[bool]>,
+        gamut: Option<&crate::profile::IccProfile>,
+        in_format: PixelFormat,
+        out_format: PixelFormat,
+        flags: u32,
+    ) -> LCMSResult<Self> {
+        let ctx = context.port_context();
+        let mut profs: Vec<Box<crate::profile::IccProfile>> =
+            profiles.iter().map(|&p| Box::new(p.clone())).collect();
+        let do_bpc = flags & types::FLAGS_BLACKPOINTCOMPENSATION != 0;
+        let mut bpc = match bpc {
+            Some(b) => b.to_vec(),
+            None => vec![do_bpc; profs.len()],
+        };
+        let adaptation = vec![xform::get_adaptation_state(ctx.as_ref()); profs.len()];
+        let mut gamut = gamut.cloned();
+        let gamut_pcs_position = if gamut.is_some() { 1 } else { 0 };
         let t = xform::create_extended_transform(
-            None,
+            ctx,
             &mut profs,
             &mut bpc,
-            &intents,
-            &states,
-            None,
-            0,
+            intents,
+            &adaptation,
+            gamut.as_mut(),
+            gamut_pcs_position,
             in_format.0,
             out_format.0,
-            flags.0,
+            flags,
         )
-        .ok_or(Error::ObjectCreationError)?;
+        .ok_or_else(|| last_or(types::ERROR_UNDEFINED, "transform creation failed"))?;
         Ok(Transform {
             inner: Mutex::new(*t),
             _i: PhantomData,
@@ -1457,6 +2047,147 @@ impl<I: Copy + bytemuck::Pod, O: Copy + bytemuck::Pod> Transform<I, O, GlobalCon
             _c: PhantomData,
             _f: PhantomData,
         })
+    }
+
+    /// `cmsCreateTransformTHR`
+    pub fn new_flags_context(
+        context: impl AsRef<C>,
+        input: &Profile<C>,
+        in_format: PixelFormat,
+        output: &Profile<C>,
+        out_format: PixelFormat,
+        intent: Intent,
+        flags: Flags<F>,
+    ) -> LCMSResult<Self> {
+        Self::new_multiprofile_context(
+            context,
+            &[input, output],
+            in_format,
+            out_format,
+            intent,
+            flags,
+        )
+    }
+
+    /// `cmsCreateMultiprofileTransformTHR`
+    pub fn new_multiprofile_context(
+        context: impl AsRef<C>,
+        profiles: &[&Profile<C>],
+        in_format: PixelFormat,
+        out_format: PixelFormat,
+        intent: Intent,
+        flags: Flags<F>,
+    ) -> LCMSResult<Self> {
+        let icc: Vec<&crate::profile::IccProfile> = profiles.iter().map(|p| &*p.icc).collect();
+        let intents = vec![intent as u32; icc.len()];
+        Self::link(
+            context.as_ref(),
+            &icc,
+            &intents,
+            None,
+            None,
+            in_format,
+            out_format,
+            flags.0,
+        )
+    }
+
+    /// `cmsCreateProofingTransformTHR` — see [`Transform::new_proofing`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_proofing_context(
+        context: impl AsRef<C>,
+        input: &Profile<C>,
+        in_format: PixelFormat,
+        output: &Profile<C>,
+        out_format: PixelFormat,
+        proofing: &Profile<C>,
+        intent: Intent,
+        proofing_intent: Intent,
+        flags: Flags<F>,
+    ) -> LCMSResult<Self> {
+        if flags.0 & (types::FLAGS_SOFTPROOFING | types::FLAGS_GAMUTCHECK) == 0 {
+            return Self::new_flags_context(
+                context, input, in_format, output, out_format, intent, flags,
+            );
+        }
+        // C: {Input, Proofing, Proofing, Output}, intents {nIntent, nIntent,
+        // RELATIVE_COLORIMETRIC, ProofingIntent}, BPC {DoBPC, DoBPC, 0, 0},
+        // gamut-check profile = Proofing at chain position 1.
+        let do_bpc = flags.0 & types::FLAGS_BLACKPOINTCOMPENSATION != 0;
+        let intent = intent as u32;
+        Self::link(
+            context.as_ref(),
+            &[&input.icc, &proofing.icc, &proofing.icc, &output.icc],
+            &[
+                intent,
+                intent,
+                Intent::RelativeColorimetric as u32,
+                proofing_intent as u32,
+            ],
+            Some(&[do_bpc, do_bpc, false, false]),
+            Some(&proofing.icc),
+            in_format,
+            out_format,
+            flags.0,
+        )
+    }
+}
+
+impl<I, O, C, F> Transform<I, O, C, F> {
+    /// `cmsGetTransformInputFormat`
+    pub fn input_format(&self) -> PixelFormat {
+        PixelFormat(
+            self.inner
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .input_format,
+        )
+    }
+    /// `cmsGetTransformOutputFormat`
+    pub fn output_format(&self) -> PixelFormat {
+        PixelFormat(
+            self.inner
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .output_format,
+        )
+    }
+    /// The same as [`Transform::input_format`] (both names exist in the lcms2 crate).
+    pub fn input_pixel_format(&self) -> PixelFormat {
+        self.input_format()
+    }
+    /// The same as [`Transform::output_format`].
+    pub fn output_pixel_format(&self) -> PixelFormat {
+        self.output_format()
+    }
+}
+
+impl<I, O, C, F> fmt::Debug for Transform<I, O, C, F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Transform")
+            .field("input_format", &self.input_format())
+            .field("output_format", &self.output_format())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<I, O, F> Transform<I, O, GlobalContext, F> {
+    /// `cmsSetAdaptationState(-1)` — the global adaptation state.
+    pub fn global_adaptation_state() -> f64 {
+        xform::get_adaptation_state(None)
+    }
+    /// `cmsSetAdaptationState` — for absolute-colorimetric transforms made
+    /// after this call.
+    pub fn set_global_adaptation_state(value: f64) {
+        xform::set_adaptation_state(None, value);
+    }
+    /// `cmsGetAlarmCodes` — the global out-of-gamut codes.
+    pub fn global_alarm_codes() -> [u16; 16] {
+        xform::get_alarm_codes(None)
+    }
+    /// `cmsSetAlarmCodes`
+    pub fn set_global_alarm_codes(codes: [u16; 16]) {
+        xform::set_alarm_codes(None, &codes);
     }
 }
 
@@ -1519,24 +2250,15 @@ pub trait ColorSpaceSignatureExt: Sized + Copy {
     /// `cmsChannelsOf` — channel count (3 on error, matching lcms2's quirk).
     fn channels(self) -> u32;
     /// `PixelType` — the packed-format pixel-type bits for the color space.
-    fn pixel_type(self) -> u32;
+    fn pixel_type(self) -> PixelType;
 }
 impl ColorSpaceSignatureExt for ColorSpaceSignature {
     fn channels(self) -> u32 {
         crate::pcs::channels_of(self.to_u32())
     }
-    fn pixel_type(self) -> u32 {
-        // the PT_* pixel-type nibble for the color space (no
-        // `cms_pixel_type` fn in the port — a direct sig map).
-        match self {
-            ColorSpaceSignature::GrayData => PT_GRAY,
-            ColorSpaceSignature::RgbData => PT_RGB,
-            ColorSpaceSignature::CmykData => PT_CMYK,
-            ColorSpaceSignature::XYZData => PT_XYZ,
-            ColorSpaceSignature::LabData => PT_LAB,
-            ColorSpaceSignature::Sig1colorData => PT_GRAY,
-            _ => PT_RGB,
-        }
+    /// `_cmsLCMScolorSpace` — the `PT_*` code; 0 (`PT_ANY`) if unknown.
+    fn pixel_type(self) -> PixelType {
+        PixelType(crate::pcs::lcms_color_space(self.to_u32()) as u32)
     }
 }
 
@@ -1640,8 +2362,32 @@ impl CIELabExt for CIELAB {
 
 // -- CIECAM02 -----------------------------------------------------------------
 
-/// `ViewingConditions` — the lcms2-crate CIECAM02 viewing-conditions.
-pub type ViewingConditions = types::ViewingConditions;
+/// `ViewingConditions` — CIECAM02 viewing conditions, with the field names
+/// of `lcms2-sys` `ViewingConditions` (C's `cmsViewingConditions`).
+#[derive(Debug, Copy, Clone, Default, PartialEq)]
+#[allow(
+    non_snake_case,
+    reason = "lcms2-sys field names, for drop-in compatibility"
+)]
+pub struct ViewingConditions {
+    pub whitePoint: CIEXYZ,
+    pub Yb: f64,
+    pub La: f64,
+    pub surround: Surround,
+    pub D_value: f64,
+}
+/// `Surround` — the CIECAM02 surround (`AVG_SURROUND`..`CUTSHEET_SURROUND`).
+#[derive(Debug, Copy, Clone, Default, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum Surround {
+    #[default]
+    Avg = 1,
+    Dim = 2,
+    Dark = 3,
+    Cutsheet = 4,
+}
+/// `D_CALCULATE` — compute `D_value` from the conditions.
+pub const D_CALCULATE: f64 = -1.0;
 /// `JCh` — the CIECAM02 output (lightness/chroma/hue).
 pub type JCh = types::JCh;
 
@@ -1653,7 +2399,14 @@ pub struct CIECAM02 {
 impl CIECAM02 {
     /// `cmsCIECAM02Init` — from viewing conditions.
     pub fn new(conditions: ViewingConditions) -> LCMSResult<Self> {
-        let inner = crate::cam02::CieCam02::new(None, &conditions);
+        let vc = types::ViewingConditions {
+            white_point: conditions.whitePoint,
+            Yb: conditions.Yb,
+            La: conditions.La,
+            surround: conditions.surround as u32,
+            D_value: conditions.D_value,
+        };
+        let inner = crate::cam02::CieCam02::new(None, &vc);
         Ok(CIECAM02 { inner })
     }
     /// `cmsCIECAM02Forward` — XYZ -> JCh.
@@ -1743,164 +2496,162 @@ impl Default for Dict {
 
 // -- stage iterator -------------------------------------------------------------
 
-/// `StagesIter` — the lcms2-crate pipeline-stage iterator.
-/// Walks the `Option<Box<Stage>>` linked list.
-pub struct StagesIter<'a>(Option<&'a StageRef>);
-impl<'a> Iterator for StagesIter<'a> {
-    type Item = &'a StageRef;
-    fn next(&mut self) -> Option<Self::Item> {
-        let s = self.0?;
-        self.0 = s.next.as_deref();
-        Some(s)
+/// `StagesIter` — the lcms2 crate's stage iterator; `PipelineRef::stages()`
+/// (shared with [`crate::api`]) returns it.
+pub type StagesIter<'a> = crate::api::Stages<'a>;
+impl crate::lut::Pipeline {
+    /// `cmsPipelineEval16` / `cmsPipelineEvalFloat` on `u16`, `f32` or `f64`.
+    pub fn eval<V: FloatOrU16>(&self, input: &[V], output: &mut [V]) {
+        V::eval_pipeline(self, input, output);
     }
-}
-impl Pipeline {
-    /// `cmsPipelineStageIterator` — iterate stages head -> tail.
-    pub fn stages(&self) -> StagesIter<'_> {
-        StagesIter(self.0.elements.as_deref())
+    /// The same as [`eval`](Self::eval). Safe here; the lcms2 crate's
+    /// version is `unsafe` because it skips the slice-length checks.
+    pub fn eval_unchecked<V: FloatOrU16>(&self, input: &[V], output: &mut [V]) {
+        V::eval_pipeline(self, input, output);
     }
 }
 
-// -- context-generic + extended transform ctors --------------------------------
+// -- context-generic profile constructors (`*THR`) -------------------------------
 
-impl Profile<GlobalContext> {
-    /// `cmsOpenProfileFromFileTHR` — the context-generic open.
+impl<C: sealed::Context> Profile<C> {
+    fn from_icc(icc: Option<Box<crate::profile::IccProfile>>) -> LCMSResult<Self> {
+        let mut icc =
+            icc.ok_or_else(|| last_or(types::ERROR_UNDEFINED, "profile creation failed"))?;
+        prof::freeze(&mut icc);
+        Ok(Profile {
+            icc,
+            pristine: None,
+            _ctx: PhantomData,
+        })
+    }
+    /// `cmsOpenProfileFromMemTHR`
+    pub fn new_icc_context(context: impl AsRef<C>, data: &[u8]) -> LCMSResult<Self> {
+        prof::open_profile_from_mem(context.as_ref().port_context(), data)
+            .map(Self::opened)
+            .ok_or_else(|| last_or(types::ERROR_READ, "open_profile_from_mem failed"))
+    }
+    /// `cmsOpenProfileFromFileTHR`
     pub fn new_file_context<P: AsRef<std::path::Path>>(
-        _ctx: &ThreadContext,
+        context: impl AsRef<C>,
         path: P,
-    ) -> std::io::Result<Profile<ThreadContext>> {
+    ) -> std::io::Result<Self> {
         let data = std::fs::read(path)?;
-        Profile::<ThreadContext>::new_icc_ctx_data(&data)
+        Self::new_icc_context(context, &data)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
     }
-}
-impl Profile<ThreadContext> {
-    fn new_icc_ctx_data(data: &[u8]) -> LCMSResult<Self> {
-        match prof::open_profile_from_mem(None, data) {
-            Some(mut icc) => {
-                prof::freeze(&mut icc);
-                Ok(Profile {
-                    icc,
-                    _ctx: PhantomData,
-                })
-            }
-            None => Err(Error::ObjectCreationError),
-        }
+    /// `cmsCreate_sRGBProfileTHR`
+    pub fn new_srgb_context(context: impl AsRef<C>) -> Self {
+        Self::from_icc(virt::create_srgb_profile(context.as_ref().port_context()))
+            .expect("the built-in sRGB profile")
     }
-    /// `cmsCreate_sRGBProfileTHR`.
-    pub fn new_srgb_context(_ctx: &ThreadContext) -> Self {
-        Profile {
-            icc: virt::create_srgb_profile(None).expect("create_srgb_profile failed"),
-            _ctx: PhantomData,
-        }
-    }
-    /// `cmsCreateLab4ProfileTHR`.
-    pub fn new_lab4_context(_ctx: &ThreadContext) -> Self {
-        Profile {
-            icc: virt::create_lab4_profile(None, None).expect("create_lab4_profile failed"),
-            _ctx: PhantomData,
-        }
-    }
-}
-
-impl<I: Copy + bytemuck::Pod, O: Copy + bytemuck::Pod> Transform<I, O, GlobalContext, AllowCache> {
-    /// `cmsCreateMultiprofileTransform` — a chain of N profiles
-    /// (input -> [intermediate profiles] -> output).
-    pub fn new_multiprofile(
-        profiles: &[&Profile],
-        in_format: PixelFormat,
-        out_format: PixelFormat,
-        intent: Intent,
-        flags: Flags,
+    /// `cmsCreateRGBProfileTHR` — `transfer_function` holds the red, green
+    /// and blue curves; any other count is an error.
+    pub fn new_rgb_context(
+        context: impl AsRef<C>,
+        white_point: &CIExyY,
+        primaries: &CIExyYTRIPLE,
+        transfer_function: &[&ToneCurve],
     ) -> LCMSResult<Self> {
-        let mut profs: Vec<Box<crate::profile::IccProfile>> =
-            profiles.iter().map(|p| p.icc.clone()).collect();
-        let n = profs.len();
-        let mut bpc = vec![false; n];
-        let intents = vec![intent as u32; n];
-        let states = vec![3.0f64; n];
-        let t = xform::create_extended_transform(
-            None,
-            &mut profs,
-            &mut bpc,
-            &intents,
-            &states,
-            None,
-            0,
-            in_format.0,
-            out_format.0,
-            flags.0,
-        )
-        .ok_or(Error::ObjectCreationError)?;
-        Ok(Transform {
-            inner: Mutex::new(*t),
-            _i: PhantomData,
-            _o: PhantomData,
-            _c: PhantomData,
-            _f: PhantomData,
-        })
+        let [r, g, b] = transfer_function else {
+            return Err(Error::ObjectCreationError);
+        };
+        Self::from_icc(virt::create_rgb_profile(
+            context.as_ref().port_context(),
+            Some(white_point),
+            Some(primaries),
+            Some([&r.0, &g.0, &b.0]),
+        ))
     }
-
-    /// `cmsCreateProofingTransform` — input -> proof -> output with the
-    /// proofing profile's gamut check on `prove_intent`.
-    pub fn new_proofing(
-        input: &Profile,
-        in_format: PixelFormat,
-        output: &Profile,
-        out_format: PixelFormat,
-        proofing: &Profile,
-        intent: Intent,
-        prove_intent: Intent,
-        flags: Flags,
+    /// `cmsCreateGrayProfileTHR`
+    pub fn new_gray_context(
+        context: impl AsRef<C>,
+        white_point: &CIExyY,
+        curve: &ToneCurveRef,
     ) -> LCMSResult<Self> {
-        Self::new_multiprofile(
-            &[input, proofing, output],
-            in_format,
-            out_format,
-            intent,
-            flags,
-        )
-        .inspect(|_t| {
-            let _ = prove_intent; // gamut state wired in the C-extended call
-        })
+        Self::from_icc(virt::create_gray_profile(
+            context.as_ref().port_context(),
+            Some(white_point),
+            Some(curve),
+        ))
     }
-
-    /// `cmsCreateProofingTransform` with full flag set — kept for
-    /// signature parity with the lcms2 crate's `new_proofing_context`.
-    pub fn new_proofing_flags(
-        input: &Profile,
-        in_format: PixelFormat,
-        output: &Profile,
-        out_format: PixelFormat,
-        proofing: &Profile,
-        intent: Intent,
-        prove_intent: Intent,
-        flags: Flags,
+    /// `cmsCreateLab2ProfileTHR`
+    pub fn new_lab2_context(context: impl AsRef<C>, white_point: &CIExyY) -> LCMSResult<Self> {
+        Self::from_icc(virt::create_lab2_profile(
+            context.as_ref().port_context(),
+            Some(white_point),
+        ))
+    }
+    /// `cmsCreateLab4ProfileTHR`
+    pub fn new_lab4_context(context: impl AsRef<C>, white_point: &CIExyY) -> LCMSResult<Self> {
+        Self::from_icc(virt::create_lab4_profile(
+            context.as_ref().port_context(),
+            Some(white_point),
+        ))
+    }
+    /// `cmsCreateXYZProfileTHR`
+    pub fn new_xyz_context(context: impl AsRef<C>) -> Self {
+        Self::from_icc(virt::create_xyz_profile(context.as_ref().port_context()))
+            .expect("the built-in XYZ profile")
+    }
+    /// `cmsCreateNULLProfileTHR`
+    pub fn new_null_context(context: impl AsRef<C>) -> Self {
+        Self::from_icc(virt::create_null_profile(context.as_ref().port_context()))
+            .expect("the built-in NULL profile")
+    }
+    /// `cmsCreate_OkLabProfile`
+    pub fn new_oklab_context(context: impl AsRef<C>) -> LCMSResult<Self> {
+        Self::from_icc(virt::create_oklab_profile(context.as_ref().port_context()))
+    }
+    /// `cmsCreateBCHSWabstractProfileTHR` — brightness, contrast, hue and
+    /// saturation in Lab, plus an optional white-point move given as
+    /// temperatures in kelvin.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_bchsw_abstract_context(
+        context: impl AsRef<C>,
+        lut_points: usize,
+        bright: f64,
+        contrast: f64,
+        hue: f64,
+        saturation: f64,
+        temp_src_dst: Option<(u32, u32)>,
     ) -> LCMSResult<Self> {
-        let mut profs = [input.icc.clone(), proofing.icc.clone(), output.icc.clone()];
-        let mut bpc = [false, false, false];
-        let intents = [intent as u32, prove_intent as u32, intent as u32];
-        let states = [3.0f64; 3];
-        let t = xform::create_extended_transform(
-            None,
-            &mut profs,
-            &mut bpc,
-            &intents,
-            &states,
-            None,
-            0,
-            in_format.0,
-            out_format.0,
-            flags.0,
-        )
-        .ok_or(Error::ObjectCreationError)?;
-        Ok(Transform {
-            inner: Mutex::new(*t),
-            _i: PhantomData,
-            _o: PhantomData,
-            _c: PhantomData,
-            _f: PhantomData,
-        })
+        let (src, dst) = temp_src_dst.unwrap_or((0, 0));
+        Self::from_icc(virt::create_bchsw_abstract_profile(
+            context.as_ref().port_context(),
+            lut_points as u32,
+            bright,
+            contrast,
+            hue,
+            saturation,
+            src,
+            dst,
+        ))
+    }
+    /// `cmsCreateLinearizationDeviceLinkTHR`. Safe here; the lcms2 crate's
+    /// version is `unsafe` because C trusts the curve count.
+    pub fn new_linearization_device_link_context(
+        context: impl AsRef<C>,
+        color_space: ColorSpaceSignature,
+        curves: &[ToneCurveRef],
+    ) -> LCMSResult<Self> {
+        let refs: Vec<&ToneCurveRef> = curves.iter().collect();
+        Self::from_icc(virt::create_linearization_device_link(
+            context.as_ref().port_context(),
+            color_space.to_u32(),
+            &refs,
+        ))
+    }
+    /// `cmsCreateInkLimitingDeviceLinkTHR` — only `CmykData` is supported.
+    pub fn ink_limiting_context(
+        context: impl AsRef<C>,
+        color_space: ColorSpaceSignature,
+        limit: f64,
+    ) -> LCMSResult<Self> {
+        Self::from_icc(virt::create_ink_limiting_device_link(
+            context.as_ref().port_context(),
+            color_space.to_u32(),
+            limit,
+        ))
     }
 }
 
@@ -1909,12 +2660,7 @@ impl<I: Copy + bytemuck::Pod, O: Copy + bytemuck::Pod> Transform<I, O, GlobalCon
 impl Profile<GlobalContext> {
     /// `cmsCreateInkLimitingDeviceLink` — a CMYK->CMYK ink-limiting link.
     pub fn ink_limiting(color_space: ColorSpaceSignature, limit: f64) -> LCMSResult<Self> {
-        virt::create_ink_limiting_device_link(None, color_space.to_u32(), limit)
-            .map(|icc| Profile {
-                icc,
-                _ctx: PhantomData,
-            })
-            .ok_or(Error::ObjectCreationError)
+        Self::ink_limiting_context(GlobalContext, color_space, limit)
     }
     /// `cmsTransform2DeviceLink` — a devicelink profile from a transform.
     pub fn new_device_link<I: Copy + bytemuck::Pod, O: Copy + bytemuck::Pod>(
@@ -1926,6 +2672,7 @@ impl Profile<GlobalContext> {
         virt::transform2_device_link(&mut xf, version, 0)
             .map(|icc| Profile {
                 icc,
+                pristine: None,
                 _ctx: PhantomData,
             })
             .ok_or(Error::ObjectCreationError)
@@ -2055,4 +2802,29 @@ impl ThreadContext {
     /// `cmsSetLogErrorHandlerTHR` — set the context's error handler
     /// (no-op — errors surface via `signal_error`/`last_error`).
     pub fn set_error_logging_function(&mut self) {}
+}
+
+// -- AsRef / AsMut between the owned wrappers and their borrowed forms ---------
+// (the lcms2 crate gets these from `foreign-types`).
+
+macro_rules! owned_ref {
+    ($($owned:ty => $borrowed:ty),* $(,)?) => {$(
+        impl AsRef<$borrowed> for $owned {
+            fn as_ref(&self) -> &$borrowed {
+                &self.0
+            }
+        }
+        impl AsMut<$borrowed> for $owned {
+            fn as_mut(&mut self) -> &mut $borrowed {
+                &mut self.0
+            }
+        }
+    )*};
+}
+owned_ref! {
+    MLU => MLURef,
+    NamedColorList => NamedColorListRef,
+    Pipeline => PipelineRef,
+    Stage => StageRef,
+    ToneCurve => ToneCurveRef,
 }

@@ -1,14 +1,14 @@
-//! The `lcms2` crate's own test suite, extracted verbatim from
-//! `lcms2` 6.2.0 (github.com/kornelski/lcms2-rs), MIT license.
-//! Copyright (c) the lcms2-rs contributors. Used per MIT terms as a
-//! compat gate: every test must pass against `lcms::lcms2` with only
-//! the import changed (`lcms2::` → `lcms::lcms2::`).
-#![allow(unused)]
+//! The `lcms2` crate's own test suite, extracted from `lcms2` 6.3.0
+//! (github.com/kornelski/rust-lcms2), MIT license. Copyright (c) the
+//! lcms2-rs contributors. Used per MIT terms as a compat gate: every test
+//! must pass against `lcms::lcms2`. Only the import (`lcms2::` →
+//! `lcms::lcms2::`) and rustfmt layout differ from upstream. Regenerate
+//! with `just lcms2-api-tests`.
+#![allow(unused, clippy::default_constructed_unit_structs)]
 use lcms::lcms2::*;
 
 // -- profile.rs::tags_read
 #[test]
-
 fn tags_read() {
     let prof = Profile::new_srgb();
     assert!(prof.read_tag(TagSignature::BToD0Tag).is_none());
@@ -23,7 +23,6 @@ fn tags_read() {
 
 // -- profile.rs::tags_write
 #[test]
-
 fn tags_write() {
     let mut p = Profile::new_placeholder();
     let mut mlu = MLU::new(1);
@@ -60,7 +59,6 @@ fn tags_write() {
 
 // -- profile.rs::setters
 #[test]
-
 fn setters() {
     let mut p = Profile::new_placeholder();
     assert_eq!(ColorSpaceSignature::Sig1colorData, p.color_space());
@@ -70,7 +68,6 @@ fn setters() {
 
 // -- profile.rs::icc
 #[test]
-
 fn icc() {
     let prof = Profile::new_xyz();
     assert!(prof.icc().unwrap().len() > 300);
@@ -79,7 +76,6 @@ fn icc() {
 
 // -- profile.rs::bad_icc
 #[test]
-
 fn bad_icc() {
     let err = Profile::new_icc(&[1, 2, 3]);
     assert!(err.is_err());
@@ -87,7 +83,6 @@ fn bad_icc() {
 
 // -- profile.rs::unwind_safety
 #[test]
-
 fn unwind_safety() {
     let profile = &Profile::new_xyz();
     std::panic::catch_unwind(|| {
@@ -96,9 +91,19 @@ fn unwind_safety() {
     .unwrap();
 }
 
+// -- profile.rs::color_space_valid
+#[test]
+fn color_space_valid() {
+    let mut icc = Profile::new_srgb().icc().unwrap();
+    icc[16..20].copy_from_slice(b"ZZZZ"); // colorSpace
+    icc[64..68].copy_from_slice(&0x1000u32.to_be_bytes()); // renderingIntent
+    let p = Profile::new_icc(&icc).unwrap();
+
+    assert_eq!(p.color_space(), ColorSpaceSignature::Sig1colorData);
+}
+
 // -- mlu.rs::mlu
 #[test]
-
 fn mlu() {
     let _ = MLU::new(0);
     let mut m = MLU::new(1);
@@ -116,7 +121,6 @@ fn mlu() {
 
 // -- namedcolorlist.rs::named
 #[test]
-
 fn named() {
     let mut n = NamedColorList::new(10, 3, "hello", "world").unwrap();
     assert!(n.append(
@@ -134,7 +138,6 @@ fn named() {
 
 // -- pipeline.rs::pipeline
 #[test]
-
 fn pipeline() {
     let p = Pipeline::new(123, 12);
     assert!(p.is_err());
@@ -147,7 +150,6 @@ fn pipeline() {
 
 // -- tonecurve.rs::tones
 #[test]
-
 fn tones() {
     let _ = ToneCurve::new(0.);
     let _ = ToneCurve::new(1230.);
@@ -173,7 +175,6 @@ fn tones() {
 
 // -- context.rs::context
 #[test]
-
 fn context() {
     let mut c = ThreadContext::new();
     assert!(c.user_data().is_null());
@@ -185,19 +186,17 @@ fn context() {
             .contains_key(&Intent::RelativeColorimetric)
     );
 
-    let _ = GlobalContext;
+    let _ = GlobalContext::default();
 }
 
 // -- ext.rs::temp
 #[test]
-
 fn temp() {
     assert!(crate::white_point_from_temp(4000.).is_some());
 }
 
 // -- flags.rs::flags
 #[test]
-
 fn flags() {
     let _ = Flags::default();
     let mut t = Flags::COPY_ALPHA | Flags::NO_OPTIMIZE;
@@ -213,7 +212,6 @@ fn flags() {
 
 // -- locale.rs::locale
 #[test]
-
 fn locale() {
     let l = Locale::new("");
     assert_eq!([0 as c_char; 3], l.language);
@@ -244,7 +242,6 @@ fn locale() {
 
 // -- tag.rs::tone_curves_tag
 #[test]
-
 fn tone_curves_tag() {
     let mut icc = Profile::new_srgb();
     let _ = icc.read_tag(TagSignature::VcgtTag);

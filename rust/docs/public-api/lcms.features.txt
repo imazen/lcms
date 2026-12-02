@@ -10,15 +10,15 @@
 ## summary
 #
 #   pub modules                                30
-#   pub types (struct/enum/trait/alias)       178
-#   pub consts/statics                        126
+#   pub types (struct/enum/trait/alias)       183
+#   pub consts/statics                        266
 #   free functions                            394
-#   inherent methods                          455
-#   struct fields                             393
-#   enum variants                             318
+#   inherent methods                          522
+#   struct fields                             398
+#   enum variants                             352
 #   re-exports                                  3
-#   trait roster entries (type × trait)       279
-#   auto-trait-complete types                  96
+#   trait roster entries (type × trait)       321
+#   auto-trait-complete types                  98
 #   auto-trait exceptions                      10
 #
 # per-module pub lines:
@@ -38,11 +38,11 @@
 #   intrp                            65
 #   io                               47
 #   io1                              12
-#   lcms2                           382
-#   lut                             158
+#   lcms2                           625
+#   lut                             162
 #   md5                               6
 #   mtrx                             13
-#   named                           158
+#   named                           162
 #   opt                              34
 #   pack                            161
 #   pcs                              23
@@ -55,7 +55,7 @@
 #   wtpnt                             7
 #   xform                            74
 
-## items (1882 lines)
+## items (2133 lines)
 
 pub mod alpha
 pub fn alpha::get_formatter_alpha(core::option::Option<&context::Context>, u32, u32) -> core::option::Option<alpha::FormatterAlphaFn>
@@ -127,6 +127,8 @@ pub fn named::Mlu::set(&mut self, api::Locale, &str) -> api::Result<()>
 pub fn named::Mlu::set_ascii(&mut self, api::Locale, &str) -> api::Result<()>
 pub fn named::Mlu::set_text(&mut self, &str, lcms2::Locale) -> bool
 pub fn named::Mlu::set_text_ascii(&mut self, &str, lcms2::Locale) -> bool
+pub fn named::Mlu::tanslation(&self, lcms2::Locale) -> lcms2::LCMSResult<lcms2::Locale>
+pub fn named::Mlu::tanslations(&self) -> alloc::vec::Vec<lcms2::Locale>
 pub fn named::Mlu::text(&self, lcms2::Locale) -> lcms2::LCMSResult<alloc::string::String>
 pub fn named::Mlu::text_ascii(&self, lcms2::Locale) -> lcms2::LCMSResult<alloc::string::String>
 pub fn named::Mlu::translations_count(&self) -> u32
@@ -174,6 +176,8 @@ pub fn lut::Pipeline::dup(&self) -> core::option::Option<lut::Pipeline>
 pub fn lut::Pipeline::eval_reverse_float(&self, &[f32], &mut [f32], core::option::Option<&[f32]>) -> bool
 pub fn lut::Pipeline::insert_stage(&mut self, lut::StageLoc, lut::Stage) -> bool
 pub fn lut::Pipeline::unlink_stage(&mut self, lut::StageLoc) -> core::option::Option<lut::Stage>
+pub fn lut::Pipeline::eval<V: lcms2::FloatOrU16>(&self, &[V], &mut [V])
+pub fn lut::Pipeline::eval_unchecked<V: lcms2::FloatOrU16>(&self, &[V], &mut [V])
 pub fn lut::Pipeline::eval16(&self, &[u16], &mut [u16])
 pub fn lut::Pipeline::eval_float(&self, &[f32], &mut [f32])
 pub fn lut::Pipeline::first_stage(&self) -> core::option::Option<&lut::Stage>
@@ -755,6 +759,7 @@ pub lcms2::ColorSpaceSignature::HlsData
 pub lcms2::ColorSpaceSignature::HsvData
 pub lcms2::ColorSpaceSignature::LabData
 pub lcms2::ColorSpaceSignature::LuvData
+pub lcms2::ColorSpaceSignature::LuvKData
 pub lcms2::ColorSpaceSignature::MCH1Data
 pub lcms2::ColorSpaceSignature::MCH2Data
 pub lcms2::ColorSpaceSignature::MCH3Data
@@ -763,18 +768,43 @@ pub lcms2::ColorSpaceSignature::MCH5Data
 pub lcms2::ColorSpaceSignature::MCH6Data
 pub lcms2::ColorSpaceSignature::MCH7Data
 pub lcms2::ColorSpaceSignature::MCH8Data
+pub lcms2::ColorSpaceSignature::MCH9Data
+pub lcms2::ColorSpaceSignature::MCHAData
+pub lcms2::ColorSpaceSignature::MCHBData
+pub lcms2::ColorSpaceSignature::MCHCData
+pub lcms2::ColorSpaceSignature::MCHDData
+pub lcms2::ColorSpaceSignature::MCHEData
+pub lcms2::ColorSpaceSignature::MCHFData
+pub lcms2::ColorSpaceSignature::NamedData
 pub lcms2::ColorSpaceSignature::RgbData
+pub lcms2::ColorSpaceSignature::Sig10colorData
+pub lcms2::ColorSpaceSignature::Sig11colorData
+pub lcms2::ColorSpaceSignature::Sig12colorData
+pub lcms2::ColorSpaceSignature::Sig13colorData
+pub lcms2::ColorSpaceSignature::Sig14colorData
+pub lcms2::ColorSpaceSignature::Sig15colorData
 pub lcms2::ColorSpaceSignature::Sig1colorData
+pub lcms2::ColorSpaceSignature::Sig2colorData
+pub lcms2::ColorSpaceSignature::Sig3colorData
+pub lcms2::ColorSpaceSignature::Sig4colorData
+pub lcms2::ColorSpaceSignature::Sig5colorData
+pub lcms2::ColorSpaceSignature::Sig6colorData
+pub lcms2::ColorSpaceSignature::Sig7colorData
+pub lcms2::ColorSpaceSignature::Sig8colorData
+pub lcms2::ColorSpaceSignature::Sig9colorData
 pub lcms2::ColorSpaceSignature::XYZData
 pub lcms2::ColorSpaceSignature::YCbCrData
+pub lcms2::ColorSpaceSignature::YxyData
 pub fn lcms2::ColorSpaceSignature::from_u32(u32) -> core::option::Option<Self>
 pub fn lcms2::ColorSpaceSignature::to_u32(self) -> u32
 pub enum lcms2::ColorimetricIntentImageState
-pub lcms2::ColorimetricIntentImageState::Contrast
-pub lcms2::ColorimetricIntentImageState::NormalAppearance
-pub lcms2::ColorimetricIntentImageState::Simulation
-pub lcms2::ColorimetricIntentImageState::Unknown = 0
-pub lcms2::ColorimetricIntentImageState::Vivid
+pub lcms2::ColorimetricIntentImageState::FocalPlaneColorimetryEstimates
+pub lcms2::ColorimetricIntentImageState::ReflectionHardcopyOriginalColorimetry
+pub lcms2::ColorimetricIntentImageState::ReflectionPrintOutputColorimetry
+pub lcms2::ColorimetricIntentImageState::SceneAppearanceEstimates
+pub lcms2::ColorimetricIntentImageState::SceneColorimetryEstimates
+pub fn lcms2::ColorimetricIntentImageState::from_u32(u32) -> core::option::Option<Self>
+pub fn lcms2::ColorimetricIntentImageState::to_u32(self) -> u32
 pub enum lcms2::Error
 pub lcms2::Error::InvalidString
 pub lcms2::Error::MissingData
@@ -787,8 +817,15 @@ pub lcms2::InfoType::Model
 #[repr(u32)] pub enum lcms2::Intent
 pub lcms2::Intent::AbsoluteColorimetric = 3
 pub lcms2::Intent::Perceptual = 0
+pub lcms2::Intent::PreserveKOnlyPerceptual = 10
+pub lcms2::Intent::PreserveKOnlyRelativeColorimetric = 11
+pub lcms2::Intent::PreserveKOnlySaturation = 12
+pub lcms2::Intent::PreserveKPlanePerceptual = 13
+pub lcms2::Intent::PreserveKPlaneRelativeColorimetric = 14
+pub lcms2::Intent::PreserveKPlaneSaturation = 15
 pub lcms2::Intent::RelativeColorimetric = 1
 pub lcms2::Intent::Saturation = 2
+pub fn lcms2::Intent::from_u32(u32) -> core::option::Option<Self>
 pub enum lcms2::ProfileClassSignature
 pub lcms2::ProfileClassSignature::AbstractClass
 pub lcms2::ProfileClassSignature::ColorSpaceClass
@@ -799,9 +836,14 @@ pub lcms2::ProfileClassSignature::NamedColorClass
 pub lcms2::ProfileClassSignature::OutputClass
 pub fn lcms2::ProfileClassSignature::from_u32(u32) -> core::option::Option<Self>
 pub fn lcms2::ProfileClassSignature::to_u32(self) -> u32
+#[repr(u32)] pub enum lcms2::Surround
+pub lcms2::Surround::Avg = 1
+pub lcms2::Surround::Cutsheet = 4
+pub lcms2::Surround::Dark = 3
+pub lcms2::Surround::Dim = 2
 #[non_exhaustive] pub enum lcms2::Tag<'a>
 pub lcms2::Tag::CIEXYZ(&'a lcms2::CIEXYZ)
-pub lcms2::Tag::CIExyYTRIPLE(&'a lcms2::CIEXYZTRIPLE)
+pub lcms2::Tag::CIExyYTRIPLE(&'a lcms2::CIExyYTRIPLE)
 pub lcms2::Tag::ColorimetricIntentImageState(lcms2::ColorimetricIntentImageState)
 pub lcms2::Tag::ICCData(&'a lcms2::ICCData)
 pub lcms2::Tag::ICCMeasurementConditions(&'a lcms2::ICCMeasurementConditions)
@@ -945,8 +987,9 @@ pub const lcms2::Flags<lcms2::AllowCache>::NO_WHITE_ON_WHITE_FIXUP: lcms2::Flags
 pub const lcms2::Flags<lcms2::AllowCache>::NULL_TRANSFORM: lcms2::Flags
 pub const lcms2::Flags<lcms2::AllowCache>::SOFT_PROOFING: lcms2::Flags
 pub const lcms2::Flags<lcms2::DisallowCache>::NO_CACHE: lcms2::Flags<lcms2::DisallowCache>
-pub fn lcms2::Flags<F>::has(&self, lcms2::Flags<F>) -> bool
+pub fn lcms2::Flags<F>::has<G>(&self, lcms2::Flags<G>) -> bool
 pub struct lcms2::GlobalContext
+pub fn lcms2::GlobalContext::new() -> Self
 pub struct lcms2::LcmsError
 pub lcms2::LcmsError::id: i32
 pub lcms2::LcmsError::message: alloc::string::String
@@ -958,7 +1001,7 @@ pub fn lcms2::Locale::language_ptr(&self) -> *const core::ffi::primitives::c_cha
 pub fn lcms2::Locale::new(&str) -> Self
 pub fn lcms2::Locale::none() -> Self
 pub struct lcms2::MLU(pub lcms2::MLURef)
-pub fn lcms2::MLU::new(u32) -> Self
+pub fn lcms2::MLU::new(usize) -> Self
 pub struct lcms2::NamedColorInfo
 pub lcms2::NamedColorInfo::colorant: alloc::vec::Vec<u16>
 pub lcms2::NamedColorInfo::name: alloc::string::String
@@ -968,79 +1011,261 @@ pub lcms2::NamedColorInfo::suffix: alloc::string::String
 pub struct lcms2::NamedColorList(pub lcms2::NamedColorListRef)
 pub fn lcms2::NamedColorList::new(usize, usize, &str, &str) -> lcms2::LCMSResult<Self>
 pub struct lcms2::Pipeline(pub lcms2::PipelineRef)
-pub fn lcms2::Pipeline::cat(&mut self, &lcms2::PipelineRef) -> bool
-pub fn lcms2::Pipeline::eval<V: lcms2::FloatOrU16>(&self, &[V], &mut [V])
 pub fn lcms2::Pipeline::first_stage(&self) -> core::option::Option<&lcms2::StageRef>
 pub fn lcms2::Pipeline::input_channels(&self) -> usize
 pub fn lcms2::Pipeline::last_stage(&self) -> core::option::Option<&lcms2::StageRef>
 pub fn lcms2::Pipeline::output_channels(&self) -> usize
 pub fn lcms2::Pipeline::stage_count(&self) -> usize
 pub fn lcms2::Pipeline::new(usize, usize) -> lcms2::LCMSResult<Self>
-pub fn lcms2::Pipeline::stages(&self) -> lcms2::StagesIter<'_>
 pub struct lcms2::PixelFormat(pub u32)
+pub const lcms2::PixelFormat::ABGR_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::ABGR_16_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::ABGR_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::ABGR_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::ABGR_8_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::ALabV2_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::ALab_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::ARGB_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::ARGB_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::ARGB_8_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::ARGB_FLT: lcms2::PixelFormat
+pub const lcms2::PixelFormat::ARGB_HALF_FLT: lcms2::PixelFormat
+pub const lcms2::PixelFormat::BGRA_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::BGRA_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::BGRA_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::BGRA_8_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::BGRA_FLT: lcms2::PixelFormat
+pub const lcms2::PixelFormat::BGRA_HALF_FLT: lcms2::PixelFormat
+pub const lcms2::PixelFormat::BGR_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::BGR_16_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::BGR_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::BGR_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::BGR_8_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::BGR_DBL: lcms2::PixelFormat
+pub const lcms2::PixelFormat::BGR_FLT: lcms2::PixelFormat
+pub const lcms2::PixelFormat::BGR_HALF_FLT: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK10_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK10_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK10_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK11_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK11_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK11_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK12_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK12_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK12_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK5_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK5_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK5_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK6_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK6_16_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK6_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK6_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK6_8_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK7_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK7_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK7_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK8_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK8_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK8_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK9_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK9_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK9_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYKA_8: lcms2::PixelFormat
 pub const lcms2::PixelFormat::CMYK_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK_16_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK_16_REV: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK_16_SE: lcms2::PixelFormat
 pub const lcms2::PixelFormat::CMYK_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK_8_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK_8_REV: lcms2::PixelFormat
 pub const lcms2::PixelFormat::CMYK_DBL: lcms2::PixelFormat
 pub const lcms2::PixelFormat::CMYK_FLT: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMYK_HALF_FLT: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMY_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMY_16_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMY_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMY_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::CMY_8_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::GRAYA_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::GRAYA_16_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::GRAYA_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::GRAYA_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::GRAYA_8_PLANAR: lcms2::PixelFormat
 pub const lcms2::PixelFormat::GRAY_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::GRAY_16_REV: lcms2::PixelFormat
+pub const lcms2::PixelFormat::GRAY_16_SE: lcms2::PixelFormat
 pub const lcms2::PixelFormat::GRAY_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::GRAY_8_REV: lcms2::PixelFormat
 pub const lcms2::PixelFormat::GRAY_DBL: lcms2::PixelFormat
 pub const lcms2::PixelFormat::GRAY_FLT: lcms2::PixelFormat
+pub const lcms2::PixelFormat::GRAY_HALF_FLT: lcms2::PixelFormat
+pub const lcms2::PixelFormat::HLS_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::HLS_16_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::HLS_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::HLS_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::HLS_8_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::HSV_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::HSV_16_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::HSV_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::HSV_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::HSV_8_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KCMY_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KCMY_16_REV: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KCMY_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KCMY_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KCMY_8_REV: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC10_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC10_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC10_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC11_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC11_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC11_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC12_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC12_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC12_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC5_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC5_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC5_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC7_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC7_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC7_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC8_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC8_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC8_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC9_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC9_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC9_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::KYMC_8: lcms2::PixelFormat
 pub const lcms2::PixelFormat::LAB_16: lcms2::PixelFormat
 pub const lcms2::PixelFormat::LAB_8: lcms2::PixelFormat
 pub const lcms2::PixelFormat::LAB_DBL: lcms2::PixelFormat
 pub const lcms2::PixelFormat::LAB_FLT: lcms2::PixelFormat
+pub const lcms2::PixelFormat::LabA_FLT: lcms2::PixelFormat
+pub const lcms2::PixelFormat::LabV2_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::LabV2_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::Lab_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::Lab_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::Lab_DBL: lcms2::PixelFormat
+pub const lcms2::PixelFormat::Lab_FLT: lcms2::PixelFormat
+pub const lcms2::PixelFormat::NAMED_COLOR_INDEX: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGBA_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::RGBA_16_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::RGBA_16_SE: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGBA_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::RGBA_8_PLANAR: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGBA_DBL: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGBA_FLT: lcms2::PixelFormat
+pub const lcms2::PixelFormat::RGBA_HALF_FLT: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGB_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::RGB_16_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::RGB_16_SE: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGB_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::RGB_8_PLANAR: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGB_DBL: lcms2::PixelFormat
 pub const lcms2::PixelFormat::RGB_FLT: lcms2::PixelFormat
+pub const lcms2::PixelFormat::RGB_HALF_FLT: lcms2::PixelFormat
 pub const lcms2::PixelFormat::XYZ_16: lcms2::PixelFormat
 pub const lcms2::PixelFormat::XYZ_DBL: lcms2::PixelFormat
 pub const lcms2::PixelFormat::XYZ_FLT: lcms2::PixelFormat
+pub const lcms2::PixelFormat::YCbCr_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::YCbCr_16_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::YCbCr_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::YCbCr_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::YCbCr_8_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::YUV_16: lcms2::PixelFormat
+pub const lcms2::PixelFormat::YUV_16_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::YUV_16_SE: lcms2::PixelFormat
+pub const lcms2::PixelFormat::YUV_8: lcms2::PixelFormat
+pub const lcms2::PixelFormat::YUV_8_PLANAR: lcms2::PixelFormat
+pub const lcms2::PixelFormat::Yxy_16: lcms2::PixelFormat
 pub fn lcms2::PixelFormat::bytes(self) -> usize
+pub fn lcms2::PixelFormat::bytes_per_channel(&self) -> usize
+pub fn lcms2::PixelFormat::bytes_per_pixel(&self) -> usize
+pub fn lcms2::PixelFormat::channels(&self) -> usize
+pub fn lcms2::PixelFormat::doswap(&self) -> bool
+pub fn lcms2::PixelFormat::endian16(&self) -> bool
+pub fn lcms2::PixelFormat::extra(&self) -> usize
+pub fn lcms2::PixelFormat::float(&self) -> bool
+pub fn lcms2::PixelFormat::min_is_white(&self) -> bool
+pub fn lcms2::PixelFormat::optimized(&self) -> bool
+pub fn lcms2::PixelFormat::pixel_type(&self) -> lcms2::PixelType
+pub fn lcms2::PixelFormat::planar(&self) -> bool
+pub fn lcms2::PixelFormat::premultiplied(&self) -> bool
 pub const fn lcms2::PixelFormat::raw(u32) -> lcms2::PixelFormat
+pub fn lcms2::PixelFormat::swapfirst(&self) -> bool
+pub struct lcms2::PixelType(pub u32)
 pub struct lcms2::Profile<C>
 pub fn lcms2::Profile<lcms2::GlobalContext>::ink_limiting(lcms2::ColorSpaceSignature, f64) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_device_link<I: core::marker::Copy + bytemuck::pod::Pod, O: core::marker::Copy + bytemuck::pod::Pod>(&lcms2::Transform<I, O>, f64, lcms2::Flags) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_file<P: core::convert::AsRef<std::path::Path>>(P) -> std::io::error::Result<Self>
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_gray(&lcms2::CIExyY, &lcms2::ToneCurveRef) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_icc(&[u8]) -> lcms2::LCMSResult<Self>
-pub fn lcms2::Profile<lcms2::GlobalContext>::new_icc_context(&lcms2::ThreadContext, &[u8]) -> lcms2::LCMSResult<lcms2::Profile<lcms2::ThreadContext>>
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_lab2() -> Self
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_lab4() -> Self
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_null() -> Self
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_placeholder() -> Self
-pub fn lcms2::Profile<lcms2::GlobalContext>::new_rgb(&lcms2::CIExyY, &lcms2::CIEXYZTRIPLE, &lcms2::ToneCurveRef, &lcms2::ToneCurveRef, &lcms2::ToneCurveRef) -> lcms2::LCMSResult<Self>
+pub fn lcms2::Profile<lcms2::GlobalContext>::new_rgb(&lcms2::CIExyY, &lcms2::CIExyYTRIPLE, &[&lcms2::ToneCurve]) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_srgb() -> Self
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_xyz() -> Self
-pub fn lcms2::Profile<lcms2::GlobalContext>::new_file_context<P: core::convert::AsRef<std::path::Path>>(&lcms2::ThreadContext, P) -> std::io::error::Result<lcms2::Profile<lcms2::ThreadContext>>
-pub fn lcms2::Profile<lcms2::ThreadContext>::new_lab4_context(&lcms2::ThreadContext) -> Self
-pub fn lcms2::Profile<lcms2::ThreadContext>::new_srgb_context(&lcms2::ThreadContext) -> Self
+pub fn lcms2::Profile<C>::ink_limiting_context(impl core::convert::AsRef<C>, lcms2::ColorSpaceSignature, f64) -> lcms2::LCMSResult<Self>
+pub fn lcms2::Profile<C>::new_bchsw_abstract_context(impl core::convert::AsRef<C>, usize, f64, f64, f64, f64, core::option::Option<(u32, u32)>) -> lcms2::LCMSResult<Self>
+pub fn lcms2::Profile<C>::new_file_context<P: core::convert::AsRef<std::path::Path>>(impl core::convert::AsRef<C>, P) -> std::io::error::Result<Self>
+pub fn lcms2::Profile<C>::new_gray_context(impl core::convert::AsRef<C>, &lcms2::CIExyY, &lcms2::ToneCurveRef) -> lcms2::LCMSResult<Self>
+pub fn lcms2::Profile<C>::new_icc_context(impl core::convert::AsRef<C>, &[u8]) -> lcms2::LCMSResult<Self>
+pub fn lcms2::Profile<C>::new_lab2_context(impl core::convert::AsRef<C>, &lcms2::CIExyY) -> lcms2::LCMSResult<Self>
+pub fn lcms2::Profile<C>::new_lab4_context(impl core::convert::AsRef<C>, &lcms2::CIExyY) -> lcms2::LCMSResult<Self>
+pub fn lcms2::Profile<C>::new_linearization_device_link_context(impl core::convert::AsRef<C>, lcms2::ColorSpaceSignature, &[lcms2::ToneCurveRef]) -> lcms2::LCMSResult<Self>
+pub fn lcms2::Profile<C>::new_null_context(impl core::convert::AsRef<C>) -> Self
+pub fn lcms2::Profile<C>::new_oklab_context(impl core::convert::AsRef<C>) -> lcms2::LCMSResult<Self>
+pub fn lcms2::Profile<C>::new_rgb_context(impl core::convert::AsRef<C>, &lcms2::CIExyY, &lcms2::CIExyYTRIPLE, &[&lcms2::ToneCurve]) -> lcms2::LCMSResult<Self>
+pub fn lcms2::Profile<C>::new_srgb_context(impl core::convert::AsRef<C>) -> Self
+pub fn lcms2::Profile<C>::new_xyz_context(impl core::convert::AsRef<C>) -> Self
 pub fn lcms2::Profile<C>::color_space(&self) -> lcms2::ColorSpaceSignature
+pub fn lcms2::Profile<C>::detect_black_point(&self, lcms2::Intent) -> core::option::Option<lcms2::CIEXYZ>
+pub fn lcms2::Profile<C>::detect_destination_black_point(&self, lcms2::Intent) -> core::option::Option<lcms2::CIEXYZ>
+pub fn lcms2::Profile<C>::detect_tac(&self) -> f64
 pub fn lcms2::Profile<C>::device_class(&self) -> lcms2::ProfileClassSignature
 pub fn lcms2::Profile<C>::encoded_icc_version(&self) -> u32
 pub fn lcms2::Profile<C>::has_tag(&self, lcms2::TagSignature) -> bool
 pub fn lcms2::Profile<C>::header_attributes(&self) -> u64
 pub fn lcms2::Profile<C>::header_creator(&self) -> u32
 pub fn lcms2::Profile<C>::header_flags(&self) -> u32
+pub fn lcms2::Profile<C>::header_manufacturer(&self) -> u32
+pub fn lcms2::Profile<C>::header_model(&self) -> u32
 pub fn lcms2::Profile<C>::header_profile_id(&self) -> types::ProfileId
 pub fn lcms2::Profile<C>::header_rendering_intent(&self) -> lcms2::Intent
 pub fn lcms2::Profile<C>::icc(&self) -> lcms2::LCMSResult<alloc::vec::Vec<u8>>
 pub fn lcms2::Profile<C>::info(&self, lcms2::InfoType, lcms2::Locale) -> core::option::Option<alloc::string::String>
 pub fn lcms2::Profile<C>::inner(&self) -> &profile::IccProfile
 pub fn lcms2::Profile<C>::inner_mut(&mut self) -> &mut profile::IccProfile
+pub fn lcms2::Profile<C>::is_clut(&self, lcms2::Intent, u32) -> bool
+pub fn lcms2::Profile<C>::is_intent_supported(&self, lcms2::Intent, u32) -> bool
+pub fn lcms2::Profile<C>::is_matrix_shaper(&self) -> bool
 pub fn lcms2::Profile<C>::is_tag(&self, lcms2::TagSignature) -> bool
-pub fn lcms2::Profile<C>::pcs(&self) -> u32
+pub fn lcms2::Profile<C>::link_tag(&mut self, lcms2::TagSignature, lcms2::TagSignature) -> bool
+pub fn lcms2::Profile<C>::pcs(&self) -> lcms2::ColorSpaceSignature
+pub fn lcms2::Profile<C>::profile_id(&self) -> lcms2::ProfileID
 pub fn lcms2::Profile<C>::read_tag<'a>(&'a self, lcms2::TagSignature) -> lcms2::Tag<'a>
-pub fn lcms2::Profile<C>::remove_tag(&mut self, lcms2::TagSignature)
+pub fn lcms2::Profile<C>::remove_tag(&mut self, lcms2::TagSignature) -> bool
+pub fn lcms2::Profile<C>::save_profile_to_file(&mut self, &std::path::Path) -> std::io::error::Result<()>
 pub fn lcms2::Profile<C>::set_color_space(&mut self, lcms2::ColorSpaceSignature)
+pub fn lcms2::Profile<C>::set_default_profile_id(&mut self)
 pub fn lcms2::Profile<C>::set_device_class(&mut self, lcms2::ProfileClassSignature)
+pub fn lcms2::Profile<C>::set_encoded_icc_version(&mut self, u32)
+pub fn lcms2::Profile<C>::set_header_attributes(&mut self, u64)
+pub fn lcms2::Profile<C>::set_header_flags(&mut self, u32)
+pub fn lcms2::Profile<C>::set_header_manufacturer(&mut self, u32)
+pub fn lcms2::Profile<C>::set_header_model(&mut self, u32)
+pub fn lcms2::Profile<C>::set_header_rendering_intent(&mut self, lcms2::Intent)
+pub fn lcms2::Profile<C>::set_pcs(&mut self, lcms2::ColorSpaceSignature)
+pub fn lcms2::Profile<C>::set_profile_id(&mut self, lcms2::ProfileID)
+pub fn lcms2::Profile<C>::set_version(&mut self, f64)
 pub fn lcms2::Profile<C>::tag_count(&self) -> u32
 pub fn lcms2::Profile<C>::tag_signature(&self, u32) -> lcms2::TagSignature
+pub fn lcms2::Profile<C>::tag_signatures(&self) -> alloc::vec::Vec<lcms2::TagSignature>
+pub fn lcms2::Profile<C>::version(&self) -> f64
 pub fn lcms2::Profile<C>::write_tag(&mut self, lcms2::TagSignature, lcms2::Tag<'_>) -> bool
 pub struct lcms2::Stage(pub lcms2::StageRef)
 pub fn lcms2::Stage::input_channels(&self) -> usize
@@ -1052,7 +1277,6 @@ pub fn lcms2::Stage::new_clut_granular(&[usize], usize, usize, core::option::Opt
 pub fn lcms2::Stage::new_identity(u32) -> lcms2::Stage
 pub fn lcms2::Stage::new_matrix(&[f64], usize, usize, core::option::Option<&[f64]>) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Stage::new_tone_curves(&[&lcms2::ToneCurveRef]) -> lcms2::LCMSResult<Self>
-pub struct lcms2::StagesIter<'a>(_)
 pub struct lcms2::ThreadContext(_)
 pub fn lcms2::ThreadContext::adaptation_state(&self) -> f64
 pub fn lcms2::ThreadContext::alarm_codes(&self) -> [u16; 16]
@@ -1061,22 +1285,42 @@ pub fn lcms2::ThreadContext::set_adaptation_state(&mut self, f64)
 pub fn lcms2::ThreadContext::set_alarm_codes(&mut self, [u16; 16])
 pub fn lcms2::ThreadContext::set_error_logging_function(&mut self)
 pub fn lcms2::ThreadContext::new() -> Self
-pub fn lcms2::ThreadContext::supported_intents(&self) -> std::collections::hash::map::HashMap<lcms2::Intent, u32>
+pub fn lcms2::ThreadContext::supported_intents(&self) -> std::collections::hash::map::HashMap<lcms2::Intent, &'static core::ffi::c_str::CStr>
 pub fn lcms2::ThreadContext::unregister_plugins(&mut self)
-pub fn lcms2::ThreadContext::user_data(&self) -> *const core::ffi::c_void
+pub fn lcms2::ThreadContext::user_data(&self) -> *mut core::ffi::c_void
 pub struct lcms2::ToneCurve(pub lcms2::ToneCurveRef)
 pub fn lcms2::ToneCurve::new(f64) -> Self
 pub fn lcms2::ToneCurve::new_parametric(i16, &[f64]) -> lcms2::LCMSResult<Self>
 pub fn lcms2::ToneCurve::new_tabulated(&[u16]) -> Self
 pub fn lcms2::ToneCurve::new_tabulated_float(&[f32]) -> Self
 pub struct lcms2::Transform<I, O, C, F>
+pub fn lcms2::Transform<I, O, C, F>::input_format(&self) -> lcms2::PixelFormat
+pub fn lcms2::Transform<I, O, C, F>::input_pixel_format(&self) -> lcms2::PixelFormat
+pub fn lcms2::Transform<I, O, C, F>::output_format(&self) -> lcms2::PixelFormat
+pub fn lcms2::Transform<I, O, C, F>::output_pixel_format(&self) -> lcms2::PixelFormat
+pub fn lcms2::Transform<I, O, lcms2::GlobalContext, F>::global_adaptation_state() -> f64
+pub fn lcms2::Transform<I, O, lcms2::GlobalContext, F>::global_alarm_codes() -> [u16; 16]
+pub fn lcms2::Transform<I, O, lcms2::GlobalContext, F>::set_global_adaptation_state(f64)
+pub fn lcms2::Transform<I, O, lcms2::GlobalContext, F>::set_global_alarm_codes([u16; 16])
 pub fn lcms2::Transform<I, O, C, F>::transform_in_place(&self, &mut [I])
 pub fn lcms2::Transform<I, O, C, F>::transform_pixels(&self, &[I], &mut [O])
+pub fn lcms2::Transform<I, O, C, F>::new_flags_context(impl core::convert::AsRef<C>, &lcms2::Profile<C>, lcms2::PixelFormat, &lcms2::Profile<C>, lcms2::PixelFormat, lcms2::Intent, lcms2::Flags<F>) -> lcms2::LCMSResult<Self>
+pub fn lcms2::Transform<I, O, C, F>::new_multiprofile_context(impl core::convert::AsRef<C>, &[&lcms2::Profile<C>], lcms2::PixelFormat, lcms2::PixelFormat, lcms2::Intent, lcms2::Flags<F>) -> lcms2::LCMSResult<Self>
+pub fn lcms2::Transform<I, O, C, F>::new_proofing_context(impl core::convert::AsRef<C>, &lcms2::Profile<C>, lcms2::PixelFormat, &lcms2::Profile<C>, lcms2::PixelFormat, &lcms2::Profile<C>, lcms2::Intent, lcms2::Intent, lcms2::Flags<F>) -> lcms2::LCMSResult<Self>
+pub fn lcms2::Transform<I, O, C, lcms2::AllowCache>::new_context(impl core::convert::AsRef<C>, &lcms2::Profile<C>, lcms2::PixelFormat, &lcms2::Profile<C>, lcms2::PixelFormat, lcms2::Intent) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::new(&lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::PixelFormat, lcms2::Intent) -> lcms2::LCMSResult<Self>
-pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::with_flags(&lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::PixelFormat, lcms2::Intent, lcms2::Flags) -> lcms2::LCMSResult<Self>
+pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::new_flags<Fl: lcms2::CacheFlag>(&lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::PixelFormat, lcms2::Intent, lcms2::Flags<Fl>) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::new_multiprofile(&[&lcms2::Profile], lcms2::PixelFormat, lcms2::PixelFormat, lcms2::Intent, lcms2::Flags) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::new_proofing(&lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::Intent, lcms2::Intent, lcms2::Flags) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::new_proofing_flags(&lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::Intent, lcms2::Intent, lcms2::Flags) -> lcms2::LCMSResult<Self>
+pub fn lcms2::Transform<I, O, lcms2::GlobalContext, lcms2::AllowCache>::with_flags(&lcms2::Profile, lcms2::PixelFormat, &lcms2::Profile, lcms2::PixelFormat, lcms2::Intent, lcms2::Flags) -> lcms2::LCMSResult<Self>
+pub struct lcms2::ViewingConditions
+pub lcms2::ViewingConditions::D_value: f64
+pub lcms2::ViewingConditions::La: f64
+pub lcms2::ViewingConditions::Yb: f64
+pub lcms2::ViewingConditions::surround: lcms2::Surround
+pub lcms2::ViewingConditions::whitePoint: lcms2::CIEXYZ
+pub const lcms2::D_CALCULATE: f64
 pub trait lcms2::CIELabExt: core::marker::Sized
 pub fn lcms2::CIELabExt::bfd_delta_e(&self, &lcms2::CIELAB) -> f64
 pub fn lcms2::CIELabExt::cie2000_delta_e(&self, &lcms2::CIELAB, f64, f64, f64) -> f64
@@ -1098,7 +1342,7 @@ pub fn lcms2::CIExzYExt::temp(&self) -> core::option::Option<f64>
 pub trait lcms2::CacheFlag
 pub trait lcms2::ColorSpaceSignatureExt: core::marker::Sized + core::marker::Copy
 pub fn lcms2::ColorSpaceSignatureExt::channels(self) -> u32
-pub fn lcms2::ColorSpaceSignatureExt::pixel_type(self) -> u32
+pub fn lcms2::ColorSpaceSignatureExt::pixel_type(self) -> lcms2::PixelType
 pub trait lcms2::FloatOrU16: core::marker::Copy
 pub fn lcms2::FloatOrU16::eval_curve(&self, &lcms2::ToneCurveRef) -> Self
 pub fn lcms2::FloatOrU16::eval_pipeline(&lcms2::PipelineRef, &[Self], &mut [Self])
@@ -1108,9 +1352,11 @@ pub fn lcms2::white_point_from_temp(f64) -> core::option::Option<lcms2::CIExyY>
 pub fn lcms2::xyY2XYZ(&lcms2::CIExyY) -> lcms2::CIEXYZ
 pub type lcms2::CIELAB = types::CieLab
 pub type lcms2::CIELCh = types::CieLCh
+pub type lcms2::CIELab = types::CieLab
 pub type lcms2::CIEXYZ = types::CieXyz
 pub type lcms2::CIEXYZTRIPLE = types::CiexyYTriple
 pub type lcms2::CIExyY = types::CiexyY
+pub type lcms2::CIExyYTRIPLE = types::CiexyYTriple
 pub type lcms2::ICCData = tagtypes::IccData
 pub type lcms2::ICCMeasurementConditions = types::IccMeasurementConditions
 pub type lcms2::ICCViewingConditions = tagtypes::IccViewingConditions
@@ -1120,13 +1366,14 @@ pub type lcms2::MHC2Type = tagtypes::Mhc2
 pub type lcms2::MLURef = named::Mlu
 pub type lcms2::NamedColorListRef = named::NamedColorList
 pub type lcms2::PipelineRef = lut::Pipeline
+pub type lcms2::ProfileID = types::ProfileId
 pub type lcms2::SEQ = named::ProfileSeqDesc
 pub type lcms2::Screening = tagtypes::Screening
 pub type lcms2::StageRef = lut::Stage
+pub type lcms2::StagesIter<'a> = api::Stages<'a>
 pub type lcms2::ToneCurveRef = gamma::ToneCurve
 pub type lcms2::UcrBg = tagtypes::UcrBg
 pub type lcms2::VideoSignalType = tagtypes::VideoSignal
-pub type lcms2::ViewingConditions = types::ViewingConditions
 pub mod lut
 pub enum lut::StageData
 pub lut::StageData::CLut(alloc::boxed::Box<lut::CLutData>)
@@ -1181,6 +1428,8 @@ pub fn lut::Pipeline::dup(&self) -> core::option::Option<lut::Pipeline>
 pub fn lut::Pipeline::eval_reverse_float(&self, &[f32], &mut [f32], core::option::Option<&[f32]>) -> bool
 pub fn lut::Pipeline::insert_stage(&mut self, lut::StageLoc, lut::Stage) -> bool
 pub fn lut::Pipeline::unlink_stage(&mut self, lut::StageLoc) -> core::option::Option<lut::Stage>
+pub fn lut::Pipeline::eval<V: lcms2::FloatOrU16>(&self, &[V], &mut [V])
+pub fn lut::Pipeline::eval_unchecked<V: lcms2::FloatOrU16>(&self, &[V], &mut [V])
 pub fn lut::Pipeline::eval16(&self, &[u16], &mut [u16])
 pub fn lut::Pipeline::eval_float(&self, &[f32], &mut [f32])
 pub fn lut::Pipeline::first_stage(&self) -> core::option::Option<&lut::Stage>
@@ -1301,6 +1550,8 @@ pub fn named::Mlu::set(&mut self, api::Locale, &str) -> api::Result<()>
 pub fn named::Mlu::set_ascii(&mut self, api::Locale, &str) -> api::Result<()>
 pub fn named::Mlu::set_text(&mut self, &str, lcms2::Locale) -> bool
 pub fn named::Mlu::set_text_ascii(&mut self, &str, lcms2::Locale) -> bool
+pub fn named::Mlu::tanslation(&self, lcms2::Locale) -> lcms2::LCMSResult<lcms2::Locale>
+pub fn named::Mlu::tanslations(&self) -> alloc::vec::Vec<lcms2::Locale>
 pub fn named::Mlu::text(&self, lcms2::Locale) -> lcms2::LCMSResult<alloc::string::String>
 pub fn named::Mlu::text_ascii(&self, lcms2::Locale) -> lcms2::LCMSResult<alloc::string::String>
 pub fn named::Mlu::translations_count(&self) -> u32
@@ -1940,7 +2191,7 @@ pub fn xform::get_transform_output_colorants(&xform::Transform) -> core::option:
 pub fn xform::set_adaptation_state(core::option::Option<&context::Context>, f64) -> f64
 pub fn xform::set_alarm_codes(core::option::Option<&context::Context>, &[u16; 16])
 
-## trait impls (108 types)
+## trait impls (113 types)
 
 &'a lut::Pipeline: IntoIterator
 &'a named::NamedColorList: IntoIterator
@@ -1981,30 +2232,35 @@ lcms2::CIELAB: lcms2::CIELabExt
 lcms2::CIEXYZ: lcms2::CIEXYZExt
 lcms2::CIExyY: lcms2::CIExzYExt
 lcms2::ColorSpaceSignature: Clone, Copy, Debug, Eq, Hash, PartialEq, lcms2::ColorSpaceSignatureExt
+lcms2::ColorimetricIntentImageState: Clone, Copy, Debug, Eq, Hash, PartialEq
 lcms2::Dict: Default
 lcms2::DisallowCache: Clone, Copy, Debug, Default, Eq, PartialEq, lcms2::CacheFlag
 lcms2::Error: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 lcms2::Flags<F>: Clone, Copy, Debug, Eq, PartialEq
 lcms2::Flags<lcms2::AllowCache>: BitOr, BitOr<lcms2::Flags<lcms2::DisallowCache>>, Default
 lcms2::Flags<lcms2::DisallowCache>: BitOr<lcms2::Flags>
-lcms2::GlobalContext: Clone, Copy, Debug, Default
+lcms2::GlobalContext: AsRef<lcms2::GlobalContext>, Clone, Copy, Debug, Default
 lcms2::InfoType: Clone, Copy, Debug, Eq, PartialEq
-lcms2::Intent: Clone, Copy, Debug, Eq, From<u32>, Hash, PartialEq
+lcms2::Intent: Clone, Copy, Debug, Default, Eq, From<u32>, Hash, PartialEq
 lcms2::LcmsError: Clone, Debug, Display, Error
 lcms2::Locale: Clone, Copy, Debug, Default, Display, Eq, From<&str>, Hash, Ord, PartialEq, PartialOrd
-lcms2::MLU: Deref, DerefMut
-lcms2::NamedColorInfo: Clone, Debug, PartialEq
-lcms2::NamedColorList: Deref, DerefMut
-lcms2::Pipeline: Deref, DerefMut
+lcms2::MLU: AsMut<named::Mlu>, AsRef<named::Mlu>, Deref, DerefMut
+lcms2::NamedColorInfo: Clone, Debug, Eq, PartialEq
+lcms2::NamedColorList: AsMut<named::NamedColorList>, AsRef<named::NamedColorList>, Deref, DerefMut
+lcms2::Pipeline: AsMut<lut::Pipeline>, AsRef<lut::Pipeline>, Deref, DerefMut
 lcms2::PixelFormat: Clone, Copy, Debug, Eq, PartialEq
+lcms2::PixelType: Clone, Copy, Debug, Eq, Hash, PartialEq
 lcms2::Profile<C>: Debug
 lcms2::ProfileClassSignature: Clone, Copy, Debug, Eq, Hash, PartialEq
-lcms2::Stage: Deref, DerefMut
-lcms2::StagesIter<'a>: Iterator
+lcms2::Stage: AsMut<lut::Stage>, AsRef<lut::Stage>, Deref, DerefMut
+lcms2::Surround: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+lcms2::Tag<'a>: Debug
 lcms2::TagSignature: Clone, Copy, Debug, Eq, Hash, PartialEq
 lcms2::TechnologySignature: Clone, Copy, Debug, Eq, Hash, PartialEq
-lcms2::ThreadContext: Default
-lcms2::ToneCurve: Clone, Deref, DerefMut
+lcms2::ThreadContext: AsRef<lcms2::ThreadContext>, Clone, Debug, Default
+lcms2::ToneCurve: AsMut<gamma::ToneCurve>, AsRef<gamma::ToneCurve>, Clone, Deref, DerefMut
+lcms2::Transform<I, O, C, F>: Debug
+lcms2::ViewingConditions: Clone, Copy, Debug, Default, PartialEq
 lut::CLutData: Clone
 lut::Pipeline: Clone, Debug
 lut::Stage: Clone, Debug, Drop
@@ -2044,7 +2300,7 @@ tagtypes::UcrBg: Clone, Debug
 tagtypes::VcgtData: Clone
 tagtypes::VideoSignal: Clone, Copy, Debug, Default, PartialEq
 u16: lcms2::FloatOrU16
-u32: From<lcms2::ColorSpaceSignature>, From<lcms2::ProfileClassSignature>, From<lcms2::TagSignature>, From<lcms2::TechnologySignature>
+u32: From<lcms2::ColorSpaceSignature>, From<lcms2::ColorimetricIntentImageState>, From<lcms2::ProfileClassSignature>, From<lcms2::TagSignature>, From<lcms2::TechnologySignature>
 xform::ForeignXform: Clone, Copy
 xform::Stride: Clone, Copy, Default
 xform::Transform: Deref, DerefMut
@@ -2053,7 +2309,7 @@ xform::Worker: Clone, Copy, PartialEq
 
 ## auto traits
 
-96 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+98 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 cgats::It8: !Freeze
 context::Context: !Freeze
 gbd::Gbd: !Freeze
