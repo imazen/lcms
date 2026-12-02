@@ -1,0 +1,159 @@
+name: CI
+
+# Runs on release tags, by hand, and on pull requests; development pushes are
+# tested on our own hardware first. Every job is limited to the imazen
+# organization so private forks (no Actions budget) never start a run.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CI: true
+
+defaults:
+  run:
+    working-directory: rust
+
+jobs:
+  # The differential gates: every module against the C oracle (lcms-cref,
+  # built from the reference/lcms2 submodule). Bit-exactness is a same-host
+  # property (the port and C share the platform libm), so the parity suite
+  # runs on Linux x64, where it is established.
+  parity:
+    name: Parity gates (Linux x64)
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Workspace tests, C-parity and lcms2 surfaces
+        run: cargo test --workspace --features "little-cms-api lcms2-api"
+      - name: Doc tests
+        run: cargo test -p lcms --doc --features "little-cms-api lcms2-api"
+
+  # The supported surface (lcms::api) on every required platform.
+  test:
+    name: Test (${{ matrix.name }})
+    if: github.repository_owner == 'imazen'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64
+            os: ubuntu-latest
+          - name: Linux aarch64
+            os: ubuntu-24.04-arm
+          - name: macOS arm64
+            os: macos-latest
+          - name: Windows x64
+            os: windows-latest
+          - name: Windows arm64
+            os: windows-11-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Tests (default features)
+        run: cargo test -p lcms
+      - name: Tests (math-rust provider)
+        run: cargo test -p lcms --no-default-features --features math-rust
+
+  i686:
+    name: Test (Linux i686)
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: i686-unknown-linux-gnu
+      - uses: taiki-e/install-action@cross
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: cross-i686
+      - name: Tests (i686)
+        run: cross test -p lcms --target i686-unknown-linux-gnu
+
+  msrv:
+    name: MSRV (Rust 1.89)
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@1.89
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: msrv
+      - name: Build the library on the minimum supported Rust
+        run: cargo build -p lcms --features "little-cms-api lcms2-api"
+
+  lint:
+    name: Lint, docs and API snapshots
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: taiki-e/install-action@just
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Format
+        run: cargo fmt --check -p lcms -p lcms2-ffi -p lcms-cref
+      - name: Clippy (both surfaces)
+        run: cargo clippy --workspace --all-targets --features little-cms-api,lcms2-api -- -D warnings
+      - name: Clippy (default features)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Clippy (math-libm only)
+        run: cargo clippy -p lcms --all-targets --no-default-features --features math-libm -- -D warnings
+      - name: Clippy (math-rust only)
+        run: cargo clippy -p lcms --all-targets --no-default-features --features math-rust -- -D warnings
+      - name: Docs
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc -p lcms --no-deps --features lcms2-api
+      - name: Public API snapshots are current
+        run: just api-doc-check
+
+  package:
+    name: Package
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Package and verify the crate
+        run: cargo package -p lcms

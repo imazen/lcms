@@ -15,7 +15,7 @@ consumer surface.
 | Registry and API reference | Partial | Source doctests and public API snapshots pass. `cargo package --list` lists source without a package README. Replacing the local SIMD dependencies with registry versions allows `cargo package --locked --no-verify` to create the archive. A consumer build from that archive and the docs.rs build remain unverified. [Package manifest](../crates/lcms/Cargo.toml) |
 | Cross-API guide | Partial | The Rust README routes callers to the native, migration and C-shaped APIs. The porting and conformance docs explain the implementation contract. The local quickstart and API guide are the current entry points. [Rust README](../README.md) · [Porting map](../../PORTING.md) |
 | Browser payload | Inapplicable to this review | The audited entry points are native Rust and C. No browser build or download claim is made here. |
-| Reproducible measurements and limits | Partial | The conformance audit identifies the oracle, fixtures, inputs and comparison method. The root README's throughput table needs a recorded benchmark revision and environment before it can serve as release performance evidence. [ICC measurements](CONFORMANCE.md) · [Benchmark entry points](../../README.md#performance) |
+| Reproducible measurements and limits | Partial | The conformance audit identifies the oracle, fixtures, inputs and comparison method. The historical throughput table needs a recorded benchmark revision and environment before it can serve as release performance evidence. [ICC measurements](CONFORMANCE.md) · [Benchmark entry points](DEVELOPMENT.md#benchmarks-historical) |
 
 ## Shared interfaces and release priorities
 

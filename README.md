@@ -1,25 +1,58 @@
-# lcms
+# lcms [![CI](https://img.shields.io/github/actions/workflow/status/imazen/lcms/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/imazen/lcms/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/lcms?style=flat-square)](https://crates.io/crates/lcms) [![lib.rs](https://img.shields.io/crates/v/lcms?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/lcms) [![docs.rs](https://img.shields.io/docsrs/lcms?style=flat-square)](https://docs.rs/lcms) [![license](https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Commercial-blue?style=flat-square)](https://github.com/imazen/lcms#license)
 
-A Rust port of [Little CMS](https://github.com/mm2/Little-CMS) 2.20 for
-reading ICC profiles and converting colors. The default Rust API tracks
-the behavior exercised by the pinned C oracle. The opt-in ICC.1 modes
-apply the implemented specification rules and report unsupported exports.
+Color management in safe Rust: read, build and write ICC profiles, and
+convert pixels between color spaces. `lcms` is a port of
+[Little CMS](https://github.com/mm2/Little-CMS) 2.20 that reproduces its
+output bit for bit by default, with opt-in ICC.1 specification modes.
 
-See the [Rust quickstart](rust/README.md#quickstart) for a runnable RGB
-to Lab example and the [conformance audit](rust/docs/CONFORMANCE.md)
-for the differences between modes. The core crate forbids unsafe Rust.
-The C ABI and compiled differential oracle live in separate crates and
-exist for parity testing.
+- **Little CMS results.** The default mode is differentially tested
+  against the C library, function by function, on the same inputs.
+- **ICC v2 and v4 profiles.** Open, inspect and edit tags; build sRGB, Lab,
+  XYZ, gray and RGB profiles, abstract profiles and device links; save.
+- **Transforms** for 8- and 16-bit integer, half, float and double pixels,
+  packed, planar or strided, with multiprofile chains, proofing, gamut
+  checks and parallel apply.
+- **Cancellation and progress** through [how-far](https://docs.rs/how-far)
+  for plan building and transforms; error traces through
+  [whereat](https://docs.rs/whereat).
+- **`#![forbid(unsafe_code)]`.** SIMD comes from runtime CPU dispatch.
+- **Migration.** The `lcms2-api` feature matches the API of the
+  [`lcms2`](https://crates.io/crates/lcms2) crate.
+
+Rust 1.89 or later · AGPL-3.0 or commercial license.
+
+## Quick start
+
+```toml
+[dependencies]
+lcms = "0.1"
+```
+
+```rust
+use lcms::api::{Format, Plan, Profile};
+
+fn main() -> lcms::api::Result<()> {
+    let plan = Plan::new(&Profile::srgb(), &Profile::lab4(), Format::RGB_8, Format::LAB_DBL)?;
+    let mut lab = [[0.0_f64; 3]];
+    plan.transform_pixels(&[[255_u8, 0, 0]], &mut lab);
+    assert!(lab[0][1] > 60.0); // red has a large positive a*
+    Ok(())
+}
+```
+
+The [API guide](https://github.com/imazen/lcms/blob/main/rust/README.md)
+covers embedded profiles, ICC behavior modes, tags, strided and parallel
+transforms, cancellation, and the `lcms2` migration layer.
 
 ## C and C++ users
 
 [Little CMS](https://github.com/mm2/Little-CMS) is the authoritative
 implementation, and C and C++ projects should use it. We test this port's
 accuracy against the ICC specification, Little CMS 2.20 and moxcms (the
-[conformance audit](rust/docs/CONFORMANCE.md) lists the gates and their
-limits). The C API in this repository, the `lcms2-ffi` C ABI and the
-`lcms-cref` oracle, exists only for parity testing and is not for
-production use.
+[conformance audit](https://github.com/imazen/lcms/blob/main/rust/docs/CONFORMANCE.md)
+lists the gates and their limits). The C API in this repository, the
+`lcms2-ffi` C ABI and the `lcms-cref` oracle, exists only for parity
+testing and is not for production use.
 
 We recommend that C and C++ users use the official Little CMS and support
 its development. Its [Fast Float and Multithreaded
@@ -31,91 +64,38 @@ edition, with new features and direct support.
 
 ## Status
 
-The Rust port covers profile I/O, curves and interpolation, pixel formatting,
-linking, black-point and gamut operations, and colorimetry. The
-[porting map](PORTING.md) shows the differential gates for each module.
-The [conformance audit](rust/docs/CONFORMANCE.md) records coverage limits
-and the opt-in ICC.1 behavior.
+The port covers profile I/O, curves and interpolation, pixel formatting,
+linking, black-point and gamut operations, and colorimetry.
 
-## Performance
-
-Historical results from `just bench` (best of 10, `release` build).
-Use the recorded benchmark commands below to measure your target.
-
-| path | Rust | C oracle | rust/c |
-|---|---|---|---|
-| 16-bit CLUT | ~100 MPix/s | ~67 MPix/s | ~1.5× |
-| 8-bit CMYK | ~45 MPix/s | ~35 MPix/s | ~1.3× |
-| 8-bit SAME MatShaper | ~980 MPix/s | ~260 MPix/s | ~3.8× |
-| 8-bit curves | ~950 MPix/s | ~230 MPix/s | ~4× |
-| 16-bit curves | ~1.6 kMPix/s | ~250 MPix/s | ~6× |
-| 32-bit float CLUT | ~6.7 MPix/s | ~6.4 MPix/s | ~1.05× |
-
-The 32-bit float paths sit at ~0.94–1.05× of C — roughly parity.
-The C column is stock Little CMS 2.20, built without its Fast Float or
-Multithreaded plug-ins.
-
-`rust/bench/*.c` are the benchmark sources, linked once against
-`liblcms2_ffi.so` (the Rust build) and once against `liblcms2_c.a` (the oracle
-built from `reference/lcms2/src/*.c` with `cc -O2 -fno-strict-aliasing` — the
-same flags the `lcms-cref` differential oracle uses). `just bench` builds
-both, runs each benchmark in the upstream testbed dir, and prints the
-side-by-side table plus the differential-dump counts.
-
-See [linked consumer code size](rust/docs/CODEGEN.md) for matching Rust and
-C executables on x86-64 Linux, Apple ARM64, and WASI.
-
-## Testing on a fresh box
-
-```bash
-git clone --recurse-submodules https://github.com/imazen/lcms && cd lcms
-cd rust && cargo test --workspace
-```
-
-The C oracle is built by cargo (`lcms-cref/build.rs` runs `cc` over
-`reference/lcms2/src/*.c`) — needs a C compiler, nothing else.
-
-The `just` recipes cover the rest:
-
-```bash
-just verify     # the full gate: cargo tests + testbed + api-doc check + diffs
-just test       # the workspace cargo tests (the c_parity_* oracle gates)
-just testbed    # build+run upstream testcms2 against both; pass/fail counts
-just bench      # C-vs-Rust MPix/s table + differential-dump counts
-just c-oracle   # just the oracle static lib (bench/out/liblcms2_c.a)
-just coverage   # source-based coverage of the lcms crate (cargo-llvm-cov)
-just coverage-testbed  # two-sided coverage through testcms2 (C vs Rust)
-just api-doc    # regenerate docs/public-api/*.txt snapshots
-```
-
-Coverage is measured on **both** sides through the upstream testbed
-(`just coverage-testbed` builds each lib instrumented and runs `testcms2`
-against it):
-
-| | lines | functions |
-|---|---|---|
-| C oracle (`liblcms2_c`) | ~74% | ~83% |
-| Rust (`liblcms2_ffi`) | ~67% | ~68% |
-
-The gap is the foreign-plugin checks `testplugin.c` exercises (the C
-testbed runs 161 checks, the Rust build runs the 144 it supports). Neither
-side approaches 100% — lcms2 carries error paths and uncommon formats the
-suite doesn't reach. `just coverage` (`cargo llvm-cov` on the `cargo test`
-parity gates) is the deeper kernel-level number: `intrp` 91%, `pcs` 95%,
-`mtrx`/`half`/`cam02` ~100%.
+- [Porting map](https://github.com/imazen/lcms/blob/main/PORTING.md): the
+  differential gate for each module.
+- [Conformance audit](https://github.com/imazen/lcms/blob/main/rust/docs/CONFORMANCE.md):
+  ICC.1 coverage, the behavior modes, and known differences.
+- [Transform throughput](https://github.com/imazen/lcms/blob/main/rust/docs/TRANSFORM-THROUGHPUT.md):
+  dated measurements against Little CMS and moxcms.
+- [Developing](https://github.com/imazen/lcms/blob/main/rust/docs/DEVELOPMENT.md):
+  building, the test gates, benchmarks and coverage.
 
 ## License
 
-Dual-licensed **AGPL-3.0-only OR a commercial license** — the standard Imazen
-"zen" model: [LICENSE-AGPL3](LICENSE-AGPL3) / [LICENSE-COMMERCIAL](LICENSE-COMMERCIAL).
+Open-source users can use `lcms` under the
+[AGPL-3.0](https://github.com/imazen/lcms/blob/main/LICENSE-AGPL3).
+[Commercial licenses](https://github.com/imazen/lcms/blob/main/LICENSE-COMMERCIAL)
+with permissive terms start at $1 and scale with organization revenue and
+employee count: see [imazen.io/pricing](https://www.imazen.io/pricing).
 
-The `reference/lcms2` submodule keeps its upstream MIT licensing; the Rust
-port is a derivative work of that MIT-licensed C source, and upstream
+The `reference/lcms2` submodule keeps its upstream MIT license. The Rust
+port is a derivative work of that MIT-licensed C source, and its
 attribution is preserved.
+
+## AI-Generated Code Notice
+
+Developed with AI coding assistance. Not all code has been manually
+line-reviewed; review critical paths before production use.
 
 ## Acknowledgments
 
-- [Little CMS](https://github.com/mm2/Little-CMS) (Martí Maria Saguer) — the
-  C library this port is built on
-- The [zenav1-svt](https://github.com/imazen/zenav1-svt) port — the
-  differential-oracle methodology this project follows
+- [Little CMS](https://github.com/mm2/Little-CMS) (Martí Maria Saguer): the
+  C library this port is built on.
+- The [zenav1-svt](https://github.com/imazen/zenav1-svt) port: the
+  differential-oracle methodology this project follows.

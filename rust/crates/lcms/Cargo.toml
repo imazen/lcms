@@ -1,7 +1,15 @@
 [package]
 name = "lcms"
 version = "0.0.0"
-description = "Pure-Rust, bit-exact port of Little CMS (lcms2) 2.20"
+description = "Color management in safe Rust: ICC profiles and pixel transforms, a bit-exact port of Little CMS 2.20"
+readme = "README.crates.md"
+homepage = "https://github.com/imazen/lcms"
+documentation = "https://docs.rs/lcms"
+keywords = ["icc", "color", "color-management", "lcms", "profile"]
+categories = ["multimedia::images", "graphics"]
+# The crate itself: sources, license texts, the crates.io README and the
+# changelog. Tests, examples, benches and docs stay in the repository.
+include = ["/src", "LICENSE-AGPL3", "LICENSE-COMMERCIAL", "README.crates.md", "CHANGELOG.md"]
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
