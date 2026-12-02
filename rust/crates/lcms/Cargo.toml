@@ -276,6 +276,11 @@ path = "tests/c_parity_opt.rs"
 required-features = ["little-cms-api"]
 
 [[test]]
+name = "c_parity_opt_u16"
+path = "tests/c_parity_opt_u16.rs"
+required-features = ["little-cms-api"]
+
+[[test]]
 name = "c_parity_pack"
 path = "tests/c_parity_pack.rs"
 required-features = ["little-cms-api"]
