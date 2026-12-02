@@ -31,8 +31,7 @@ License overview:                       https://www.imazen.io/legal/overview
 Full legal terms:                       https://www.imazen.io/legal
 Questions:                              support@imazen.io
 
-Upstream note: svtav1-rs is a Rust port derived from SVT-AV1 (and, in
-fork mode, from the svt-av1-hdr fork's feature set). The upstream
-BSD-3-Clause-Clear license and the Alliance for Open Media Patent
-License 1.0 (LICENSE.md and PATENTS.md at the repository root) continue
-to apply to the upstream work it derives from.
+Upstream note: lcms is a Rust port derived from Little CMS 2.20
+(Copyright (c) 2023 Marti Maria Saguer). Its MIT license, in
+LICENSE-LCMS2-MIT, continues to apply to the upstream work it derives
+from; that notice must be kept with copies of this software.

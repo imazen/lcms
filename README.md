@@ -1,4 +1,4 @@
-# lcms [![CI](https://img.shields.io/github/actions/workflow/status/imazen/lcms/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/imazen/lcms/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/lcms?style=flat-square)](https://crates.io/crates/lcms) [![lib.rs](https://img.shields.io/crates/v/lcms?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/lcms) [![docs.rs](https://img.shields.io/docsrs/lcms?style=flat-square)](https://docs.rs/lcms) [![license](https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Commercial-blue?style=flat-square)](https://github.com/imazen/lcms#license)
+# lcms [![CI](https://img.shields.io/github/actions/workflow/status/imazen/lcms/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/lcms/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/lcms?style=flat-square)](https://crates.io/crates/lcms) [![lib.rs](https://img.shields.io/crates/v/lcms?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/lcms) [![docs.rs](https://img.shields.io/docsrs/lcms?style=flat-square)](https://docs.rs/lcms) [![license](https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Commercial-blue?style=flat-square)](https://github.com/imazen/lcms#license)
 
 Color management in safe Rust: read, build and write ICC profiles, and
 convert pixels between color spaces. `lcms` is a port of
@@ -12,11 +12,11 @@ output bit for bit by default, with opt-in ICC.1 specification modes.
 - **Transforms** for 8- and 16-bit integer, half, float and double pixels,
   packed, planar or strided, with multiprofile chains, proofing, gamut
   checks and parallel apply.
-- **Cancellation and progress** through [how-far](https://docs.rs/how-far)
-  for plan building and transforms; error traces through
-  [whereat](https://docs.rs/whereat).
+- **Cancellation** for plan building, and cancellation and progress for
+  transforms, through [how-far](https://docs.rs/how-far); error traces
+  through [whereat](https://docs.rs/whereat).
 - **`#![forbid(unsafe_code)]`.** SIMD comes from runtime CPU dispatch.
-- **Migration.** The `lcms2-api` feature matches the API of the
+- **Migration.** The `lcms2-api` feature follows most of the API of the
   [`lcms2`](https://crates.io/crates/lcms2) crate.
 
 Rust 1.89 or later · AGPL-3.0 or commercial license.
@@ -57,7 +57,7 @@ testing and is not for production use.
 We recommend that C and C++ users use the official Little CMS and support
 its development. Its [Fast Float and Multithreaded
 plug-ins](https://www.littlecms.com/plugin/) are GPL3, with commercial
-licences for closed-source products, and the vendor reports roughly ×8 to
+licenses for closed-source products, and the vendor reports roughly ×8 to
 ×12 throughput for the multithreaded plug-in.
 [LittleCMS PRO](https://www.littlecms.com/color-engine/) is the commercial
 edition, with new features and direct support.
@@ -85,8 +85,9 @@ with permissive terms start at $1 and scale with organization revenue and
 employee count: see [imazen.io/pricing](https://www.imazen.io/pricing).
 
 The `reference/lcms2` submodule keeps its upstream MIT license. The Rust
-port is a derivative work of that MIT-licensed C source, and its
-attribution is preserved.
+port is a derivative work of that MIT-licensed C source; its copyright
+notice ships with the crate as
+[LICENSE-LCMS2-MIT](https://github.com/imazen/lcms/blob/main/LICENSE-LCMS2-MIT).
 
 ## AI-Generated Code Notice
 
