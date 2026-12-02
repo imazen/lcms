@@ -6,6 +6,8 @@
 
 ### Added
 
+- Cancellation and progress for `lcms::api` through `how-far`: `PlanOptions::pulse` stops plan building from inside CLUT sampling (at most 2.3 ms between checks on the slowest measured links), and `transform_with_pulse` / `apply_with_pulse` / `apply_strided_with_pulse` / `apply_par_with_pulse` check every 16K pixels and report pixels done. `Plan::proofing_with_options` joins the options-taking constructors. (5ed3d5cc)
+
 - `lcms2-api` shim matches `lcms2` 6.3.0: 563 of 571 API items and 126 of 139 checked signatures, all 157 `PixelFormat` constants, the remaining `Intent` and `ColorSpaceSignature` variants, profile header and query methods, context-generic constructors, transform format and global-state accessors; `just lcms2-api-probe` remeasures. (25393b12)
 
 - Add explicit sampled tone curves for eligible packed float matrix-shaper plans. (61129f85)
@@ -17,6 +19,8 @@
 - Preserve unreadable rendering-independent metadata at SpecDefault import and report affected tags. (1dfb775843)
 
 ### Changed
+
+- `api::Result<T>` is `Result<T, At<Error>>`: `whereat` traces record where each error started (read it with `err.error()`). `Error` and `ErrorKind` are `#[non_exhaustive]`, with `ErrorKind::Cancelled(StopReason)` for a stopped pulse. `PlanOptions` has a lifetime for its pulse. (5ed3d5cc)
 
 - Align `lcms2-api` shim signatures with `lcms2` 6.3.0 (the shim has no users yet): `Profile::new_rgb` takes `(&CIExyY, &CIExyYTRIPLE, &[&ToneCurve])`; `Profile::pcs` returns `ColorSpaceSignature`; `remove_tag` returns `bool`; `MLU::new` takes `usize`; `ColorSpaceSignatureExt::pixel_type` returns `PixelType`; `ThreadContext::supported_intents` returns C's intent names; `ColorimetricIntentImageState` uses the ICC signature values; `ViewingConditions` has the lcms2-sys field names; `new_lab4_context` takes a white point; unknown header values read as the lcms2 crate's defaults.; drop the duplicate spellings `CIEXYZTRIPLE`, `CIELAB`, `PixelFormat::LAB_*`/`RGBA_DBL` and `Transform::new_proofing_flags`. (25393b12, 5334eabb)
 
