@@ -50,7 +50,7 @@ fn main() {
     // 32-bit x86 compiles with SSE2 math (below); the target is part of the
     // key so a cached archive built with other flags is never reused.
     let target = env::var("TARGET").unwrap_or_default();
-    let mut stamp_key = format!("lcms-cref-v4:{math_mode}:{target}:");
+    let mut stamp_key = format!("lcms-cref-v7:{math_mode}:{target}:");
     if submodule_head.exists() {
         println!("cargo:rerun-if-changed={}", submodule_head.display());
         stamp_key.push_str(&fs::read_to_string(&submodule_head).unwrap_or_default());
@@ -71,7 +71,7 @@ fn main() {
         }
     }
     if fs::read_to_string(&stamp_path).unwrap_or_default() == stamp_key
-        && out_dir.join("liblcms2cref.a").exists()
+        && out_dir.join(archive_name()).exists()
     {
         emit_link(&out_dir);
         return;
@@ -112,14 +112,26 @@ fn main() {
     // On 32-bit x86, C compilers default to x87 math with 80-bit
     // intermediates, while Rust's i686 targets use SSE2: the oracle would
     // round differently from the port (seen as one-code differences in
-    // float RGB transforms). Match Rust's float model there. Other targets
-    // keep the -O2 -fno-strict-aliasing contract unchanged.
+    // float RGB transforms). Match Rust's float model there.
     // (MSVC already defaults to SSE2 on x86; flag_if_supported's probe can
     // fail for a cross target and drop the flags silently, so set them.)
     if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86")
         && env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc")
     {
         b.flag("-msse2").flag("-mfpmath=sse");
+    }
+    // Rust never fuses a*b+c into one FMA, but GCC (-ffp-contract=fast) and
+    // clang (=on) do wherever the target has FMA: aarch64 always, so on
+    // Apple silicon and Linux arm64 the oracle rounded differently from the
+    // port (c_parity_intrp, c_parity_cam02 on macOS). Turn contraction off.
+    // x86_64 baseline has no FMA, so its code is unchanged. MSVC does not
+    // contract under its default /fp:precise.
+    // (Not -fsigned-char: on aarch64 Linux both `char` and `wchar_t` are
+    // unsigned, and only char's sign can be changed by a flag; flipping it
+    // alone just moves the non-ASCII v2 text difference from 'desc' to
+    // 'text'. See rust/CLAUDE.md, envelope guard 3.)
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
+        b.flag("-ffp-contract=off");
     }
     b.compile("lcms2cref");
 
@@ -136,5 +148,14 @@ fn emit_link(out_dir: &Path) {
     let envv = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if fam == "unix" && envv != "musl" {
         println!("cargo:rustc-link-lib=m");
+    }
+}
+
+/// The static archive `cc` writes: `lcms2cref.lib` with MSVC.
+fn archive_name() -> &'static str {
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        "lcms2cref.lib"
+    } else {
+        "liblcms2cref.a"
     }
 }

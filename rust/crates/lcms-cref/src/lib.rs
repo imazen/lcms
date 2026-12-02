@@ -1108,7 +1108,9 @@ unsafe extern "C" {
 // platform, no -D defines, no unsafe on the lcms side.
 // `LCMS_CREF_MATH=sys` (cfg math_sys) restores the real system libm
 // oracle for math-delta documentation.
-#[cfg(not(math_sys))]
+// Not on Windows: the MSVC CRT defines these symbols too, and its linker
+// reports duplicates (LNK2005) instead of letting the program's own win.
+#[cfg(all(not(math_sys), not(windows)))]
 pub mod math_abi {
     macro_rules! m {
         ($n:ident, $f:ident, $($a:ident : f64),*) => {
@@ -1149,5 +1151,26 @@ pub mod math_abi {
             *s = sv;
             *c = cv
         };
+    }
+
+    // Apple clang lowers a sin+cos pair to `__sincos_stret` and
+    // `pow(10, x)` to `__exp10` (both in Apple's libm); interpose those so
+    // the oracle stays on the libm crate on macOS too.
+    #[cfg(target_vendor = "apple")]
+    #[repr(C)]
+    pub struct SinCos {
+        sin: f64,
+        cos: f64,
+    }
+    #[cfg(target_vendor = "apple")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn __sincos_stret(x: f64) -> SinCos {
+        let (sin, cos) = libm::sincos(x);
+        SinCos { sin, cos }
+    }
+    #[cfg(target_vendor = "apple")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn __exp10(x: f64) -> f64 {
+        libm::pow(10.0, x)
     }
 }

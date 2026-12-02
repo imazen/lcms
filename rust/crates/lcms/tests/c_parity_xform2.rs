@@ -2513,6 +2513,8 @@ fn conversion_arms3() {
 /// (0,1) + chad-tagged profiles hits the temperature path.
 #[test]
 fn chad_temp_adapt() {
+    // Changes the global adaptation state that alarm_and_adaptation reads.
+    let _g = CTX_LOCK.lock().unwrap();
     unsafe {
         let old = c::cmsSetAdaptationState(0.5);
         let chad = [

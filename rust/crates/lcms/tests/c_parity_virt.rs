@@ -165,17 +165,26 @@ fn p3_to_srgb_transform() {
     }
 }
 
-/// Real-world ICC corpus → sRGB parity. External corpora (licensing → not in
-/// git): `/mnt/v/input/compact-icc-profiles` and `/mnt/v/output/corpus-builder/_icc_stage`.
-/// Skips cleanly when absent. Every profile is transformed to sRGB at u8 + u16
+/// Real-world ICC corpus → sRGB parity. External corpora (not in git), from
+/// `LCMS_ICC_CORPUS` (directories separated by `:`): CI clones the public
+/// CC0 set (github.com/saucecontrol/Compact-ICC-Profiles, `profiles/`);
+/// unset, the maintainers' local copies of that set and of a larger staged
+/// corpus are used. Fails when none of the directories exists. Every profile is transformed to sRGB at u8 + u16
 /// for its matching color-space format (RGB/CMYK/Lab/Gray); byte-exact vs C.
 #[test]
 fn realworld_profile_corpus() {
     use lcms::signatures::colorspace as cs;
-    let dirs = [
-        "/mnt/v/input/compact-icc-profiles",
-        "/mnt/v/output/corpus-builder/_icc_stage",
-    ];
+    let dirs: Vec<String> = match std::env::var("LCMS_ICC_CORPUS") {
+        Ok(v) => v.split(':').map(str::to_owned).collect(),
+        Err(_) => vec![
+            "/mnt/v/input/compact-icc-profiles".into(),
+            "/mnt/v/output/corpus-builder/_icc_stage".into(),
+        ],
+    };
+    assert!(
+        dirs.iter().any(|d| std::path::Path::new(d).is_dir()),
+        "no ICC corpus: set LCMS_ICC_CORPUS to a directory of .icc files ({dirs:?} missing)"
+    );
     let n = 4096usize;
     let inp8: Vec<u8> = (0..n * 8)
         .map(|i| ((i * 37 + i / 8 * 11) % 256) as u8)
@@ -183,7 +192,7 @@ fn realworld_profile_corpus() {
     let mut tested = 0;
     let mut failures = Vec::new();
     let mut profs_seen = 0;
-    for dir in dirs {
+    for dir in &dirs {
         let dirp = std::path::Path::new(dir);
         if !dirp.is_dir() {
             continue;

@@ -37,13 +37,11 @@ use std::ptr;
 // Profiles under test
 // -----------------------------------------------------------------------
 
-fn testbed_dir() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../reference/lcms2/testbed")
-}
+#[path = "support/testbed.rs"]
+mod testbed_files;
 
 fn testbed(name: &str) -> Vec<u8> {
-    let p = testbed_dir().join(name);
-    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    testbed_files::read(name)
 }
 
 struct CProf(*mut c_void);
@@ -747,15 +745,11 @@ fn kitchen_sink_cases() -> Vec<Case> {
 
 /// Every testbed profile, re-encoded through each side's writers.
 fn testbed_cases() -> Vec<Case> {
-    let mut names: Vec<String> = std::fs::read_dir(testbed_dir())
-        .unwrap()
-        .filter_map(|e| e.ok())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".icc") || n.ends_with(".icm"))
+    let names: Vec<String> = testbed_files::names()
+        .into_iter()
         // Deliberately malformed inputs for the robustness gates.
         .filter(|n| n != "bad.icc" && n != "bad_mpe.icc")
         .collect();
-    names.sort();
     names
         .into_iter()
         .map(|n| {

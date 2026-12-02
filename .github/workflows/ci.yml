@@ -24,17 +24,27 @@ defaults:
 
 jobs:
   # The differential gates: every module against the C oracle (lcms-cref,
-  # built from the reference/lcms2 submodule). Bit-exactness is a same-host
-  # property (the port and C share the platform libm), so the parity suite
-  # runs on Linux x64, where it is established.
+  # built from the reference/lcms2 submodule, running the port's own libm
+  # code, without FMA contraction). Gated on Linux x64, the reference
+  # platform; Linux aarch64 and macOS each differ from it in one documented
+  # non-ASCII MLU case (char/wchar_t signedness, wchar_t width; see
+  # rust/CLAUDE.md). The real-world corpus is the public CC0
+  # Compact-ICC-Profiles set, pinned.
   parity:
     name: Parity gates (Linux x64)
     if: github.repository_owner == 'imazen'
     runs-on: ubuntu-latest
+    env:
+      LCMS_ICC_CORPUS: ${{ github.workspace }}/icc-corpus/profiles
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+      - uses: actions/checkout@v7
+        with:
+          repository: saucecontrol/Compact-ICC-Profiles
+          ref: bdd84663061bc4ae95ca70decff54f581e27f702
+          path: icc-corpus
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -44,7 +54,8 @@ jobs:
       - name: Doc tests
         run: cargo test -p lcms --doc --features "little-cms-api lcms2-api"
 
-  # The supported surface (lcms::api) on every required platform.
+  # The supported surface (lcms::api and the lcms2 layer) on every required
+  # platform: pure-Rust test targets only (api_c_parity runs in `parity`).
   test:
     name: Test (${{ matrix.name }})
     if: github.repository_owner == 'imazen'
@@ -72,10 +83,16 @@ jobs:
         with:
           workspaces: rust
       - name: Tests (default features)
-        run: cargo test -p lcms
+        run: cargo test -p lcms --lib --test api --test api_pulse
+      - name: Doc tests
+        run: cargo test -p lcms --doc
+      - name: lcms2 compatibility layer
+        run: cargo test -p lcms --features lcms2-api --test lcms2_compat
       - name: Tests (math-rust provider)
-        run: cargo test -p lcms --no-default-features --features math-rust
+        run: cargo test -p lcms --no-default-features --features math-rust --lib --test api --test api_pulse
 
+  # Native multilib on x64 (cross's container can't see reference/, which
+  # sits outside the rust/ workspace).
   i686:
     name: Test (Linux i686)
     if: github.repository_owner == 'imazen'
@@ -84,16 +101,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+      - name: Install 32-bit toolchain
+        run: sudo apt-get update && sudo apt-get install -y gcc-multilib
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: i686-unknown-linux-gnu
-      - uses: taiki-e/install-action@cross
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-          key: cross-i686
+          key: i686
       - name: Tests (i686)
-        run: cross test -p lcms --target i686-unknown-linux-gnu
+        run: cargo test -p lcms --target i686-unknown-linux-gnu
 
   msrv:
     name: MSRV (Rust 1.89)

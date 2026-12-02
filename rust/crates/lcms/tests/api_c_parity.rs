@@ -12,12 +12,11 @@ use lcms::api::{Format, Intent, Plan, PlanOptions, Profile, flags};
 use lcms_cref as c;
 use std::ffi::c_void;
 
+#[path = "support/testbed.rs"]
+mod testbed_files;
+
 fn testbed(name: &str) -> Vec<u8> {
-    let p = format!(
-        "{}/../../../reference/lcms2/testbed/{name}",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    std::fs::read(&p).unwrap_or_else(|e| panic!("testbed profile {p}: {e}"))
+    testbed_files::read(name)
 }
 
 /// A profile both sides open: from testbed bytes or a built-in.

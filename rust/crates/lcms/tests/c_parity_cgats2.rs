@@ -5,6 +5,14 @@
 use lcms::cgats::It8;
 use lcms_cref as c;
 
+/// A per-process scratch directory for tests that write files (portable:
+/// no fixed home or /tmp path).
+fn scratch(name: &str) -> String {
+    let d = std::env::temp_dir().join(format!("lcms-tests-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    format!("{}/{name}", d.to_str().unwrap())
+}
+
 fn c_save(h: *mut std::ffi::c_void) -> String {
     unsafe {
         let mut n = 0u32;
@@ -3342,7 +3350,7 @@ fn cgats_file_cube_arms() {
                 eprintln!("  lbl{name}={r}");
             }
             // save-to-file + load-from-file
-            for path in ["/home/lilith/tmp/it8-a.txt", "/home/lilith/tmp/it8-b.txt"] {
+            for path in [scratch("it8-a.txt"), scratch("it8-b.txt")] {
                 let p2 = format!("{path}\0");
                 let s = c::cmsIT8SaveToFile(h, p2.as_ptr() as *const _);
                 let h2 = c::cmsIT8LoadFromFile(ctx, p2.as_ptr() as *const _);
@@ -3350,7 +3358,7 @@ fn cgats_file_cube_arms() {
                 if !h2.is_null() {
                     c::cmsIT8Free(h2);
                 }
-                std::fs::remove_file(path).ok();
+                std::fs::remove_file(&path).ok();
             }
             // load failures
             for path in ["/nonexistent-x/xx.it8", "/dev/null", "/proc/version"] {
@@ -3417,7 +3425,7 @@ fn cgats_cube_arms() {
                 "floatfmt",
             ),
         ] {
-            let path = format!("/home/lilith/tmp/cube-{name}.cube");
+            let path = scratch(&format!("cube-{name}.cube"));
             std::fs::write(&path, content).unwrap();
             let p2 = format!("{path}\0");
             let dl = c::cmsCreateDeviceLinkFromCubeFileTHR(ctx, p2.as_ptr() as *const _);
@@ -3619,7 +3627,7 @@ fn cgats_num_bin_arms() {
             }
             // save → satob on binary-valued cells
             {
-                let path = "/home/lilith/tmp/cb-a.it8";
+                let path = scratch("cb-a.it8");
                 let p2 = format!("{path}\0");
                 let s = c::cmsIT8SaveToFile(h, p2.as_ptr() as *const _);
                 let h2 = c::cmsIT8LoadFromFile(ctx, p2.as_ptr() as *const _);
@@ -3627,7 +3635,7 @@ fn cgats_num_bin_arms() {
                 if !h2.is_null() {
                     c::cmsIT8Free(h2);
                 }
-                std::fs::remove_file(path).ok();
+                std::fs::remove_file(&path).ok();
             }
             // mem-save path
             let mut buf = vec![0u8; 1 << 16];

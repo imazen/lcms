@@ -29,16 +29,25 @@ writable cases, typed refusals and unimplemented semantics in
    ever change. **One exception (2026-12-02, stamp v4):** 32-bit x86 adds
    `-msse2 -mfpmath=sse`, because C's default x87 math rounds differently
    from Rust's SSE2 i686 targets (a one-code RGB_FLT difference in
-   `api_c_parity` before the change). x86_64 and other targets are unchanged.
-3. **bit-exact is libm-exact on this platform.** lcms2's transcendentals go
-   through the system libm; Rust's f64 methods call the same libm on
-   Linux/glibc. Same-box parity is the gate; cross-platform parity is a
-   separate, unproven axis — don't claim it.
-4. **`cmsContext` = `Option<&Context>`, `None` = NULL.** The global context
-   exists once. Error signalling goes through `err::signal_error` with C's
-   exact conditions.
-5. **lcms2.20 has no `_cmsLstar2Y`/`_cmsY2Lstar`** — older versions did; the
-   functions were removed. Check the header before declaring a symbol.
+   `api_c_parity` before the change). **Stamp v7 (2026-12-02), every
+   non-MSVC target:** `-ffp-contract=off` (clang/GCC fuse a*b+c on aarch64;
+   Rust never does). A no-op on x86_64: the full suite was unchanged there.
+3. **The oracle runs the port's libm.** `lcms-cref`'s `math_abi` defines
+   `pow`/`sin`/... (and `sincos`, Apple's `__sincos_stret`/`__exp10`) so C
+   resolves them to the `libm` crate, as the port does under `math-libm`.
+   Not on Windows (MSVC CRT link collisions). Verified 2026-12-02: Linux
+   aarch64 (glibc) and macOS arm64 run the full parity suite with one
+   documented non-ASCII MLU difference each; CI gates Linux x64 only.
+   - **aarch64 Linux** (`text_and_desc_mlu`): `char` and `wchar_t` are
+     unsigned there, signed on x86_64. `cmsMLUsetASCII` widens each byte
+     with `(wchar_t)c` and `cmsMLUgetASCII` keeps `wc < 0xff`, so a v2
+     'desc' Unicode part reads 0x00C2 for 'Â' instead of x86's 0xFFC2.
+     `-fsigned-char` only moves the difference to the 'text' type ('?'),
+     since no flag changes wchar_t's sign.
+   - **macOS** (`mlu_multi_entry`): upstream's `#if (WCHAR_MAX > 0xFFFF)` in
+     cmstypes.c is false under glibc (header not included) and true on
+     macOS, so C writes '?' for astral MLU characters there.
+   The port follows x86_64 glibc in both. Windows parity is unverified.
 
 ## Known Bugs
 

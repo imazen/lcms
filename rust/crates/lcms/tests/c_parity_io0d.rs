@@ -8,6 +8,14 @@ mod solo;
 use lcms::profile;
 use lcms_cref as c;
 
+/// A per-process scratch directory for tests that write files (portable:
+/// no fixed home or /tmp path).
+fn scratch(name: &str) -> String {
+    let d = std::env::temp_dir().join(format!("lcms-tests-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    format!("{}/{name}", d.to_str().unwrap())
+}
+
 fn corpus() -> Vec<(String, Vec<u8>)> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../");
     let mut files: Vec<_> = std::fs::read_dir(&dir)
@@ -28332,8 +28340,8 @@ fn internal_final58_arms() {
         let g = c::cmsBuildGamma(std::ptr::null_mut(), 2.2);
         // save-to-file on writeable + failing paths
         for (path, name) in [
-            ("/home/lilith/tmp/io58-a.icc", "ok"),
-            ("/home/lilith/tmp/io58-b.icc", "ok2"),
+            (scratch("io58-a.icc").as_str(), "ok"),
+            (scratch("io58-b.icc").as_str(), "ok2"),
             ("/nonexistent-dir-x/xx.icc", "nodir"),
             ("/dev/full", "full"),
             ("/proc/xx.icc", "proc"),
@@ -28360,7 +28368,7 @@ fn internal_final58_arms() {
             c::cmsCloseProfile(prof);
         }
         // reopen the saved files + verify tag content
-        for path in ["/home/lilith/tmp/io58-a.icc", "/home/lilith/tmp/io58-b.icc"] {
+        for path in [scratch("io58-a.icc"), scratch("io58-b.icc")] {
             let p2 = format!("{path}\0");
             let rp = c::cmsOpenProfileFromFile(p2.as_ptr() as *const _, c"r".as_ptr() as *const _);
             if !rp.is_null() {
@@ -29503,7 +29511,8 @@ fn internal_final66_arms() {
 fn internal_final67_arms() {
     unsafe {
         // file-open mode matrix on real + special files
-        let fpath = "/home/lilith/tmp/io67-f.icc";
+        let fpath_buf = scratch("io67-f.icc");
+        let fpath = fpath_buf.as_str();
         let srgb = c::cmsCreate_sRGBProfile();
         let mut buf = vec![0u8; 1 << 20];
         let mut n = buf.len() as u32;
@@ -29514,12 +29523,12 @@ fn internal_final67_arms() {
             (fpath, "rb", "readb"),
             (fpath, "r+", "rplus"),
             (fpath, "w", "write-trunc"),
-            ("/home/lilith/tmp/io67-g.icc", "w", "w-new"),
-            ("/home/lilith/tmp/io67-g.icc", "wb", "wb-new"),
-            ("/home/lilith/tmp/io67-h.icc", "a", "append"),
+            (scratch("io67-g.icc").as_str(), "w", "w-new"),
+            (scratch("io67-g.icc").as_str(), "wb", "wb-new"),
+            (scratch("io67-h.icc").as_str(), "a", "append"),
             (fpath, "x", "badmode"),
             ("/nonexistent/xx.icc", "r", "nofile"),
-            ("/home/lilith/tmp", "r", "dir"),
+            (scratch("").as_str(), "r", "dir"),
             ("/dev/null", "r", "devnull"),
             ("/dev/zero", "r", "devzero"),
             ("/dev/full", "w", "devfull"),
@@ -29544,7 +29553,8 @@ fn internal_final67_arms() {
         }
         // profiles opened through IOhandler on a fresh
         //   valid file in different modes
-        let vpath = "/home/lilith/tmp/io67-v.icc";
+        let vpath_buf = scratch("io67-v.icc");
+        let vpath = vpath_buf.as_str();
         std::fs::write(vpath, &buf[..n as usize]).unwrap();
         for mode in ["r", "w"] {
             let p2 = format!("{vpath}\0");
@@ -29579,8 +29589,8 @@ fn internal_final67_arms() {
             c::cmsCloseIOhandler(io2);
         }
         std::fs::remove_file(fpath).ok();
-        std::fs::remove_file("/home/lilith/tmp/io67-g.icc").ok();
-        std::fs::remove_file("/home/lilith/tmp/io67-h.icc").ok();
+        std::fs::remove_file(scratch("io67-g.icc")).ok();
+        std::fs::remove_file(scratch("io67-h.icc")).ok();
         c::cmsCloseProfile(srgb);
     }
 }
