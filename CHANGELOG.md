@@ -4,7 +4,11 @@
 
 ### QUEUED BREAKING CHANGES
 
+- `lcms2-api` shim: `Profile::new_rgb` takes `(&CIExyY, &CIExyYTRIPLE, &[&ToneCurve])`; `Profile::pcs` returns `ColorSpaceSignature`; `remove_tag` returns `bool`; `MLU::new` takes `usize`; `ColorSpaceSignatureExt::pixel_type` returns `PixelType`; `ThreadContext::supported_intents` returns C's intent names; `ColorimetricIntentImageState` uses the ICC signature values; `ViewingConditions` has the lcms2-sys field names; `new_lab4_context` takes a white point; unknown header values read as the lcms2 crate's defaults. (50223eb7)
+
 ### Added
+
+- `lcms2-api` shim matches `lcms2` 6.3.0: 563 of 571 API items and 126 of 139 checked signatures, all 157 `PixelFormat` constants, the remaining `Intent` and `ColorSpaceSignature` variants, profile header and query methods, context-generic constructors, transform format and global-state accessors; `just lcms2-api-probe` remeasures. (50223eb7)
 
 - Add explicit sampled tone curves for eligible packed float matrix-shaper plans. (61129f85)
 
@@ -26,6 +30,11 @@
 - Reduce linked transform code by specializing three integer formatter pairs and selecting portable integer-loop SIMD tiers. (a74fa4a4e8)
 
 ### Fixed
+
+- `detect_black_point` returns no black point for intents a profile can't use as input, as C does (was a zero XYZ). (d7d00bc0)
+- Parity C ABI: `cmsCreateProofingTransform` builds a plain transform without the proofing flags and applies BPC to the first two profiles only, as C does. (7c2edda9)
+
+- `lcms2-api` shim transforms now honor black-point compensation, use the global adaptation state (was 3.0) and build C's proofing layout; opened profiles save and hash as the lcms2 crate does instead of re-encoding every tag. (50223eb7)
 
 - Supply all variadic output pointers to the C stage retrieval gate and check real RGB and CMYK profiles with nonuniform input. (a64c59ab)
 
