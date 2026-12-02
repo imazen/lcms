@@ -183,12 +183,12 @@ export ZEN_API_DOC_TOOLCHAIN := env_var_or_default("ZEN_API_DOC_TOOLCHAIN", "nig
 
 api-doc:
     cargo test --manifest-path apidoc/Cargo.toml
-    grep 'lcms2::' docs/public-api/lcms.features.txt | sort -u > docs/public-api/lcms2-shim.txt
+    grep 'lcms2::' docs/public-api/lcms.features.txt | LC_ALL=C sort -u > docs/public-api/lcms2-shim.txt
 
 # Verify the committed snapshots are current
 api-doc-check:
     ZEN_API_DOC=check cargo test --manifest-path apidoc/Cargo.toml
-    grep 'lcms2::' docs/public-api/lcms.features.txt | sort -u | diff - docs/public-api/lcms2-shim.txt
+    grep 'lcms2::' docs/public-api/lcms.features.txt | LC_ALL=C sort -u | diff - docs/public-api/lcms2-shim.txt
 
 ## Misc ------------------------------------------------------------------------
 
