@@ -44,7 +44,7 @@
 //! let mut sc = plan.scratch();
 //! let mut out = [0u8; 2 * 24];
 //! plan.apply(&mut sc, &[255, 255, 255, 0, 0, 0], &mut out);
-//! # Ok::<(), lcms::api::Error>(())
+//! # Ok::<(), lcms::api::At<lcms::api::Error>>(())
 //! ```
 //!
 //! Intent, black-point compensation and flags go through [`PlanOptions`];
@@ -61,7 +61,7 @@
 //! assert_eq!(p.white_point().map(|wp| wp.Y), Some(1.0));
 //! p.write_tag(Tag::COPYRIGHT, "No rights reserved")?;
 //! assert_eq!(p.info(InfoType::Copyright).as_deref(), Some("No rights reserved"));
-//! # Ok::<(), lcms::api::Error>(())
+//! # Ok::<(), lcms::api::At<lcms::api::Error>>(())
 //! ```
 //!
 //! Buffer sizes that don't match a plan's formats are programming errors
@@ -70,7 +70,9 @@
 
 use crate::tagtypes::{TagObject, Tm, VcgtData};
 use crate::{named, profile, types, virt, xform};
+use how_far::ProgressExt as _;
 use std::fmt;
+use whereat::at;
 
 // ---------------------------------------------------------------------------
 // Re-exports — the api's owned/borrowed vocabulary types.
@@ -100,7 +102,7 @@ use std::fmt;
 /// assert!((inv.eval_float(g.eval_float(0.5)) - 0.5).abs() < 1e-3);
 /// assert!(g.then_inverse_of(&g, 256)?.is_linear()); // g⁻¹(g(t)) = t
 /// assert!((g.estimated_gamma(0.01).unwrap() - 2.2).abs() < 0.01);
-/// # Ok::<(), lcms::api::Error>(())
+/// # Ok::<(), lcms::api::At<lcms::api::Error>>(())
 /// ```
 pub use crate::gamma::ToneCurve;
 /// A processing pipeline — a chain of [`Stage`]s (`cmsPipeline`; the
@@ -115,7 +117,7 @@ pub use crate::gamma::ToneCurve;
 /// let mut out = [0f32; 3];
 /// lut.eval_float(&[0.1, 0.2, 0.3], &mut out);
 /// assert_eq!(out, [0.3, 0.2, 0.1]); // the matrix swaps R and B
-/// # Ok::<(), lcms::api::Error>(())
+/// # Ok::<(), lcms::api::At<lcms::api::Error>>(())
 /// ```
 pub use crate::lut::Pipeline;
 /// One pipeline stage — curves, a matrix, a CLUT, ... (`cmsStage`).
@@ -128,7 +130,7 @@ pub use crate::lut::Stage;
 /// d.add("model", "X1")?;
 /// assert_eq!(d.get("model").as_deref(), Some("X1"));
 /// assert_eq!(d.iter().collect::<Vec<_>>(), [("model".to_string(), "X1".to_string())]);
-/// # Ok::<(), lcms::api::Error>(())
+/// # Ok::<(), lcms::api::At<lcms::api::Error>>(())
 /// ```
 pub use crate::named::Dict;
 /// Multi-language Unicode text — `cmsMLU`.
@@ -140,7 +142,7 @@ pub use crate::named::Dict;
 /// assert_eq!(m.get(Locale::new("es_ES")).as_deref(), Some("Hola"));
 /// assert_eq!(m.get(Locale::NONE).as_deref(), Some("Hello"));
 /// assert_eq!(m.len(), 2);
-/// # Ok::<(), lcms::api::Error>(())
+/// # Ok::<(), lcms::api::At<lcms::api::Error>>(())
 /// ```
 pub use crate::named::Mlu;
 /// A named-color palette — `cmsNAMEDCOLORLIST` (`'ncl2'`/`'clrt'` tags).
@@ -151,7 +153,7 @@ pub use crate::named::Mlu;
 /// list.push("Orange 021", [0xa000, 0xb000, 0x2000], &[0, 0x8000, 0xffff])?;
 /// assert_eq!(list.position("orange 021"), Some(0)); // ASCII case-insensitive, like C
 /// for c in &list { assert_eq!(c.colorant, [0, 0x8000, 0xffff]); }
-/// # Ok::<(), lcms::api::Error>(())
+/// # Ok::<(), lcms::api::At<lcms::api::Error>>(())
 /// ```
 pub use crate::named::NamedColorList;
 /// One entry of a [`ProfileSeqDesc`] — `cmsPSEQDESC`.
@@ -182,8 +184,23 @@ pub use crate::types::{DateTimeNumber, IccMeasurementConditions, ProfileId};
 
 // -- Error -----------------------------------------------------------------
 
-/// The api result alias — `Result<T, api::Error>`.
-pub type Result<T> = std::result::Result<T, Error>;
+/// Cooperative cancellation and progress ([`how_far`]): pass a [`Pulse`]
+/// through [`PlanOptions::pulse`] or the `*_with_pulse` transform methods.
+/// [`NoPulse`] never stops; [`StopOnly`] adapts a plain stop token.
+pub use how_far::{NoPulse, Pulse, Stop, StopOnly, StopReason};
+/// The error trace wrapper every [`Result`] carries ([`whereat`]).
+pub use whereat::At;
+
+/// The api result alias — `Result<T, At<api::Error>>`. The [`At`] wrapper
+/// records where the error started and each `.at()` it passed through;
+/// [`At::error`] borrows the [`Error`], and `Display` prints it.
+pub type Result<T> = std::result::Result<T, At<Error>>;
+
+/// `Err` with a trace starting at the caller.
+#[track_caller]
+fn fail<T>(code: i32, message: impl Into<String>) -> Result<T> {
+    Err(at!(Error::new(code, message)))
+}
 
 /// An lcms failure: the `cmsERROR_*` code the failing path signaled, and
 /// its message.
@@ -193,14 +210,16 @@ pub type Result<T> = std::result::Result<T, Error>;
 ///
 /// ```
 /// use lcms::api::{ErrorKind, Profile};
-/// let e = Profile::open(b"not an ICC profile").unwrap_err();
-/// assert_eq!(e.kind(), ErrorKind::Read); // too short for an ICC header
-/// assert!(!e.message().is_empty());
+/// let e = Profile::open(b"not an ICC profile").unwrap_err(); // an At<Error>
+/// assert_eq!(e.error().kind(), ErrorKind::Read); // too short for an ICC header
+/// assert!(!e.error().message().is_empty());
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Error {
     code: i32,
     message: String,
+    stop: Option<StopReason>,
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -209,9 +228,35 @@ impl fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 
-/// What went wrong — the `cmsERROR_*` code of an [`Error`].
+/// A stopped [`Pulse`] becomes [`ErrorKind::Cancelled`], so `?` works on
+/// `pulse.check()` inside code that returns this crate's errors.
+impl From<StopReason> for Error {
+    fn from(reason: StopReason) -> Self {
+        Error {
+            code: types::ERROR_UNDEFINED,
+            message: format!("stopped: {reason:?}"),
+            stop: Some(reason),
+        }
+    }
+}
+
+/// Lets [`how_far`] trackers tell a cancellation from a failure. For a
+/// [`Result`] (an [`At`]-wrapped error), classify with
+/// `|e: &At<Error>| e.error().as_stop_reason()` in the tracker's
+/// `*_classified` helpers.
+impl how_far::AsStopReason for Error {
+    fn as_stop_reason(&self) -> Option<StopReason> {
+        self.stop
+    }
+}
+
+/// What went wrong — the `cmsERROR_*` code of an [`Error`], or a
+/// cancellation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ErrorKind {
+    /// A [`Pulse`] stopped the operation (cancelled or timed out).
+    Cancelled(StopReason),
     /// `cmsERROR_UNDEFINED` — the failing path didn't set a code.
     Undefined,
     /// `cmsERROR_FILE` — generic file failure.
@@ -249,13 +294,18 @@ impl Error {
         Error {
             code,
             message: message.into(),
+            stop: None,
         }
     }
     /// Build from the last `signal_error` this thread produced, or the
     /// fallback if the failing path didn't signal one.
     pub(crate) fn from_last(fallback_code: i32, fallback: &str) -> Self {
         match crate::err::take_last_error() {
-            Some((code, message)) => Error { code, message },
+            Some((code, message)) => Error {
+                code,
+                message,
+                stop: None,
+            },
             None => Error::new(fallback_code, fallback),
         }
     }
@@ -263,13 +313,17 @@ impl Error {
     pub fn message(&self) -> &str {
         &self.message
     }
-    /// The raw `cmsERROR_*` code; [`Error::kind`] is the typed form.
+    /// The raw `cmsERROR_*` code; [`Error::kind`] is the typed form. A
+    /// cancellation has `cmsERROR_UNDEFINED` (0).
     pub fn code(&self) -> i32 {
         self.code
     }
     /// What went wrong.
     pub fn kind(&self) -> ErrorKind {
         use types as t;
+        if let Some(reason) = self.stop {
+            return ErrorKind::Cancelled(reason);
+        }
         match self.code {
             t::ERROR_UNDEFINED => ErrorKind::Undefined,
             t::ERROR_FILE => ErrorKind::File,
@@ -295,6 +349,7 @@ impl Error {
 /// message an earlier call left on this thread is discarded first, so a
 /// failure is never blamed on someone else's error; messages a
 /// successful call signalled (warnings) are discarded after it.
+#[track_caller]
 fn attempt<T>(fallback_id: i32, what: &str, f: impl FnOnce() -> Option<T>) -> Result<T> {
     let _ = crate::err::take_last_error();
     match f() {
@@ -302,11 +357,15 @@ fn attempt<T>(fallback_id: i32, what: &str, f: impl FnOnce() -> Option<T>) -> Re
             let _ = crate::err::take_last_error();
             Ok(v)
         }
-        None => Err(Error::from_last(fallback_id, &format!("{what} failed"))),
+        None => Err(at!(Error::from_last(
+            fallback_id,
+            &format!("{what} failed")
+        ))),
     }
 }
 
 /// `bool`-returning variant of [`attempt`].
+#[track_caller]
 fn attempt_bool(fallback_id: i32, what: &str, f: impl FnOnce() -> bool) -> Result<()> {
     attempt(fallback_id, what, || f().then_some(()))
 }
@@ -802,7 +861,7 @@ impl From<Intent> for u32 {
 }
 impl TryFrom<u32> for Intent {
     type Error = Error;
-    fn try_from(v: u32) -> Result<Intent> {
+    fn try_from(v: u32) -> std::result::Result<Intent, Error> {
         Intent::from_u32(v)
             .ok_or_else(|| Error::new(types::ERROR_RANGE, format!("unknown rendering intent {v}")))
     }
@@ -1126,7 +1185,7 @@ impl fmt::Display for ProfileClass {
 ///     &srgb, &lab, Format::RGB_8, Format::LAB_8,
 ///     Intent::Perceptual, flags::NO_OPTIMIZE | flags::BLACK_POINT_COMPENSATION,
 /// )?;
-/// # Ok::<(), lcms::api::Error>(())
+/// # Ok::<(), lcms::api::At<lcms::api::Error>>(())
 /// ```
 pub mod flags {
     /// No flags.
@@ -1377,7 +1436,7 @@ impl ProfileFactory {
     /// `cmsOpenProfileFromFile` — read an ICC file off disk.
     pub fn open_file(self, path: impl AsRef<std::path::Path>) -> Result<Profile> {
         let data = std::fs::read(path.as_ref())
-            .map_err(|e| Error::new(types::ERROR_FILE, e.to_string()))?;
+            .map_err(|e| at!(Error::new(types::ERROR_FILE, e.to_string())))?;
         self.open(&data)
     }
 }
@@ -1413,7 +1472,7 @@ pub enum ProfileReadWarning {
 /// assert_eq!(p.device_class(), ProfileClass::Display);
 /// assert_eq!(p.color_space(), ColorSpace::Rgb);
 /// assert!(p.get(Tag::RED_TRC).is_some());
-/// # Ok::<(), lcms::api::Error>(())
+/// # Ok::<(), lcms::api::At<lcms::api::Error>>(())
 /// ```
 pub struct Profile {
     pub(crate) icc: Box<crate::profile::IccProfile>,
@@ -1549,7 +1608,7 @@ impl Profile {
     ///     Blue:  CiexyY { x: 0.150, y: 0.060, Y: 1.0 },
     /// };
     /// let display_p3 = Profile::rgb(&D65, &p3, [&trc, &trc, &trc])?;
-    /// # Ok::<(), lcms::api::Error>(())
+    /// # Ok::<(), lcms::api::At<lcms::api::Error>>(())
     /// ```
     pub fn rgb(
         white_point: &CiexyY,
@@ -1618,7 +1677,7 @@ impl Profile {
     pub fn save_file(&self, path: impl AsRef<std::path::Path>) -> Result<()> {
         let bytes = self.save()?;
         std::fs::write(path.as_ref(), bytes)
-            .map_err(|e| Error::new(types::ERROR_WRITE, e.to_string()))
+            .map_err(|e| at!(Error::new(types::ERROR_WRITE, e.to_string())))
     }
     /// Eagerly materialize all tags — a no-op on profiles built by this
     /// API (constructors freeze already); kept for explicitness.
@@ -1644,10 +1703,10 @@ impl Profile {
         if self.behavior_mode() == BehaviorMode::Lcms2Exact
             || crate::spec::read_cicp(&self.icc, &bytes).is_none()
         {
-            return Err(Error::new(
+            return fail(
                 types::ERROR_NOT_SUITABLE,
                 "custom CICP coordinates require a supported ICC.1 profile and ColourPrimaries 2",
-            ));
+            );
         }
         self.write_tag(Tag::CICP, signal)?;
         let index = profile::search_tag(&self.icc, Tag::CICP.0, true) as usize;
@@ -1727,14 +1786,14 @@ impl Profile {
             TagData::UcrBg(u) => TagObject::UcrBg(u),
             TagData::Screening(s) => {
                 if s.n_channels as usize > s.channels.len() {
-                    return Err(Error::new(
+                    return fail(
                         types::ERROR_RANGE,
                         format!(
                             "screening has {} channels; at most {} fit",
                             s.n_channels,
                             s.channels.len()
                         ),
-                    ));
+                    );
                 }
                 TagObject::Screening(s)
             }
@@ -1745,7 +1804,7 @@ impl Profile {
                     .iter()
                     .any(|c| c.len() != n)
                 {
-                    return Err(Error::new(
+                    return fail(
                         types::ERROR_RANGE,
                         format!(
                             "MHC2 curve_entries is {n} but the curves hold {}/{}/{} entries",
@@ -1753,7 +1812,7 @@ impl Profile {
                             m.green_curve.len(),
                             m.blue_curve.len()
                         ),
-                    ));
+                    );
                 }
                 TagObject::Mhc2(m)
             }
@@ -1822,7 +1881,7 @@ impl Profile {
     /// use lcms::api::*;
     /// let p = Profile::srgb();
     /// assert_eq!(p.info(InfoType::Description).as_deref(), Some("sRGB built-in"));
-    /// # Ok::<(), lcms::api::Error>(())
+    /// # Ok::<(), lcms::api::At<lcms::api::Error>>(())
     /// ```
     pub fn info(&self, kind: InfoType) -> Option<String> {
         self.info_in(kind, Locale::NONE)
@@ -1907,10 +1966,7 @@ impl Profile {
     /// cannot represent. The version selects the writer's tag encodings.
     pub fn set_version(&mut self, version: u32) -> Result<()> {
         if !crate::spec::allowed_version(version) {
-            return Err(Error::new(
-                types::ERROR_RANGE,
-                "unsupported ICC.1 profile version",
-            ));
+            return fail(types::ERROR_RANGE, "unsupported ICC.1 profile version");
         }
         profile::set_encoded_icc_version(&mut self.icc, version);
         Ok(())
@@ -1986,7 +2042,7 @@ impl Profile {
 /// let mut out = [0u8; 3];
 /// plan.apply(&mut sc, &[255, 0, 0], &mut out);
 /// assert!(out[0] > 0); // red -> L* > 0
-/// # Ok::<(), lcms::api::Error>(())
+/// # Ok::<(), lcms::api::At<lcms::api::Error>>(())
 /// ```
 pub struct Plan {
     pub(crate) inner: xform::TransformPlan,
@@ -2018,9 +2074,9 @@ impl fmt::Debug for Scratch {
 }
 
 /// How [`Plan::with_options`] links profiles: rendering intent, `cmsFLAGS_*`
-/// (black-point compensation is [`flags::BLACK_POINT_COMPENSATION`]) and
-/// the chromatic adaptation state. The default is
-/// `cmsCreateTransform(.., INTENT_PERCEPTUAL, 0)`.
+/// (black-point compensation is [`flags::BLACK_POINT_COMPENSATION`]), the
+/// chromatic adaptation state, and an optional [`Pulse`] for cancellation.
+/// The default is `cmsCreateTransform(.., INTENT_PERCEPTUAL, 0)`.
 ///
 /// ```
 /// use lcms::api::*;
@@ -2032,28 +2088,98 @@ impl fmt::Debug for Scratch {
 /// )?;
 /// assert_eq!(plan.intent(), Some(Intent::RelativeColorimetric));
 /// assert_ne!(plan.flags() & flags::BLACK_POINT_COMPENSATION, 0);
-/// # Ok::<(), lcms::api::Error>(())
+/// # Ok::<(), lcms::api::At<lcms::api::Error>>(())
 /// ```
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PlanOptions {
+#[derive(Clone, Copy, Default)]
+pub struct PlanOptions<'a> {
     intent: Intent,
     flags: u32,
     adaptation_state: Option<f64>,
     approximate_float_curves: bool,
+    pulse: Option<&'a dyn Pulse>,
 }
 
-impl PlanOptions {
-    /// Perceptual intent, no flags, the global adaptation state.
-    pub const fn new() -> PlanOptions {
+impl fmt::Debug for PlanOptions<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PlanOptions")
+            .field("intent", &self.intent)
+            .field("flags", &self.flags)
+            .field("adaptation_state", &self.adaptation_state)
+            .field("approximate_float_curves", &self.approximate_float_curves)
+            .field("pulse", &self.pulse.is_some())
+            .finish()
+    }
+}
+
+/// Equal when the link settings match and both name the same pulse (or
+/// neither names one).
+impl PartialEq for PlanOptions<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        let same_pulse = match (self.pulse, other.pulse) {
+            (None, None) => true,
+            (Some(a), Some(b)) => std::ptr::addr_eq(a, b),
+            _ => false,
+        };
+        self.intent == other.intent
+            && self.flags == other.flags
+            && self.adaptation_state == other.adaptation_state
+            && self.approximate_float_curves == other.approximate_float_curves
+            && same_pulse
+    }
+}
+
+impl PlanOptions<'static> {
+    /// Perceptual intent, no flags, the global adaptation state, no pulse.
+    pub const fn new() -> PlanOptions<'static> {
         PlanOptions {
             intent: Intent::Perceptual,
             flags: 0,
             adaptation_state: None,
             approximate_float_curves: false,
+            pulse: None,
+        }
+    }
+}
+
+impl<'a> PlanOptions<'a> {
+    /// Check `pulse` for cancellation while the plan is built (and report
+    /// to it), so a slow link — CLUT resampling, black-preserving intents,
+    /// proofing — can be stopped. Building returns
+    /// [`ErrorKind::Cancelled`] when it stops.
+    ///
+    /// The sampling loops check a shared view of the pulse
+    /// ([`Pulse::share`]) every 64 grid points. A pulse that can't be
+    /// shared, such as `StopOnly::borrowed`, is checked only before and
+    /// after the build, and the issue is recorded on it; own the stop
+    /// token (`StopOnly::new`) for in-loop checks.
+    ///
+    /// ```
+    /// use lcms::api::*;
+    /// struct Cancelled; // a stop token that has already fired
+    /// impl Stop for Cancelled {
+    ///     fn check(&self) -> std::result::Result<(), StopReason> {
+    ///         Err(StopReason::Cancelled)
+    ///     }
+    /// }
+    /// let stop = StopOnly::new(Cancelled);
+    /// let err = Plan::with_options(
+    ///     &Profile::srgb(), &Profile::lab4(), Format::RGB_8, Format::LAB_DBL,
+    ///     &PlanOptions::new().pulse(&stop),
+    /// )
+    /// .unwrap_err();
+    /// assert_eq!(err.error().kind(), ErrorKind::Cancelled(StopReason::Cancelled));
+    /// ```
+    pub const fn pulse<'b>(self, pulse: &'b dyn Pulse) -> PlanOptions<'b> {
+        PlanOptions {
+            intent: self.intent,
+            flags: self.flags,
+            adaptation_state: self.adaptation_state,
+            approximate_float_curves: self.approximate_float_curves,
+            pulse: Some(pulse),
         }
     }
     /// Set the rendering intent.
-    pub const fn intent(mut self, intent: Intent) -> PlanOptions {
+    pub const fn intent(mut self, intent: Intent) -> PlanOptions<'a> {
         self.intent = intent;
         self
     }
@@ -2064,17 +2190,17 @@ impl PlanOptions {
     /// The default is exact evaluation. ICC specification modes,
     /// unsupported pipelines and pixels outside [0, 1] use their original
     /// evaluation paths. The option does not affect integer transforms.
-    pub const fn approximate_float_curves(mut self, allow: bool) -> PlanOptions {
+    pub const fn approximate_float_curves(mut self, allow: bool) -> PlanOptions<'a> {
         self.approximate_float_curves = allow;
         self
     }
     /// Replace the `cmsFLAGS_*` bits ([`flags`]).
-    pub const fn flags(mut self, flags: u32) -> PlanOptions {
+    pub const fn flags(mut self, flags: u32) -> PlanOptions<'a> {
         self.flags = flags;
         self
     }
     /// Set or clear [`flags::BLACK_POINT_COMPENSATION`].
-    pub const fn black_point_compensation(mut self, on: bool) -> PlanOptions {
+    pub const fn black_point_compensation(mut self, on: bool) -> PlanOptions<'a> {
         let bit = flags::BLACK_POINT_COMPENSATION;
         self.flags = if on {
             self.flags | bit
@@ -2087,7 +2213,7 @@ impl PlanOptions {
     /// adaptation, `0.0` = none. Unset (the default) uses the global
     /// [`adaptation_state`] (`1.0` unless changed), as C's
     /// `cmsCreateTransform` does.
-    pub const fn adaptation_state(mut self, state: f64) -> PlanOptions {
+    pub const fn adaptation_state(mut self, state: f64) -> PlanOptions<'a> {
         self.adaptation_state = Some(state);
         self
     }
@@ -2099,8 +2225,8 @@ impl PlanOptions {
     }
 }
 
-impl From<Intent> for PlanOptions {
-    fn from(intent: Intent) -> PlanOptions {
+impl From<Intent> for PlanOptions<'static> {
+    fn from(intent: Intent) -> PlanOptions<'static> {
         PlanOptions::new().intent(intent)
     }
 }
@@ -2175,13 +2301,13 @@ impl Plan {
         options: &PlanOptions,
     ) -> Result<Self> {
         if profiles.is_empty() || profiles.len() > 255 {
-            return Err(Error::new(
+            return fail(
                 types::ERROR_RANGE,
                 format!(
                     "a profile chain needs 1..=255 profiles, got {}",
                     profiles.len()
                 ),
-            ));
+            );
         }
         Self::link(profiles, None, fmt_in, fmt_out, options, None)
     }
@@ -2203,10 +2329,34 @@ impl Plan {
         proofing_intent: Intent,
         flags: u32,
     ) -> Result<Self> {
+        Self::proofing_with_options(
+            input,
+            output,
+            proofing,
+            fmt_in,
+            fmt_out,
+            proofing_intent,
+            &PlanOptions::new().intent(intent).flags(flags),
+        )
+    }
+
+    /// [`Plan::new_proofing`] with [`PlanOptions`]: the options carry the
+    /// intent, the flags (including [`flags::SOFT_PROOFING`] /
+    /// [`flags::GAMUT_CHECK`]), the adaptation state and the pulse.
+    pub fn proofing_with_options(
+        input: &Profile,
+        output: &Profile,
+        proofing: &Profile,
+        fmt_in: Format,
+        fmt_out: Format,
+        proofing_intent: Intent,
+        options: &PlanOptions<'_>,
+    ) -> Result<Self> {
+        let (intent, flags) = (options.intent, options.flags);
         if flags & (flags::SOFT_PROOFING | flags::GAMUT_CHECK) == 0 {
-            return Self::build(input, output, fmt_in, fmt_out, intent, flags);
+            return Self::with_options(input, output, fmt_in, fmt_out, options);
         }
-        let opts = PlanOptions::new().intent(intent).flags(flags);
+        let opts = *options;
         // C: {Input, Proofing, Proofing, Output}, intents {nIntent, nIntent,
         // RELATIVE_COLORIMETRIC, ProofingIntent}, BPC {DoBPC, DoBPC, 0, 0},
         // gamut-check profile = Proofing at chain position 1.
@@ -2252,7 +2402,11 @@ impl Plan {
             per_profile.unwrap_or_else(|| (vec![options.intent.code(); n], vec![options.bpc(); n]));
         let states = vec![options.adaptation(); n];
         let gamut_pcs_position = if gamut.is_some() { 1 } else { 0 };
-        let t = attempt(types::ERROR_NOT_SUITABLE, "create_transform", || {
+        let pulse: &dyn Pulse = options.pulse.unwrap_or(&NoPulse);
+        pulse.check().map_err(|reason| at!(Error::from(reason)))?;
+        // The CLUT sampling below checks a shared view of the pulse.
+        let scope = crate::cancel::scope_for(pulse);
+        let built = attempt(types::ERROR_NOT_SUITABLE, "create_transform", || {
             xform::create_extended_transform(
                 mode.context(),
                 &mut profs,
@@ -2265,7 +2419,14 @@ impl Plan {
                 fmt_out.code(),
                 options.flags,
             )
-        })?;
+        });
+        let stopped = scope.as_ref().and_then(crate::cancel::Scope::stopped);
+        drop(scope);
+        if let Some(reason) = stopped {
+            return Err(at!(Error::from(reason)));
+        }
+        let t = built?;
+        pulse.check().map_err(|reason| at!(Error::from(reason)))?;
         let xform::Transform { mut plan, .. } = *t;
         plan.prepare_packed_mat_shaper8();
         #[cfg(target_arch = "x86_64")]
@@ -2413,7 +2574,7 @@ impl Plan {
     /// let mut lab = [[0f64; 3]; 2];
     /// plan.apply_pixels(&mut plan.scratch(), &[[255u8, 255, 255], [0, 0, 0]], &mut lab);
     /// assert!((lab[0][0] - 100.0).abs() < 0.01 && lab[1][0].abs() < 0.01);
-    /// # Ok::<(), lcms::api::Error>(())
+    /// # Ok::<(), lcms::api::At<lcms::api::Error>>(())
     /// ```
     ///
     /// # Panics
@@ -2492,7 +2653,7 @@ impl Plan {
     /// let mut dst = vec![0u8; stride * height];
     /// plan.apply_strided(&mut plan.scratch(), &src, stride, &mut dst, stride, width, height);
     /// assert_eq!(&dst[8..12], &[0, 0, 0, 0]); // row padding untouched
-    /// # Ok::<(), lcms::api::Error>(())
+    /// # Ok::<(), lcms::api::At<lcms::api::Error>>(())
     /// ```
     ///
     /// # Panics
@@ -2562,6 +2723,212 @@ impl Plan {
             self.inner.apply_par(input, output, n, threads);
         }
     }
+
+    /// [`Plan::transform`] with cancellation and progress. `pulse` is
+    /// checked before the first pixel and after every
+    /// [`PULSE_PIXELS`] pixels, and told the pixel total and each chunk done
+    /// (one unit = one pixel). Stops with [`ErrorKind::Cancelled`]; the
+    /// pixels finished before the stop are written. Output equals
+    /// [`Plan::transform`]'s.
+    ///
+    /// Planar formats run as one call between the two checks.
+    ///
+    /// # Panics
+    /// As [`Plan::apply`].
+    pub fn transform_with_pulse(
+        &self,
+        input: &[u8],
+        output: &mut [u8],
+        pulse: &dyn Pulse,
+    ) -> Result<()> {
+        self.apply_with_pulse(&mut self.scratch(), input, output, pulse)
+    }
+
+    /// [`Plan::apply`] with cancellation and progress, as
+    /// [`Plan::transform_with_pulse`].
+    ///
+    /// # Panics
+    /// As [`Plan::apply`].
+    pub fn apply_with_pulse(
+        &self,
+        scratch: &mut Scratch,
+        input: &[u8],
+        output: &mut [u8],
+        pulse: &dyn Pulse,
+    ) -> Result<()> {
+        stop_check(pulse)?;
+        let n = self.pixel_count(input.len(), output.len()) as usize;
+        declare_total(pulse, n);
+        if self.input_format().is_planar() || self.output_format().is_planar() {
+            if n > 0 {
+                self.inner.apply(&mut scratch.0, input, output, n as u32);
+            }
+            return pulse_step(pulse, n);
+        }
+        let (pi, po) = (
+            self.input_format().pixel_size(),
+            self.output_format().pixel_size(),
+        );
+        for (inp, out) in input
+            .chunks(PULSE_PIXELS * pi)
+            .zip(output.chunks_mut(PULSE_PIXELS * po))
+        {
+            let k = inp.len() / pi;
+            self.inner.apply(&mut scratch.0, inp, out, k as u32);
+            pulse_step(pulse, k)?;
+        }
+        Ok(())
+    }
+
+    /// [`Plan::apply_strided`] with cancellation and progress: rows run in
+    /// bands of about [`PULSE_PIXELS`] pixels (at least one row), and
+    /// `pulse` is checked before the first band and after each one. One
+    /// unit = one pixel. Output equals [`Plan::apply_strided`]'s, planar
+    /// formats included.
+    ///
+    /// # Panics
+    /// As [`Plan::apply_strided`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_strided_with_pulse(
+        &self,
+        scratch: &mut Scratch,
+        input: &[u8],
+        input_stride: usize,
+        output: &mut [u8],
+        output_stride: usize,
+        width: usize,
+        height: usize,
+        pulse: &dyn Pulse,
+    ) -> Result<()> {
+        stop_check(pulse)?;
+        if width == 0 || height == 0 {
+            return Ok(());
+        }
+        let (bpl_in, bpp_in) = stride_layout(
+            self.input_format(),
+            input.len(),
+            input_stride,
+            width,
+            height,
+            "input",
+        );
+        let (bpl_out, bpp_out) = stride_layout(
+            self.output_format(),
+            output.len(),
+            output_stride,
+            width,
+            height,
+            "output",
+        );
+        declare_total(pulse, width.saturating_mul(height));
+        let w = u32::try_from(width).expect("width exceeds u32");
+        // Every band keeps the whole image's plane size, so planar planes
+        // stay where the full-height layout puts them.
+        let stride = xform::Stride {
+            bytes_per_line_in: bpl_in,
+            bytes_per_line_out: bpl_out,
+            bytes_per_plane_in: bpp_in,
+            bytes_per_plane_out: bpp_out,
+        };
+        let band = (PULSE_PIXELS / width).max(1);
+        let mut row = 0;
+        while row < height {
+            let rows = band.min(height - row);
+            self.inner.apply_strided(
+                &mut scratch.0,
+                &input[row * input_stride..],
+                &mut output[row * output_stride..],
+                w,
+                rows as u32,
+                &stride,
+            );
+            row += rows;
+            pulse_step(pulse, rows * width)?;
+        }
+        Ok(())
+    }
+
+    /// [`Plan::apply_par`] with cancellation and progress: each worker
+    /// checks `pulse` after every [`PULSE_PIXELS`] pixels and stops when it
+    /// does. One unit = one pixel. Output equals [`Plan::apply`]'s.
+    ///
+    /// # Panics
+    /// As [`Plan::apply_par`].
+    pub fn apply_par_with_pulse(
+        &self,
+        input: &[u8],
+        output: &mut [u8],
+        threads: usize,
+        pulse: &dyn Pulse,
+    ) -> Result<()> {
+        assert!(
+            !self.input_format().is_planar() && !self.output_format().is_planar(),
+            "apply_par splits interleaved pixels; use apply for planar formats"
+        );
+        stop_check(pulse)?;
+        let n = self.pixel_count(input.len(), output.len()) as usize;
+        declare_total(pulse, n);
+        let threads = threads.clamp(1, n.max(1));
+        if threads <= 1 {
+            return self.apply_with_pulse(&mut self.scratch(), input, output, pulse);
+        }
+        let (pi, po) = (
+            self.input_format().pixel_size(),
+            self.output_format().pixel_size(),
+        );
+        let per_thread = n.div_ceil(threads);
+        let worker = |inp: &[u8], out: &mut [u8]| -> std::result::Result<(), StopReason> {
+            let mut scratch = self.scratch();
+            for (i, o) in inp
+                .chunks(PULSE_PIXELS * pi)
+                .zip(out.chunks_mut(PULSE_PIXELS * po))
+            {
+                let k = i.len() / pi;
+                self.inner.apply(&mut scratch.0, i, o, k as u32);
+                pulse.step(k as u64)?;
+            }
+            Ok(())
+        };
+        let stopped = std::thread::scope(|s| {
+            let handles: Vec<_> = input[..n * pi]
+                .chunks(per_thread * pi)
+                .zip(output[..n * po].chunks_mut(per_thread * po))
+                .map(|(i, o)| s.spawn(move || worker(i, o)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("transform worker panicked"))
+                .find_map(std::result::Result::err)
+        });
+        match stopped {
+            Some(reason) => Err(at!(Error::from(reason))),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Pixels between two pulse checks in the `*_with_pulse` transforms. The
+/// slowest measured plans (float CLUTs) run about 6 Mpixel/s on one core,
+/// so a chunk takes under 3 ms there.
+pub const PULSE_PIXELS: usize = 16 * 1024;
+
+#[track_caller]
+fn stop_check(pulse: &dyn Pulse) -> Result<()> {
+    pulse.check().map_err(|reason| at!(Error::from(reason)))
+}
+
+/// Count `pixels` done, then check.
+#[track_caller]
+fn pulse_step(pulse: &dyn Pulse, pixels: usize) -> Result<()> {
+    pulse
+        .step(pixels as u64)
+        .map_err(|reason| at!(Error::from(reason)))
+}
+
+/// Tell `pulse` the unit total; a pulse that can't revise its total keeps
+/// counting against whatever its owner declared.
+fn declare_total(pulse: &dyn Pulse, units: usize) {
+    let _ = pulse.set_total(how_far::Total::Exact(units as u64));
 }
 
 /// Validate one strided buffer; returns (bytes per line, bytes per plane).
@@ -2606,16 +2973,16 @@ impl ToneCurve {
         let mut curve = self.clone();
         if mode != BehaviorMode::Lcms2Exact {
             if !curve.bind_icc() {
-                return Err(Error::new(
+                return fail(
                     types::ERROR_NOT_SUITABLE,
                     "curve has no ICC.1 Table 68 or curveType representation",
-                ));
+                );
             }
         } else if !curve.clear_icc_mode() {
-            return Err(Error::new(
+            return fail(
                 types::ERROR_NOT_SUITABLE,
                 "apply Lcms2Exact to the forward curve before inverting it",
-            ));
+            );
         }
         Ok(curve)
     }
@@ -2717,14 +3084,11 @@ impl ToneCurve {
     /// `points` points: map through `self`, then back through `other`.
     pub fn then_inverse_of(&self, other: &ToneCurve, points: usize) -> Result<ToneCurve> {
         if self.behavior_mode() != other.behavior_mode() {
-            return Err(Error::new(
-                types::ERROR_NOT_SUITABLE,
-                "curve behavior modes differ",
-            ));
+            return fail(types::ERROR_NOT_SUITABLE, "curve behavior modes differ");
         }
         if self.behavior_mode() == BehaviorMode::SpecExact {
             let n = u32::try_from(points)
-                .map_err(|_| Error::new(types::ERROR_RANGE, "too many curve samples"))?;
+                .map_err(|_| at!(Error::new(types::ERROR_RANGE, "too many curve samples")))?;
             let inverse = other.inverse_sampled(points)?;
             let values = (0..n)
                 .map(|i| {
@@ -2990,7 +3354,7 @@ impl<'a> TagValue<'a> {
 /// p.set_info(InfoType::Description, "My display")?;
 /// p.write_tag(Tag::MEDIA_WHITE_POINT, D50_XYZ)?;
 /// assert!(p.has_tag(Tag::PROFILE_DESCRIPTION));
-/// # Ok::<(), lcms::api::Error>(())
+/// # Ok::<(), lcms::api::At<lcms::api::Error>>(())
 /// ```
 #[non_exhaustive]
 pub enum TagData<'a> {
@@ -3247,14 +3611,14 @@ impl Pipeline {
         // failed push is a no-op.
         let _ = self.unlink_stage(loc);
         let _ = crate::err::take_last_error();
-        Err(Error::new(
+        fail(
             types::ERROR_RANGE,
             format!(
                 "a {stage_in}->{stage_out} channel stage doesn't chain onto this {}->{} pipeline",
                 self.input_channels(),
                 self.output_channels()
             ),
-        ))
+        )
     }
     /// `cmsPipelineUnlinkStage(.., cmsAtEnd)` — remove and return the last
     /// stage.
@@ -3409,10 +3773,7 @@ impl Mlu {
     /// `cmsMLUsetASCII` — [`Mlu::set`] for ASCII text; fails on non-ASCII.
     pub fn set_ascii(&mut self, locale: Locale, text: &str) -> Result<()> {
         if !text.is_ascii() {
-            return Err(Error::new(
-                types::ERROR_RANGE,
-                "set_ascii: text is not ASCII",
-            ));
+            return fail(types::ERROR_RANGE, "set_ascii: text is not ASCII");
         }
         attempt_bool(types::ERROR_RANGE, "mlu_set_ascii", || {
             named::mlu_set_ascii(self, &locale.language, &locale.country, text.as_bytes())
@@ -3508,10 +3869,10 @@ impl NamedColorList {
     pub fn push(&mut self, name: &str, pcs: [u16; 3], colorant: &[u16]) -> Result<()> {
         let n = self.colorant_count as usize;
         if !colorant.is_empty() && colorant.len() != n {
-            return Err(Error::new(
+            return fail(
                 types::ERROR_RANGE,
                 format!("list has {n} colorants per color, got {}", colorant.len()),
-            ));
+            );
         }
         let mut c = [0u16; 16];
         c[..colorant.len()].copy_from_slice(colorant);
@@ -3733,14 +4094,14 @@ impl IccData {
     /// assert_eq!(d.bytes(), b"perceptual\0");
     /// assert_eq!(d.as_str(), Some("perceptual"));
     /// assert!(IccData::text("café").is_err());
-    /// # Ok::<(), lcms::api::Error>(())
+    /// # Ok::<(), lcms::api::At<lcms::api::Error>>(())
     /// ```
     pub fn text(text: &str) -> Result<IccData> {
         if !text.is_ascii() || text.contains('\0') {
-            return Err(Error::new(
+            return fail(
                 types::ERROR_RANGE,
                 "dataType ASCII text must be 7-bit ASCII without NUL",
-            ));
+            );
         }
         let mut data = text.as_bytes().to_vec();
         data.push(0);

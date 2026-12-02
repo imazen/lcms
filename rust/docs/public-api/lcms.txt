@@ -6,31 +6,38 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: lcms.txt 1063 lines (supported surface) | lcms.features.txt 2249 added (features: lcms2-api,little-cms-api,math-libm) | lcms.internal.txt 108 lines (108 hidden + 0 excluded-feature)
+# files: lcms.txt 1080 lines (supported surface) | lcms.features.txt 2249 added (features: lcms2-api,little-cms-api,math-libm) | lcms.internal.txt 108 lines (108 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                17
 #   pub types (struct/enum/trait/alias)        69
-#   pub consts/statics                        473
+#   pub consts/statics                        475
 #   free functions                             30
-#   inherent methods                          210
+#   inherent methods                          215
 #   struct fields                             103
-#   enum variants                             111
-#   trait roster entries (type × trait)       231
-#   auto-trait-complete types                  48
-#   auto-trait exceptions                       1
+#   enum variants                             112
+#   re-exports                                  6
+#   trait roster entries (type × trait)       233
+#   auto-trait-complete types                  47
+#   auto-trait exceptions                       2
 #
 # per-module pub lines:
-#   (root)                           35
-#   api                             586
+#   (root)                           36
+#   api                             599
 #   signatures                      249
 #   types                           143
 
-## items (1005 lines)
+## items (1019 lines)
 
 pub mod lcms
 pub mod api
+pub use api::At
+pub use api::NoPulse
+pub use api::Pulse
+pub use api::Stop
+pub use api::StopOnly
+pub use api::StopReason
 pub mod api::flags
 pub const api::flags::BLACK_POINT_COMPENSATION: u32
 pub const api::flags::CLUT_POST_LINEARIZATION: u32
@@ -76,9 +83,10 @@ pub api::ColorSpace::Yxy
 pub fn api::ColorSpace::channels(self) -> u32
 pub fn api::ColorSpace::code(self) -> u32
 pub fn api::ColorSpace::from_u32(u32) -> api::ColorSpace
-pub enum api::ErrorKind
+#[non_exhaustive] pub enum api::ErrorKind
 pub api::ErrorKind::AlreadyDefined
 pub api::ErrorKind::BadSignature
+pub api::ErrorKind::Cancelled(enough::reason::StopReason)
 pub api::ErrorKind::ColorSpaceCheck
 pub api::ErrorKind::CorruptionDetected
 pub api::ErrorKind::File
@@ -232,7 +240,7 @@ pub fn api::Dict::is_empty(&self) -> bool
 pub fn api::Dict::iter(&self) -> impl core::iter::traits::double_ended::DoubleEndedIterator<Item = (alloc::string::String, alloc::string::String)> + core::iter::traits::exact_size::ExactSizeIterator + '_
 pub fn api::Dict::len(&self) -> usize
 pub fn api::Dict::new() -> api::Dict
-pub struct api::Error
+#[non_exhaustive] pub struct api::Error
 pub fn api::Error::code(&self) -> i32
 pub fn api::Error::kind(&self) -> api::ErrorKind
 pub fn api::Error::message(&self) -> &str
@@ -375,8 +383,11 @@ pub fn api::Plan::apply(&self, &mut api::Scratch, &[u8], &mut [u8])
 pub fn api::Plan::apply_in_place(&self, &mut api::Scratch, &mut [u8])
 pub fn api::Plan::apply_n(&self, &mut api::Scratch, &[u8], &mut [u8], u32)
 pub fn api::Plan::apply_par(&self, &[u8], &mut [u8], usize)
+pub fn api::Plan::apply_par_with_pulse(&self, &[u8], &mut [u8], usize, &dyn how_far::pulse::Pulse) -> api::Result<()>
 pub fn api::Plan::apply_pixels<I: bytemuck::pod::Pod, O: bytemuck::pod::Pod>(&self, &mut api::Scratch, &[I], &mut [O])
 pub fn api::Plan::apply_strided(&self, &mut api::Scratch, &[u8], usize, &mut [u8], usize, usize, usize)
+pub fn api::Plan::apply_strided_with_pulse(&self, &mut api::Scratch, &[u8], usize, &mut [u8], usize, usize, usize, &dyn how_far::pulse::Pulse) -> api::Result<()>
+pub fn api::Plan::apply_with_pulse(&self, &mut api::Scratch, &[u8], &mut [u8], &dyn how_far::pulse::Pulse) -> api::Result<()>
 pub fn api::Plan::behavior_mode(&self) -> api::BehaviorMode
 pub fn api::Plan::build(&api::Profile, &api::Profile, api::Format, api::Format, api::Intent, u32) -> api::Result<Self>
 pub fn api::Plan::flags(&self) -> u32
@@ -384,26 +395,29 @@ pub fn api::Plan::input_color_space(&self) -> api::ColorSpace
 pub fn api::Plan::input_colorants(&self) -> core::option::Option<&api::NamedColorList>
 pub fn api::Plan::input_format(&self) -> api::Format
 pub fn api::Plan::intent(&self) -> core::option::Option<api::Intent>
-pub fn api::Plan::multiprofile_with_options(&[&api::Profile], api::Format, api::Format, &api::PlanOptions) -> api::Result<Self>
+pub fn api::Plan::multiprofile_with_options(&[&api::Profile], api::Format, api::Format, &api::PlanOptions<'_>) -> api::Result<Self>
 pub fn api::Plan::new(&api::Profile, &api::Profile, api::Format, api::Format) -> api::Result<Self>
 pub fn api::Plan::new_multiprofile(&[&api::Profile], api::Format, api::Format, api::Intent, u32) -> api::Result<Self>
 pub fn api::Plan::new_proofing(&api::Profile, &api::Profile, &api::Profile, api::Format, api::Format, api::Intent, api::Intent, u32) -> api::Result<Self>
 pub fn api::Plan::output_color_space(&self) -> api::ColorSpace
 pub fn api::Plan::output_colorants(&self) -> core::option::Option<&api::NamedColorList>
 pub fn api::Plan::output_format(&self) -> api::Format
+pub fn api::Plan::proofing_with_options(&api::Profile, &api::Profile, &api::Profile, api::Format, api::Format, api::Intent, &api::PlanOptions<'_>) -> api::Result<Self>
 pub fn api::Plan::scratch(&self) -> api::Scratch
 pub fn api::Plan::to_device_link(self, f64) -> api::Result<api::Profile>
 pub fn api::Plan::to_device_link_flags(self, f64, u32) -> api::Result<api::Profile>
 pub fn api::Plan::transform(&self, &[u8], &mut [u8])
 pub fn api::Plan::transform_pixels<I: bytemuck::pod::Pod, O: bytemuck::pod::Pod>(&self, &[I], &mut [O])
-pub fn api::Plan::with_options(&api::Profile, &api::Profile, api::Format, api::Format, &api::PlanOptions) -> api::Result<Self>
-pub struct api::PlanOptions
-pub const fn api::PlanOptions::adaptation_state(self, f64) -> api::PlanOptions
-pub const fn api::PlanOptions::approximate_float_curves(self, bool) -> api::PlanOptions
-pub const fn api::PlanOptions::black_point_compensation(self, bool) -> api::PlanOptions
-pub const fn api::PlanOptions::flags(self, u32) -> api::PlanOptions
-pub const fn api::PlanOptions::intent(self, api::Intent) -> api::PlanOptions
-pub const fn api::PlanOptions::new() -> api::PlanOptions
+pub fn api::Plan::transform_with_pulse(&self, &[u8], &mut [u8], &dyn how_far::pulse::Pulse) -> api::Result<()>
+pub fn api::Plan::with_options(&api::Profile, &api::Profile, api::Format, api::Format, &api::PlanOptions<'_>) -> api::Result<Self>
+pub struct api::PlanOptions<'a>
+pub const fn api::PlanOptions<'static>::new() -> api::PlanOptions<'static>
+pub const fn api::PlanOptions<'a>::adaptation_state(self, f64) -> api::PlanOptions<'a>
+pub const fn api::PlanOptions<'a>::approximate_float_curves(self, bool) -> api::PlanOptions<'a>
+pub const fn api::PlanOptions<'a>::black_point_compensation(self, bool) -> api::PlanOptions<'a>
+pub const fn api::PlanOptions<'a>::flags(self, u32) -> api::PlanOptions<'a>
+pub const fn api::PlanOptions<'a>::intent(self, api::Intent) -> api::PlanOptions<'a>
+pub const fn api::PlanOptions<'a>::pulse<'b>(self, &'b dyn how_far::pulse::Pulse) -> api::PlanOptions<'b>
 pub struct api::Profile
 pub fn api::Profile::bchsw_abstract(u32, f64, f64, f64, f64, u32, u32) -> api::Result<Self>
 pub fn api::Profile::behavior_mode(&self) -> api::BehaviorMode
@@ -621,6 +635,7 @@ pub api::VideoSignal::video_full_range_flag: u8
 pub const api::D50: types::CiexyY
 pub const api::D50_XYZ: types::CieXyz
 pub const api::D65: types::CiexyY
+pub const api::PULSE_PIXELS: usize
 pub const api::REC709_PRIMARIES: types::CiexyYTriple
 pub fn api::adaptation_state() -> f64
 pub fn api::alarm_codes() -> [u16; 16]
@@ -647,7 +662,7 @@ pub fn api::white_point_from_temp(f64) -> core::option::Option<types::CiexyY>
 pub fn api::xyy_to_xyz(&types::CiexyY) -> types::CieXyz
 pub fn api::xyz_to_lab(core::option::Option<&types::CieXyz>, &types::CieXyz) -> types::CieLab
 pub fn api::xyz_to_xyy(&types::CieXyz) -> types::CiexyY
-pub type api::Result<T> = core::result::Result<T, api::Error>
+pub type api::Result<T> = core::result::Result<T, whereat::at::At<api::Error>>
 pub mod signatures
 pub mod signatures::colorspace
 pub const signatures::colorspace::Sig10colorData: types::Signature
@@ -1035,7 +1050,7 @@ pub type types::Signature = u32
 pub type types::U16Fixed16 = u32
 pub type types::U8Fixed8 = u16
 
-## trait impls (56 types)
+## trait impls (58 types)
 
 &'a api::NamedColorList: IntoIterator
 &'a api::Pipeline: IntoIterator
@@ -1043,7 +1058,7 @@ pub type types::U8Fixed8 = u16
 api::BehaviorMode: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 api::ColorSpace: Clone, Copy, Debug, Display, Eq, From<u32>, Hash, PartialEq
 api::Dict: Clone, Debug, Default
-api::Error: Clone, Debug, Display, Eq, Error, PartialEq
+api::Error: Clone, Debug, Display, Eq, Error, From<enough::reason::StopReason>, PartialEq, enough::reason::AsStopReason
 api::ErrorKind: Clone, Copy, Debug, Eq, Hash, PartialEq
 api::Format: Clone, Copy, Debug, Display, Eq, From<u32>, Hash, PartialEq
 api::IccData: Clone, Debug
@@ -1059,7 +1074,9 @@ api::NamedColorIter<'a>: Clone, Debug
 api::NamedColorList: Clone, Debug
 api::Pipeline: Clone, Debug
 api::Plan: Debug
-api::PlanOptions: Clone, Copy, Debug, Default, From<api::Intent>, PartialEq
+api::PlanOptions<'_>: Debug, PartialEq
+api::PlanOptions<'a>: Clone, Copy, Default
+api::PlanOptions<'static>: From<api::Intent>
 api::Profile: Clone, Debug
 api::ProfileClass: Clone, Copy, Debug, Display, Eq, From<u32>, Hash, PartialEq
 api::ProfileFactory: Clone, Copy, Debug
@@ -1096,5 +1113,6 @@ u32: From<api::ColorSpace>, From<api::Format>, From<api::Intent>, From<api::Prof
 
 ## auto traits
 
-48 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+47 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 api::Plan: !Freeze !RefUnwindSafe !UnwindSafe
+api::PlanOptions<'a>: !RefUnwindSafe !UnwindSafe

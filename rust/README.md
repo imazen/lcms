@@ -26,7 +26,7 @@ Pick the layer that matches what you're doing:
 ```rust
 use lcms::api::{BehaviorMode, Format, Plan, Profile};
 
-fn main() -> Result<(), lcms::api::Error> {
+fn main() -> lcms::api::Result<()> {
     let profiles = Profile::with_mode(BehaviorMode::SpecDefault);
     let plan = Plan::new(
         &profiles.srgb(),
@@ -51,7 +51,25 @@ The [quality review](docs/QUALITY.md) records packaging and toolchain limits.
 Link once and reuse a plan across workers. `Plan::apply_strided` handles
 caller-owned rows with padding. A buffer whose length disagrees with the
 selected format is a programming error and can panic. Profile reads,
-writes, and link construction return typed errors.
+writes, and link construction return typed errors: `api::Result<T>` is
+`Result<T, At<Error>>`, where [`whereat`](https://docs.rs/whereat)'s `At`
+records where the error started (`err.error().kind()` reads it).
+
+Plan building and transforms take a [`how_far`](https://docs.rs/how-far)
+`Pulse` for cancellation and progress. Builds check it inside the CLUT
+sampling (at most 2.3 ms apart on the slowest measured links, a 222 ms
+proofing build); the `*_with_pulse` transforms check it every 16K pixels
+and report pixels done:
+
+```rust
+let opts = PlanOptions::new().intent(Intent::Perceptual).pulse(&pulse);
+let plan = Plan::with_options(&src, &dst, Format::CMYK_8, Format::RGB_8, &opts)?;
+plan.transform_with_pulse(&input, &mut output, &pulse)?; // ErrorKind::Cancelled on stop
+```
+
+In-loop checks during a build need a shareable pulse (any `how-far-along`
+tracker, `StopOnly::new(token)`); a borrowed `StopOnly::borrowed(&token)`
+is checked only before and after the build.
 
 Read/write tags, named colors, header fields:
 
@@ -104,7 +122,7 @@ let link = plan.to_device_link(4.4)?;
 let bytes = link.save()?;
 let reopened = icc.open(&bytes)?;
 let inverse = ToneCurve::srgb().with_mode(BehaviorMode::SpecExact)?.inverse()?;
-# Ok::<(), lcms::api::Error>(())
+# Ok::<(), lcms::api::At<lcms::api::Error>>(())
 ```
 
 The factory provides the standard built-ins, custom profiles, placeholders

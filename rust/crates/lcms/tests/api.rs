@@ -572,14 +572,17 @@ fn signature_types() {
 #[test]
 fn error_kind() {
     let e = Profile::open(&[0u8; 64]).unwrap_err();
-    assert!(!e.message().is_empty());
-    assert_ne!(e.kind(), ErrorKind::Undefined);
-    let e2 = e.clone();
-    assert_eq!(e, e2);
+    assert!(!e.error().message().is_empty());
+    assert_ne!(e.error().kind(), ErrorKind::Undefined);
+    let e2 = e.error().clone();
+    assert_eq!(*e.error(), e2);
     // Display is "<message> (<kind>)"
     let shown = format!("{e}");
-    assert!(shown.starts_with(e.message()), "{shown}");
-    assert!(shown.ends_with(&format!("({:?})", e.kind())), "{shown}");
+    assert!(shown.starts_with(e.error().message()), "{shown}");
+    assert!(
+        shown.ends_with(&format!("({:?})", e.error().kind())),
+        "{shown}"
+    );
 }
 
 // -- free functions -------------------------------------------------------------------
@@ -746,8 +749,8 @@ fn stale_errors_are_not_blamed_on_later_failures() {
     let _ok = Profile::srgb();
     let e = ToneCurve::parametric(4, &[2.4]).unwrap_err();
     assert_ne!(
-        e.message(),
-        first.message(),
+        e.error().message(),
+        first.error().message(),
         "a later failure must report its own message"
     );
 }
@@ -771,7 +774,7 @@ fn v2_text_description_and_long_text() {
 fn write_tag_errors_and_remove_reports_presence() {
     let mut p = Profile::srgb();
     let e = p.write_tag(Tag::RED_TRC, "not a curve").unwrap_err();
-    assert_eq!(e.kind(), ErrorKind::UnknownExtension, "{e}");
+    assert_eq!(e.error().kind(), ErrorKind::UnknownExtension, "{e}");
     // as in C the old value is gone; the facade keeps has_tag/get consistent
     assert!(!p.has_tag(Tag::RED_TRC) && p.get(Tag::RED_TRC).is_none());
     assert!(p.remove_tag(Tag::GREEN_TRC));
@@ -1057,7 +1060,7 @@ fn pipeline_edit_and_iterate() {
     // a 4-channel stage can't follow a 3-channel output; a failed push
     // leaves the pipeline unchanged (C would keep the stage linked)
     assert_eq!(
-        lut.push(Stage::identity(4)).unwrap_err().kind(),
+        lut.push(Stage::identity(4)).unwrap_err().error().kind(),
         ErrorKind::Range
     );
     assert!(lut.push_front(Stage::identity(4)).is_err());
@@ -1118,7 +1121,10 @@ fn mlu_locales_and_fallback() {
     );
     // set_ascii refuses non-ASCII instead of storing mojibake
     assert_eq!(
-        m.set_ascii(Locale::new("fr_FR"), "été").unwrap_err().kind(),
+        m.set_ascii(Locale::new("fr_FR"), "été")
+            .unwrap_err()
+            .error()
+            .kind(),
         ErrorKind::Range
     );
     assert_eq!(m.len(), 3);
@@ -1307,7 +1313,7 @@ fn inconsistent_plain_tag_data_is_an_error_not_a_panic() {
     let e = p
         .write_tag(Tag::SCREENING, TagData::Screening(sc.clone()))
         .unwrap_err();
-    assert_eq!(e.kind(), ErrorKind::Range);
+    assert_eq!(e.error().kind(), ErrorKind::Range);
     sc.n_channels = 2;
     p.write_tag(Tag::SCREENING, TagData::Screening(sc)).unwrap();
 
@@ -1325,7 +1331,10 @@ fn inconsistent_plain_tag_data_is_an_error_not_a_panic() {
     let mut bad = good.clone();
     bad.green_curve.pop();
     assert_eq!(
-        p.write_tag(mhc2, TagData::Mhc2(bad)).unwrap_err().kind(),
+        p.write_tag(mhc2, TagData::Mhc2(bad))
+            .unwrap_err()
+            .error()
+            .kind(),
         ErrorKind::Range
     );
     p.write_tag(mhc2, TagData::Mhc2(good)).unwrap();

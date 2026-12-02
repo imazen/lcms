@@ -12,6 +12,9 @@
 
 #![forbid(unsafe_code)]
 
+// Error traces link to this crate's sources in the repository.
+whereat::define_at_crate_info!(path = "rust/crates/lcms/");
+
 /// Declares a parity-layer struct that [`api`] also re-exports.
 ///
 /// Its fields mirror the C struct and are `pub` only under `little-cms-api`
@@ -63,6 +66,7 @@ pub mod cam02;
 #[cfg(not(feature = "little-cms-api"))]
 #[allow(dead_code)]
 pub(crate) mod cam02;
+pub(crate) mod cancel;
 #[cfg(feature = "little-cms-api")]
 pub mod cgats;
 #[cfg(not(feature = "little-cms-api"))]

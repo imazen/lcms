@@ -1,6 +1,6 @@
 # lcms port — common recipes
 #
-# Gates:      test / gate / verify / testbed / conformance / icc-validate
+# Gates:      test / gate / verify / pulse-latency / testbed / conformance / icc-validate
 # lcms2 crate: test-lcms2 / lcms2-api-probe / lcms2-api-tests
 # Benches:    bench / bench-one / c-oracle
 # Coverage:   coverage / coverage-all / coverage-testbed
@@ -22,6 +22,11 @@ test-math-rust:
 # Facade-only surface — what a `--no-default-features` consumer sees.
 test-default:
     cargo test --workspace --no-default-features --features math-libm
+
+# Cancellation latency of plan building and transforms in an optimized
+# build: the longest stretch without a pulse check must stay under 20 ms.
+pulse-latency:
+    cargo test --release -p lcms --test api_pulse -- --nocapture
 
 # The lcms2-crate compat gates: the lcms2 crate's own tests, and the shim
 # against the C oracle.
@@ -58,7 +63,7 @@ determinism-goldens dir:
 # Full gate: cargo tests (all features + facade-only) + upstream
 # testbed + api-doc check + bench differentials — the whole
 # port-conformance sweep.
-verify: test test-default determinism-gate testbed api-doc-check
+verify: test test-default determinism-gate pulse-latency testbed api-doc-check
     bench/bench.sh 2>&1 | grep -A10 "differentials"
 
 # ICC conformance: every profile the port writes, checked against ICC.1:2022 /

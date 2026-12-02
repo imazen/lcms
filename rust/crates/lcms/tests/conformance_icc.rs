@@ -1919,8 +1919,8 @@ fn spec_exact_generators_and_writable_types() {
         p.set_version(0x0210_0000).unwrap();
         if p.has_tag(Tag::from(sig(b"psid"))) {
             let e = p.save().unwrap_err();
-            assert_eq!(e.kind(), ErrorKind::NotSuitable);
-            assert!(e.message().contains("psid"), "{name}: {e}");
+            assert_eq!(e.error().kind(), ErrorKind::NotSuitable);
+            assert!(e.error().message().contains("psid"), "{name}: {e}");
             assert!(p.remove_tag(Tag::from(sig(b"psid"))));
         }
         check_spec_profile(&format!("{name}-v2"), &p);
@@ -1930,7 +1930,7 @@ fn spec_exact_generators_and_writable_types() {
             let mut p = p.clone();
             p.set_version(version).unwrap();
             assert_eq!(
-                p.save().unwrap_err().kind(),
+                p.save().unwrap_err().error().kind(),
                 ErrorKind::NotSuitable,
                 "{name}"
             );
@@ -1993,7 +1993,7 @@ fn spec_exact_device_links_and_mode_isolation() {
     assert_eq!(ordinary.behavior_mode(), BehaviorMode::Lcms2Exact);
     assert_eq!(ordinary.version(), parity.version());
     let e = Plan::new(&ordinary, &rgb, Format::RGB_8, Format::RGB_8).unwrap_err();
-    assert_eq!(e.kind(), ErrorKind::NotSuitable);
+    assert_eq!(e.error().kind(), ErrorKind::NotSuitable);
     let same = Plan::new(&ordinary, &parity, Format::RGB_8, Format::RGB_8).unwrap();
     assert_eq!(same.behavior_mode(), BehaviorMode::Lcms2Exact);
 
@@ -2143,7 +2143,7 @@ fn spec_exact_cicp_text_and_malformed_boundaries() {
     let mut truncated = bytes.clone();
     truncated.pop();
     assert_eq!(
-        factory.open(&truncated).unwrap_err().kind(),
+        factory.open(&truncated).unwrap_err().error().kind(),
         ErrorKind::CorruptionDetected
     );
     let bad_cicp = with_tag(
@@ -2152,7 +2152,7 @@ fn spec_exact_cicp_text_and_malformed_boundaries() {
         b"cicp\0\0\0\0\x02\x0d\0\x01\0",
     );
     assert_eq!(
-        factory.open(&bad_cicp).unwrap_err().kind(),
+        factory.open(&bad_cicp).unwrap_err().error().kind(),
         ErrorKind::CorruptionDetected
     );
     let opaque = with_tag(&bytes, b"xUnk", b"zRaw\0\0\0\0test");
@@ -2214,7 +2214,10 @@ fn spec_exact_legacy_translation_and_extended_mpe() {
     let d2b0 = Tag::from(sig(b"D2B0"));
     link.write_tag(d2b0, TagData::Pipeline(build_pipeline(&table)))
         .unwrap();
-    assert_eq!(link.save().unwrap_err().kind(), ErrorKind::NotSuitable);
+    assert_eq!(
+        link.save().unwrap_err().error().kind(),
+        ErrorKind::NotSuitable
+    );
 
     let extended = ToneCurve::parametric(6, &[1.0, 2.0, 0.0, 0.0]).unwrap();
     assert_eq!(extended.eval_float(0.75), 1.5);
@@ -2222,6 +2225,7 @@ fn spec_exact_legacy_translation_and_extended_mpe() {
         extended
             .with_mode(BehaviorMode::SpecExact)
             .unwrap_err()
+            .error()
             .kind(),
         ErrorKind::NotSuitable
     );
@@ -2519,7 +2523,7 @@ fn spec_exact_version_changes_preserve_legacy_lab_lut_encoding() {
     assert_eq!(&spec_tag_payload(&modern, b"A2B0")[..4], b"mAB ");
     let mut p = f.open(&modern).unwrap();
     p.set_version(0x0210_0000).unwrap();
-    assert_eq!(p.save().unwrap_err().kind(), ErrorKind::NotSuitable);
+    assert_eq!(p.save().unwrap_err().error().kind(), ErrorKind::NotSuitable);
 
     let half8 = ToneCurve::tabulated16(&[128 * 257; 256]).unwrap();
     let linear = ToneCurve::linear();
@@ -2587,7 +2591,7 @@ fn spec_exact_export_validates_lut_dimensions_and_encoded_chad() {
     let f = spec_factory();
     let mut p = f.srgb();
     p.set_color_space(ColorSpace::Cmyk);
-    assert_eq!(p.save().unwrap_err().kind(), ErrorKind::NotSuitable);
+    assert_eq!(p.save().unwrap_err().error().kind(), ErrorKind::NotSuitable);
 
     for tag in [*b"A2B0", *b"B2A0", *b"D2B0", *b"B2D0"] {
         let mut p = f.srgb();
@@ -2596,8 +2600,11 @@ fn spec_exact_export_validates_lut_dimensions_and_encoded_chad() {
             .unwrap();
         p.write_tag(Tag::new(tag), TagData::Pipeline(one)).unwrap();
         let error = p.save().unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::NotSuitable);
-        assert!(error.message().contains("channel counts"), "{error}");
+        assert_eq!(error.error().kind(), ErrorKind::NotSuitable);
+        assert!(
+            error.error().message().contains("channel counts"),
+            "{error}"
+        );
     }
 
     for values in [
@@ -2609,7 +2616,7 @@ fn spec_exact_export_validates_lut_dimensions_and_encoded_chad() {
         let mut p = f.srgb();
         p.write_tag(Tag::CHROMATIC_ADAPTATION, TagData::S15Fixed16(values))
             .unwrap();
-        assert_eq!(p.save().unwrap_err().kind(), ErrorKind::NotSuitable);
+        assert_eq!(p.save().unwrap_err().error().kind(), ErrorKind::NotSuitable);
     }
     // A determinant below a floating-point inversion tolerance can still
     // be nonzero in the encoded matrix.
@@ -2719,7 +2726,7 @@ fn spec_default_checks_open_link_and_save_independently() {
     assert_eq!(&raw, unreadable);
     let incompatible = spec_with_tag(&input, b"A2B0", unreadable);
     let err = usual.open(&incompatible).unwrap_err();
-    assert!(!err.message().contains("dmnd"));
+    assert!(!err.error().message().contains("dmnd"));
 
     let source = exact.open(&canonical).unwrap();
     let dst = exact.srgb();
@@ -2740,8 +2747,8 @@ fn spec_default_checks_open_link_and_save_independently() {
     assert_eq!(pixel(&p), pixel(&source));
 
     let err = p.save().unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::NotSuitable);
-    assert!(err.message().contains("dmnd"));
+    assert_eq!(err.error().kind(), ErrorKind::NotSuitable);
+    assert!(err.error().message().contains("dmnd"));
     assert!(p.remove_tag(metadata));
     assert!(exact.open(&p.save().unwrap()).is_ok());
 

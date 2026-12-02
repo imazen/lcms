@@ -82,7 +82,7 @@ api::Format: TrivialClone
 api::InfoType: TrivialClone
 api::Intent: TrivialClone
 api::Locale: TrivialClone
-api::PlanOptions: TrivialClone
+api::PlanOptions<'a>: TrivialClone
 api::ProfileClass: TrivialClone
 api::ProfileFactory: TrivialClone
 api::ProfileReadWarning: TrivialClone

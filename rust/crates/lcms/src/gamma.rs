@@ -1262,6 +1262,12 @@ pub fn reverse_tone_curve_ex(n_result_samples: u32, in_curve: &ToneCurve) -> Opt
 
     // Iterate across Y axis
     for i in 0..n_result_samples as usize {
+        // Each point scans the whole table; a caller's pulse (api plan
+        // building, through the optimizer's prelinearization) can stop it.
+        if (i as u32).is_multiple_of(crate::cancel::SAMPLES_PER_CHECK) && !crate::cancel::proceed()
+        {
+            return None;
+        }
         let y = i as f64 * 65535.0 / (n_result_samples - 1) as f64;
 
         // Find interval in which y is within.

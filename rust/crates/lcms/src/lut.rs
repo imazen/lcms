@@ -748,6 +748,11 @@ pub fn stage_sample_clut16bit(mpe: &mut Stage, sampler: &mut Sampler16, dw_flags
 
     let mut index = 0usize;
     for i in 0..n_total as i32 {
+        // A caller's pulse (api plan building) can stop the sampling.
+        if (i as u32).is_multiple_of(crate::cancel::SAMPLES_PER_CHECK) && !crate::cancel::proceed()
+        {
+            return false;
+        }
         let mut rest = i;
         for t in (0..n_inputs).rev() {
             let colorant = rest as u32 % n_samples[t];
@@ -809,6 +814,11 @@ pub fn stage_sample_clut_float(mpe: &mut Stage, sampler: &mut SamplerFloat, dw_f
 
     let mut index = 0usize;
     for i in 0..n_total as i32 {
+        // A caller's pulse (api plan building) can stop the sampling.
+        if (i as u32).is_multiple_of(crate::cancel::SAMPLES_PER_CHECK) && !crate::cancel::proceed()
+        {
+            return false;
+        }
         let mut rest = i;
         for t in (0..n_inputs).rev() {
             let colorant = rest as u32 % n_samples[t];
@@ -852,6 +862,11 @@ pub fn slice_space16(n_inputs: u32, clut_points: &[u32], sampler: &mut Sampler16
     }
     let mut i_n = [0u16; MAX_CHANNELS];
     for i in 0..n_total as i32 {
+        // A caller's pulse (api plan building) can stop the sampling.
+        if (i as u32).is_multiple_of(crate::cancel::SAMPLES_PER_CHECK) && !crate::cancel::proceed()
+        {
+            return false;
+        }
         let mut rest = i;
         for t in (0..n_inputs as usize).rev() {
             let colorant = rest as u32 % clut_points[t];
@@ -876,6 +891,11 @@ pub fn slice_space_float(n_inputs: u32, clut_points: &[u32], sampler: &mut Sampl
     }
     let mut i_n = [0.0f32; MAX_CHANNELS];
     for i in 0..n_total as i32 {
+        // A caller's pulse (api plan building) can stop the sampling.
+        if (i as u32).is_multiple_of(crate::cancel::SAMPLES_PER_CHECK) && !crate::cancel::proceed()
+        {
+            return false;
+        }
         let mut rest = i;
         for t in (0..n_inputs as usize).rev() {
             let colorant = rest as u32 % clut_points[t];
