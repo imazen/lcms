@@ -1,7 +1,5 @@
 # Working on this port — read before your first change
 
-Adapted from `zenav1-svt/rust/docs/WORKING-ON-THIS.md`; the same traps apply.
-
 ## Landing (gitlink preservation — MANDATORY)
 
 jj working copies **do not model git submodules**. A `jj describe` commit

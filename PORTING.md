@@ -78,7 +78,7 @@ packs — separate scope decision), `utils/*` CLIs.
 - Asserts (`_cmsAssert`) compile out in release C — port as debug_assert or
   faithful runtime checks depending on whether the C path can reach them.
 
-## Evidence tiers (same as zenav1-svt)
+## Evidence tiers
 
 1. Differential vs the real exported C symbol (`lcms-cref`) — the standard.
 2. Byte-identity of whole outputs (profile writes, transform pixels) vs C.

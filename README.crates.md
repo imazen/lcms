@@ -100,5 +100,3 @@ line-reviewed; review critical paths before production use.
 
 - [Little CMS](https://github.com/mm2/Little-CMS) (Martí Maria Saguer): the
   C library this port is built on.
-- The [zenav1-svt](https://github.com/imazen/zenav1-svt) port: the
-  differential-oracle methodology this project follows.
