@@ -112,8 +112,8 @@ fn fill(buf: &mut [u8], seed: u32) {
 fn tame_float(buf: &mut [u8], elem: usize, half: bool) {
     match (elem, half) {
         (8, _) => {
-            for ch in buf.chunks_exact_mut(8) {
-                let bits = u64::from_le_bytes(ch.try_into().unwrap());
+            for ch in buf.as_chunks_mut::<8>().0.iter_mut() {
+                let bits = u64::from_le_bytes(*ch);
                 let mut v = f64::from_bits(bits);
                 if !v.is_finite() || v.abs() > 1.0 {
                     v = (bits % 1000) as f64 / 1000.0;
@@ -122,8 +122,8 @@ fn tame_float(buf: &mut [u8], elem: usize, half: bool) {
             }
         }
         (4, _) => {
-            for ch in buf.chunks_exact_mut(4) {
-                let bits = u32::from_le_bytes(ch.try_into().unwrap());
+            for ch in buf.as_chunks_mut::<4>().0.iter_mut() {
+                let bits = u32::from_le_bytes(*ch);
                 let mut v = f32::from_bits(bits);
                 if !v.is_finite() || v.abs() > 1.0 {
                     v = (bits % 1000) as f32 / 1000.0;
@@ -132,8 +132,8 @@ fn tame_float(buf: &mut [u8], elem: usize, half: bool) {
             }
         }
         (2, true) => {
-            for ch in buf.chunks_exact_mut(2) {
-                let bits = u16::from_le_bytes(ch.try_into().unwrap());
+            for ch in buf.as_chunks_mut::<2>().0.iter_mut() {
+                let bits = u16::from_le_bytes(*ch);
                 let v = lcms::half::half2float(bits);
                 let nv = if v.is_finite() && v.abs() <= 1.0 {
                     v

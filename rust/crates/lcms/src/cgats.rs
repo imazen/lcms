@@ -562,10 +562,10 @@ impl It8 {
                 match subkey {
                     None => return Some(kv),
                     Some(sk) => {
-                        if let Some(s) = &kv.subkey {
-                            if strcasecmp(s, sk) == 0 {
-                                return Some(kv);
-                            }
+                        if let Some(s) = &kv.subkey
+                            && strcasecmp(s, sk) == 0
+                        {
+                            return Some(kv);
                         }
                     }
                 }
@@ -783,10 +783,10 @@ impl It8 {
     fn locate_patch(&self, patch: &str) -> i32 {
         let t = self.get_table();
         for i in 0..t.n_patches {
-            if let Some(data) = self.get_data(i, t.sample_id) {
-                if strcasecmp(data, patch) == 0 {
-                    return i as i32;
-                }
+            if let Some(data) = self.get_data(i, t.sample_id)
+                && strcasecmp(data, patch) == 0
+            {
+                return i as i32;
             }
         }
         -1
@@ -806,10 +806,10 @@ impl It8 {
     /// `LocateSample` — column index of a field name
     fn locate_sample(&self, sample: &str) -> i32 {
         for i in 0..self.get_table().n_samples {
-            if let Some(fld) = self.get_data_format(i) {
-                if strcasecmp(fld, sample) == 0 {
-                    return i as i32;
-                }
+            if let Some(fld) = self.get_data_format(i)
+                && strcasecmp(fld, sample) == 0
+            {
+                return i as i32;
             }
         }
         -1

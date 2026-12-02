@@ -185,10 +185,10 @@ impl Clone for ForeignTag {
 impl Drop for ForeignTag {
     fn drop(&mut self) {
         // `FreePtr(self, Ptr)`
-        if self.ptr != 0 {
-            if let Some(h) = *crate::context::TAGTYPE_HOOKS.read().unwrap() {
-                (h.free)(self.cbox, self.ptr);
-            }
+        if self.ptr != 0
+            && let Some(h) = *crate::context::TAGTYPE_HOOKS.read().unwrap()
+        {
+            (h.free)(self.cbox, self.ptr);
         }
     }
 }
@@ -1351,10 +1351,10 @@ pub static SUPPORTED_TAG_TYPES: &[TagTypeHandler] = &[
 /// Owned copy (handler is `Copy`; equivalent to C's returned pointer for
 /// read/write dispatch).
 pub fn get_tag_type_handler(ctx: Option<&Context>, sig: u32) -> Option<TagTypeHandler> {
-    if let Some(c) = ctx {
-        if let Some(h) = c.tag_type_handlers.iter().find(|h| h.signature == sig) {
-            return Some(*h);
-        }
+    if let Some(c) = ctx
+        && let Some(h) = c.tag_type_handlers.iter().find(|h| h.signature == sig)
+    {
+        return Some(*h);
     }
     SUPPORTED_TAG_TYPES
         .iter()
@@ -2319,29 +2319,29 @@ fn type_lut8_write(_s: &TagTypeHandler, io: &mut IoHandler, p: &TagObject, _n: u
         }
         mpe = m.next.as_deref();
     }
-    if let Some(m) = mpe {
-        if m.stage_type() == crate::signatures::stage::SigCurveSetElemType {
-            if let StageData::ToneCurves(c) = &m.data {
-                pre = Some(c);
-            }
-            mpe = m.next.as_deref();
+    if let Some(m) = mpe
+        && m.stage_type() == crate::signatures::stage::SigCurveSetElemType
+    {
+        if let StageData::ToneCurves(c) = &m.data {
+            pre = Some(c);
         }
+        mpe = m.next.as_deref();
     }
-    if let Some(m) = mpe {
-        if m.stage_type() == crate::signatures::stage::SigCLutElemType {
-            if let StageData::CLut(c) = &m.data {
-                clut = Some(c);
-            }
-            mpe = m.next.as_deref();
+    if let Some(m) = mpe
+        && m.stage_type() == crate::signatures::stage::SigCLutElemType
+    {
+        if let StageData::CLut(c) = &m.data {
+            clut = Some(c);
         }
+        mpe = m.next.as_deref();
     }
-    if let Some(m) = mpe {
-        if m.stage_type() == crate::signatures::stage::SigCurveSetElemType {
-            if let StageData::ToneCurves(c) = &m.data {
-                post = Some(c);
-            }
-            mpe = m.next.as_deref();
+    if let Some(m) = mpe
+        && m.stage_type() == crate::signatures::stage::SigCurveSetElemType
+    {
+        if let StageData::ToneCurves(c) = &m.data {
+            post = Some(c);
         }
+        mpe = m.next.as_deref();
     }
     if mpe.is_some() {
         err::signal_error(
@@ -2392,12 +2392,12 @@ fn type_lut8_write(_s: &TagTypeHandler, io: &mut IoHandler, p: &TagObject, _n: u
     if n_tab == u32::MAX {
         return false;
     }
-    if n_tab > 0 {
-        if let Some(c) = clut {
-            for j in 0..n_tab as usize {
-                if !io::write_u8(io, from_16_to_8(c.tab16.as_deref().unwrap_or(&[])[j])) {
-                    return false;
-                }
+    if n_tab > 0
+        && let Some(c) = clut
+    {
+        for j in 0..n_tab as usize {
+            if !io::write_u8(io, from_16_to_8(c.tab16.as_deref().unwrap_or(&[])[j])) {
+                return false;
             }
         }
     }
@@ -2486,40 +2486,40 @@ fn type_lut16_write(_s: &TagTypeHandler, io: &mut IoHandler, p: &TagObject, _n: 
     let mut clut: Option<&crate::lut::CLutData> = None;
 
     let mut mpe = lut.elements.as_deref();
-    if let Some(m) = mpe {
-        if m.stage_type() == crate::signatures::stage::SigMatrixElemType {
-            if m.input_channels != 3 || m.output_channels != 3 {
-                return false;
-            }
-            if let StageData::Matrix { double, .. } = &m.data {
-                mat = Some(double.as_slice().try_into().unwrap_or(&[0.0; 9]));
-            }
-            mpe = m.next.as_deref();
+    if let Some(m) = mpe
+        && m.stage_type() == crate::signatures::stage::SigMatrixElemType
+    {
+        if m.input_channels != 3 || m.output_channels != 3 {
+            return false;
         }
+        if let StageData::Matrix { double, .. } = &m.data {
+            mat = Some(double.as_slice().try_into().unwrap_or(&[0.0; 9]));
+        }
+        mpe = m.next.as_deref();
     }
-    if let Some(m) = mpe {
-        if m.stage_type() == crate::signatures::stage::SigCurveSetElemType {
-            if let StageData::ToneCurves(c) = &m.data {
-                pre = Some(c);
-            }
-            mpe = m.next.as_deref();
+    if let Some(m) = mpe
+        && m.stage_type() == crate::signatures::stage::SigCurveSetElemType
+    {
+        if let StageData::ToneCurves(c) = &m.data {
+            pre = Some(c);
         }
+        mpe = m.next.as_deref();
     }
-    if let Some(m) = mpe {
-        if m.stage_type() == crate::signatures::stage::SigCLutElemType {
-            if let StageData::CLut(c) = &m.data {
-                clut = Some(c);
-            }
-            mpe = m.next.as_deref();
+    if let Some(m) = mpe
+        && m.stage_type() == crate::signatures::stage::SigCLutElemType
+    {
+        if let StageData::CLut(c) = &m.data {
+            clut = Some(c);
         }
+        mpe = m.next.as_deref();
     }
-    if let Some(m) = mpe {
-        if m.stage_type() == crate::signatures::stage::SigCurveSetElemType {
-            if let StageData::ToneCurves(c) = &m.data {
-                post = Some(c);
-            }
-            mpe = m.next.as_deref();
+    if let Some(m) = mpe
+        && m.stage_type() == crate::signatures::stage::SigCurveSetElemType
+    {
+        if let StageData::ToneCurves(c) = &m.data {
+            post = Some(c);
         }
+        mpe = m.next.as_deref();
     }
     if mpe.is_some() {
         err::signal_error(
@@ -2585,12 +2585,11 @@ fn type_lut16_write(_s: &TagTypeHandler, io: &mut IoHandler, p: &TagObject, _n: 
     if n_tab == u32::MAX {
         return false;
     }
-    if n_tab > 0 {
-        if let Some(c) = clut {
-            if !io::write_u16_array(io, &c.tab16.as_deref().unwrap_or(&[])[..n_tab as usize]) {
-                return false;
-            }
-        }
+    if n_tab > 0
+        && let Some(c) = clut
+        && !io::write_u16_array(io, &c.tab16.as_deref().unwrap_or(&[])[..n_tab as usize])
+    {
+        return false;
     }
     match post {
         Some(t) => write_16bit_tables(io, t),
@@ -2666,10 +2665,10 @@ fn read_clut(io: &mut IoHandler, offset: u32, in_ch: u32, out_ch: u32) -> Option
                 }
             }
             2 => {
-                if let Some(t) = d.tab16.as_mut().map(std::sync::Arc::make_mut) {
-                    if !io::read_u16_array(io, d.n_entries, Some(t)) {
-                        return None;
-                    }
+                if let Some(t) = d.tab16.as_mut().map(std::sync::Arc::make_mut)
+                    && !io::read_u16_array(io, d.n_entries, Some(t))
+                {
+                    return None;
                 }
             }
             _ => {
@@ -3610,12 +3609,11 @@ pub fn foreign_mpe_elem_handler(signature: u32, cbox: usize) -> MpeElemHandler {
 
 fn mpe_handler(sig: u32, ctx_token: usize) -> Option<MpeElemHandler> {
     // plugin handlers precede built-ins — the FFI resolves the ctx token
-    if ctx_token != 0 {
-        if let Some(lk) = *crate::context::MPE_LOOKUP.read().unwrap() {
-            if let Some(h) = lk(ctx_token, sig) {
-                return Some(h);
-            }
-        }
+    if ctx_token != 0
+        && let Some(lk) = *crate::context::MPE_LOOKUP.read().unwrap()
+        && let Some(h) = lk(ctx_token, sig)
+    {
+        return Some(h);
     }
     SUPPORTED_MPE_TYPES
         .iter()
@@ -5060,10 +5058,10 @@ pub fn get_handler<'a>(
 /// Returns an owned copy (`TagDescriptor` is `Copy`; C returns a pointer
 /// into the plugin list or the static table — equivalent for dispatch).
 pub fn get_tag_descriptor(ctx: Option<&Context>, sig: u32) -> Option<TagDescriptor> {
-    if let Some(c) = ctx {
-        if let Some((_, d)) = c.tag_descriptors.iter().find(|(s, _)| *s == sig) {
-            return Some(*d);
-        }
+    if let Some(c) = ctx
+        && let Some((_, d)) = c.tag_descriptors.iter().find(|(s, _)| *s == sig)
+    {
+        return Some(*d);
     }
     SUPPORTED_TAGS
         .iter()

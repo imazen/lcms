@@ -101,7 +101,9 @@ fn format_eval_matrix() {
                 c::cmsDoTransform(ct, inp.as_ptr() as _, co.as_mut_ptr() as *mut _, 1);
                 rt.do_transform(&inb, &mut ro, 1);
                 let rout: Vec<u16> = if out_fmt & 7 == 2 {
-                    ro.chunks_exact(2)
+                    ro.as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|b| u16::from_be_bytes([b[0], b[1]]))
                         .take(3)
                         .collect()
@@ -153,7 +155,9 @@ fn extra_doswap_corrected() {
                 c::cmsDoTransform(ct, inp.as_ptr() as _, co.as_mut_ptr() as *mut _, 1);
                 rt.do_transform(&inb, &mut ro, 1);
                 let ro16: Vec<u16> = ro
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|b| u16::from_be_bytes([b[0], b[1]]))
                     .collect();
                 if co != ro16[..3] {
@@ -204,7 +208,9 @@ fn mch_formats() {
                 c::cmsDoTransform(ct, inp.as_ptr() as _, co.as_mut_ptr() as *mut _, 1);
                 rt.do_transform(&inb, &mut ro, 1);
                 let ro16: Vec<u16> = ro
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|b| u16::from_be_bytes([b[0], b[1]]))
                     .collect();
                 if co != ro16[..3] {
@@ -278,7 +284,9 @@ fn anyspace_format() {
             c::cmsDoTransform(ct, inp.as_ptr() as _, co.as_mut_ptr() as *mut _, 1);
             rt.do_transform(&inb, &mut ro, 1);
             let ro16: Vec<u16> = ro
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|b| u16::from_be_bytes([b[0], b[1]]))
                 .collect();
             if co != ro16[..3] {
@@ -471,7 +479,9 @@ fn eval_matrix() {
                     c::cmsDoTransform(ct, inp.as_ptr() as _, co.as_mut_ptr() as *mut _, 1);
                     rt.do_transform(&inp, &mut ro, 1);
                     let ro16: Vec<u16> = ro
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|b| u16::from_ne_bytes([b[0], b[1]]))
                         .collect();
                     if co[..3] != ro16[..3] {
@@ -525,7 +535,9 @@ fn change_buffers_format() {
         c::cmsDoTransform(ct, inp8.as_ptr() as _, co.as_mut_ptr() as *mut _, 1);
         rt.do_transform(&inp8, &mut ro, 1);
         let ro16: Vec<u16> = ro
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|b| u16::from_ne_bytes([b[0], b[1]]))
             .collect();
         assert_eq!(co, ro16.as_slice(), "post-change eval");

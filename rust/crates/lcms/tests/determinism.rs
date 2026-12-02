@@ -63,11 +63,15 @@ fn emit(name: &str, r: &[u8], cb: &[u8]) {
     if !eq {
         if name.starts_with("xfl:") {
             let rf: Vec<f32> = r
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
                 .collect();
             let cf: Vec<f32> = cb
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
                 .collect();
             let mut mx = 0u64;
@@ -80,10 +84,12 @@ fn emit(name: &str, r: &[u8], cb: &[u8]) {
                 }
             }
             dmax = mx; // f32 ulp diff, capped at huge when >1e-4 abs
-        } else if r.len() % 2 == 0 {
+        } else if r.len().is_multiple_of(2) {
             dmax = r
-                .chunks_exact(2)
-                .zip(cb.chunks_exact(2))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .zip(cb.as_chunks::<2>().0.iter())
                 .map(|(x, y)| {
                     let a = u16::from_le_bytes([x[0], x[1]]) as i64;
                     let b = u16::from_le_bytes([y[0], y[1]]) as i64;
@@ -676,23 +682,23 @@ unsafe fn scalars() {
         let params = [2.4, 1.0, 0.0, 1.0, 0.0, 0.04045, 0.0, 0.0, 0.0, 0.0];
         let rg = gamma::build_parametric_tone_curve(None, ty, &params);
         let cg = c::cmsBuildParametricToneCurve(std::ptr::null_mut(), ty, params.as_ptr());
-        if let (Some(rv), cv) = (rg, cg) {
-            if !cv.is_null() {
-                for i in 0..4096u32 {
-                    let u = (i * 16).min(65535) as u16;
-                    rb.extend_from_slice(&rv.eval16(u).to_le_bytes());
-                    cb.extend_from_slice(&c::cmsEvalToneCurve16(cv, u).to_le_bytes());
-                    let f = i as f32 / 4095.0;
-                    rb.extend_from_slice(&rv.eval_float(f).to_bits().to_le_bytes());
-                    cb.extend_from_slice(&c::cmsEvalToneCurveFloat(cv, f).to_bits().to_le_bytes());
-                }
-                emit_f64(
-                    &format!("estg{ty}"),
-                    gamma::estimate_gamma(&rv, 0.001),
-                    c::cmsEstimateGamma(cv, 0.001),
-                );
-                c::cmsFreeToneCurve(cv);
+        if let (Some(rv), cv) = (rg, cg)
+            && !cv.is_null()
+        {
+            for i in 0..4096u32 {
+                let u = (i * 16).min(65535) as u16;
+                rb.extend_from_slice(&rv.eval16(u).to_le_bytes());
+                cb.extend_from_slice(&c::cmsEvalToneCurve16(cv, u).to_le_bytes());
+                let f = i as f32 / 4095.0;
+                rb.extend_from_slice(&rv.eval_float(f).to_bits().to_le_bytes());
+                cb.extend_from_slice(&c::cmsEvalToneCurveFloat(cv, f).to_bits().to_le_bytes());
             }
+            emit_f64(
+                &format!("estg{ty}"),
+                gamma::estimate_gamma(&rv, 0.001),
+                c::cmsEstimateGamma(cv, 0.001),
+            );
+            c::cmsFreeToneCurve(cv);
         }
     }
     emit("param", &rb, &cb);
@@ -889,10 +895,10 @@ fn manifest() {
                         .collect();
                     for (n, r, _c) in &cells {
                         let rh = format!("{:016x}", cell_hash(r));
-                        if let Some(&or) = on.get(n.as_str()) {
-                            if or != rh {
-                                eprintln!("GOLDEN-DRIFT {n}: {or} -> {rh}");
-                            }
+                        if let Some(&or) = on.get(n.as_str())
+                            && or != rh
+                        {
+                            eprintln!("GOLDEN-DRIFT {n}: {or} -> {rh}");
                         }
                     }
                     eprintln!("GOLDEN differs (LCMS_GOLDEN_UPDATE=1 to refresh)");

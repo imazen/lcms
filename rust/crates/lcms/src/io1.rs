@@ -60,16 +60,15 @@ pub fn read_media_white_point(icc: &mut IccProfile) -> CieXyz {
 pub fn read_chad(icc: &mut IccProfile) -> Mat3 {
     if let Some(TagObject::S15Fixed16(arr)) =
         profile::cms_read_tag(icc, tags::SigChromaticAdaptationTag)
+        && arr.len() >= 9
     {
-        if arr.len() >= 9 {
-            let mut m = Mat3::default();
-            for r in 0..3 {
-                for c in 0..3 {
-                    m.v[r].n[c] = arr[r * 3 + c];
-                }
+        let mut m = Mat3::default();
+        for r in 0..3 {
+            for c in 0..3 {
+                m.v[r].n[c] = arr[r * 3 + c];
             }
-            return m;
         }
+        return m;
     }
     let mut dest = Mat3::default();
     crate::mtrx::mat3_identity(&mut dest);
@@ -402,24 +401,21 @@ fn build_rgb_output_matrix_shaper(icc: &mut IccProfile) -> Option<Pipeline> {
 fn change_interpolation_to_trilinear(lut: &mut Pipeline) {
     let mut st = lut.elements.as_deref_mut();
     while let Some(s) = st {
-        if s.stage_type() == crate::signatures::stage::SigCLutElemType {
-            if let crate::lut::StageData::CLut(c) = &mut s.data {
-                c.dw_flags |= crate::intrp::LERP_FLAGS_TRILINEAR;
-                let _ = crate::intrp::default_interpolators_factory(
-                    c.n_inputs,
-                    c.n_outputs,
-                    c.dw_flags,
-                )
-                .map(|i| c.interpolation = i);
-                // Keep the prebuilt eval params in sync with the flip.
-                for p in [c.params16.as_deref_mut(), c.params_f.as_deref_mut()]
-                    .into_iter()
-                    .flatten()
-                {
-                    p.dw_flags = c.dw_flags;
-                    p.interpolation = c.interpolation;
-                    p.kernel = crate::intrp::kernel_kind(c.interpolation);
-                }
+        if s.stage_type() == crate::signatures::stage::SigCLutElemType
+            && let crate::lut::StageData::CLut(c) = &mut s.data
+        {
+            c.dw_flags |= crate::intrp::LERP_FLAGS_TRILINEAR;
+            let _ =
+                crate::intrp::default_interpolators_factory(c.n_inputs, c.n_outputs, c.dw_flags)
+                    .map(|i| c.interpolation = i);
+            // Keep the prebuilt eval params in sync with the flip.
+            for p in [c.params16.as_deref_mut(), c.params_f.as_deref_mut()]
+                .into_iter()
+                .flatten()
+            {
+                p.dw_flags = c.dw_flags;
+                p.interpolation = c.interpolation;
+                p.kernel = crate::intrp::kernel_kind(c.interpolation);
             }
         }
         st = s.next.as_deref_mut();

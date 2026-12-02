@@ -136,7 +136,9 @@ fn optimizer_branch_matrix() {
                     c::cmsDoTransform(ct, inp.as_ptr() as _, co.as_mut_ptr() as *mut _, 1);
                     rt.do_transform(&inb, &mut ro, 1);
                     let ro16: Vec<u16> = ro
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|b| u16::from_be_bytes([b[0], b[1]]))
                         .collect();
                     assert_eq!(co, ro16[..3], "{name} f{flags:#x} eval");

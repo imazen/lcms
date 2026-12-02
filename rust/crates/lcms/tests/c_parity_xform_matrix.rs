@@ -178,7 +178,12 @@ fn sampled_float_matrix_shapers_preserve_alpha_and_extended_input() {
     let mut input = vec![pad; stride * height];
     let mut rng = 0x1234_5678u32;
     for row in input.chunks_exact_mut(stride) {
-        for (i, pixel) in row[..width * 4].chunks_exact_mut(4).enumerate() {
+        for (i, pixel) in row[..width * 4]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
             for v in &mut *pixel {
                 rng ^= rng << 13;
                 rng ^= rng >> 17;
@@ -230,9 +235,11 @@ fn sampled_float_matrix_shapers_preserve_alpha_and_extended_input() {
         let sampled = run(&src, &dst, true, 0);
         let mut different = 0;
         for ((src, exact), sampled) in input
-            .chunks_exact(4)
-            .zip(exact.chunks_exact(4))
-            .zip(sampled.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(exact.as_chunks::<4>().0.iter())
+            .zip(sampled.as_chunks::<4>().0.iter())
         {
             assert_eq!(sampled[3].to_bits(), src[3].to_bits());
             let normalized = src[..3].iter().all(|x| (0.0..=1.0).contains(x));
@@ -559,7 +566,7 @@ fn check_float_clut_fusion(input_format: Format, output_format: Format, flags: u
         c::cmsDeleteTransform(ct);
     }
     if output_format == Format::RGBA_FLT {
-        for (src_row, dst_row) in input.iter().zip(expected.chunks_exact(OUT_WORDS)) {
+        for (src_row, dst_row) in input.iter().zip(expected.as_chunks::<OUT_WORDS>().0.iter()) {
             for alpha in (3..WIDTH as usize * 4).step_by(4) {
                 let want = if flags & flags::COPY_ALPHA != 0 {
                     src_row[alpha]

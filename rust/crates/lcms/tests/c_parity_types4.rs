@@ -22043,7 +22043,7 @@ fn type_read136_arms() {
             let push = |body: &mut Vec<u8>, pos: &mut u32, d: &[u8]| {
                 body.extend_from_slice(d);
                 // 4-byte align each element
-                while body.len() % 4 != 0 {
+                while !body.len().is_multiple_of(4) {
                     body.push(0);
                 }
                 let o = *pos;
@@ -22194,7 +22194,7 @@ fn type_read137_arms() {
             let push = |body: &mut Vec<u8>, d: &[u8]| {
                 let o = (body.len() as u32) + hdr;
                 body.extend_from_slice(d);
-                while body.len() % 4 != 0 {
+                while !body.len().is_multiple_of(4) {
                     body.push(0);
                 }
                 o

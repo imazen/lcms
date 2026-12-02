@@ -231,7 +231,7 @@ pub fn check(p: &[u8]) -> Vec<Finding> {
             format!("size field {size} != {} bytes", p.len()),
         );
     }
-    if v4 && p.len() % 4 != 0 {
+    if v4 && !p.len().is_multiple_of(4) {
         c.shall(
             "ICC.1:2022 7.1.2 c",
             None,
@@ -469,14 +469,14 @@ pub fn check(p: &[u8]) -> Vec<Finding> {
             ),
         );
     }
-    if let Some((&first, _)) = blocks.iter().next().filter(|_| v4) {
-        if first != table_end {
-            c.shall(
-                "ICC.1:2022 7.1.2 b",
-                None,
-                format!("first tag data at {first}, tag table ends at {table_end}"),
-            );
-        }
+    if let Some((&first, _)) = blocks.iter().next().filter(|_| v4)
+        && first != table_end
+    {
+        c.shall(
+            "ICC.1:2022 7.1.2 b",
+            None,
+            format!("first tag data at {first}, tag table ends at {table_end}"),
+        );
     }
 
     // --- 8 / v2 6.3 required tags ---------------------------------------
@@ -707,7 +707,7 @@ fn check_type(c: &mut Checker, ctx: Ctx, t: u32, ty: u32, d: &[u8]) {
     let tg = Some(t);
     let len = d.len();
     let multiple = |c: &mut Checker, unit: usize, clause: &'static str| {
-        if len < 8 || (len - 8) % unit != 0 {
+        if len < 8 || !(len - 8).is_multiple_of(unit) {
             c.shall(clause, tg, format!("{len} bytes is not 8 + n*{unit}"));
         }
     };

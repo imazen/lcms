@@ -146,16 +146,16 @@ fn remove2_op(lut: &mut Pipeline, op1: u32, op2: u32) -> bool {
 }
 
 fn mat_from_stage(s: &Stage) -> Option<Mat3> {
-    if let StageData::Matrix { double, offset: _ } = &s.data {
-        if double.len() == 9 {
-            let mut m = Mat3::default();
-            for i in 0..3 {
-                for j in 0..3 {
-                    m.v[i].n[j] = double[i * 3 + j];
-                }
+    if let StageData::Matrix { double, offset: _ } = &s.data
+        && double.len() == 9
+    {
+        let mut m = Mat3::default();
+        for i in 0..3 {
+            for j in 0..3 {
+                m.v[i].n[j] = double[i * 3 + j];
             }
-            return Some(m);
         }
+        return Some(m);
     }
     None
 }
@@ -1193,14 +1193,12 @@ fn optimize_by_computing_linearization(
     let n_grid = crate::pcs::reasonable_gridpoints_by_colorspace(color_space, *dw_flags);
     let ni = lut.input_channels as usize;
     // last stage degenerate check
-    if let Some(last) = lut.last_stage() {
-        if last.stage_type() == ssig::SigCurveSetElemType {
-            if let StageData::ToneCurves(curves) = &last.data {
-                if curves.iter().any(is_degenerated) {
-                    return false;
-                }
-            }
-        }
+    if let Some(last) = lut.last_stage()
+        && last.stage_type() == ssig::SigCurveSetElemType
+        && let StageData::ToneCurves(curves) = &last.data
+        && curves.iter().any(is_degenerated)
+    {
+        return false;
     }
     let mut trans: Vec<crate::gamma::ToneCurve> = Vec::new();
     for _ in 0..ni {
@@ -1306,11 +1304,11 @@ fn optimize_by_computing_linearization(
         let mut out = Vec::new();
         let mut st = optimized.elements.as_deref();
         while let Some(s) = st {
-            if s.stage_type() == ssig::SigCurveSetElemType {
-                if let StageData::ToneCurves(v) = &s.data {
-                    out = v.clone();
-                    break;
-                }
+            if s.stage_type() == ssig::SigCurveSetElemType
+                && let StageData::ToneCurves(v) = &s.data
+            {
+                out = v.clone();
+                break;
             }
             st = s.next.as_deref();
         }
@@ -1429,22 +1427,22 @@ fn optimize_by_resampling(
     let mut keep_post: Option<Stage> = None;
     let mut new_pre: Option<Stage> = None;
     let mut new_post: Option<Stage> = None;
-    if *dw_flags & crate::types::FLAGS_CLUT_PRE_LINEARIZATION != 0 {
-        if let Some(first) = lut.elements.as_deref() {
-            if first.stage_type() == ssig::SigCurveSetElemType && !all_curves_are_linear(first) {
-                new_pre = Some({
-                    let mut d = first.clone();
-                    d.next = None;
-                    d
-                });
-                if let Some(np) = new_pre.clone() {
-                    if !dest.insert_stage(StageLoc::AtBegin, np) {
-                        return false;
-                    }
-                }
-                keep_pre = lut.unlink_stage(StageLoc::AtBegin);
-            }
+    if *dw_flags & crate::types::FLAGS_CLUT_PRE_LINEARIZATION != 0
+        && let Some(first) = lut.elements.as_deref()
+        && first.stage_type() == ssig::SigCurveSetElemType
+        && !all_curves_are_linear(first)
+    {
+        new_pre = Some({
+            let mut d = first.clone();
+            d.next = None;
+            d
+        });
+        if let Some(np) = new_pre.clone()
+            && !dest.insert_stage(StageLoc::AtBegin, np)
+        {
+            return false;
         }
+        keep_pre = lut.unlink_stage(StageLoc::AtBegin);
     }
     let Some(mut clut) = crate::lut::stage_alloc_clut16bit(
         None,
@@ -1455,22 +1453,22 @@ fn optimize_by_resampling(
     ) else {
         return false;
     };
-    if *dw_flags & crate::types::FLAGS_CLUT_POST_LINEARIZATION != 0 {
-        if let Some(last) = lut.last_stage() {
-            if last.stage_type() == ssig::SigCurveSetElemType && !all_curves_are_linear(last) {
-                new_post = Some({
-                    let mut d = last.clone();
-                    d.next = None;
-                    d
-                });
-                if let Some(np) = new_post.clone() {
-                    if !dest.insert_stage(StageLoc::AtEnd, np) {
-                        return false;
-                    }
-                }
-                keep_post = lut.unlink_stage(StageLoc::AtEnd);
-            }
+    if *dw_flags & crate::types::FLAGS_CLUT_POST_LINEARIZATION != 0
+        && let Some(last) = lut.last_stage()
+        && last.stage_type() == ssig::SigCurveSetElemType
+        && !all_curves_are_linear(last)
+    {
+        new_post = Some({
+            let mut d = last.clone();
+            d.next = None;
+            d
+        });
+        if let Some(np) = new_post.clone()
+            && !dest.insert_stage(StageLoc::AtEnd, np)
+        {
+            return false;
         }
+        keep_post = lut.unlink_stage(StageLoc::AtEnd);
     }
     // sample the ORIGINAL pipeline through `XFormSampler16` — the closure
     // owns a moved-out copy, freeing it after (C frees Src on success)

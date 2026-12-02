@@ -221,7 +221,9 @@ fn intent_link_matrix() {
                 c::cmsDoTransform(ct, inp.as_ptr() as _, co.as_mut_ptr() as *mut _, 1);
                 rt.do_transform(&inb, &mut ro, 1);
                 let ro16: Vec<u16> = ro
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|b| u16::from_be_bytes([b[0], b[1]]))
                     .collect();
                 assert_eq!(co, ro16[..3], "intent{intent} eval");
@@ -265,7 +267,9 @@ fn null_profile_link() {
             c::cmsDoTransform(ct, inp.as_ptr() as _, co.as_mut_ptr() as *mut _, 1);
             rt.do_transform(&inb, &mut ro, 1);
             let ro16: Vec<u16> = ro
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|b| u16::from_be_bytes([b[0], b[1]]))
                 .collect();
             assert_eq!(&co[..ro16.len()], &ro16[..], "null profile eval");
@@ -304,7 +308,9 @@ fn multiprofile_transform() {
                 c::cmsDoTransform(ct, inp.as_ptr() as _, co.as_mut_ptr() as *mut _, 1);
                 rt.do_transform(&inb, &mut ro, 1);
                 let ro16: Vec<u16> = ro
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|b| u16::from_be_bytes([b[0], b[1]]))
                     .collect();
                 assert_eq!(co, ro16[..3], "n{n} eval");
@@ -439,7 +445,9 @@ fn intent_link_internals() {
                 let mut rt2 = rt.unwrap();
                 rt2.do_transform(&inb, &mut ro, 1);
                 let ro16: Vec<u16> = ro
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|b| u16::from_ne_bytes([b[0], b[1]]))
                     .collect();
                 assert_eq!(co, ro16.as_slice(), "intent {intent} eval");

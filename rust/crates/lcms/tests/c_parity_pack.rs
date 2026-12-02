@@ -1948,7 +1948,7 @@ fn stride_devicelink() {
     let mut rust_out = [0x5a; PLANES * PLANE_STRIDE];
     transform.do_transform_stride(&input, &mut rust_out, PIXELS as u32, PLANE_STRIDE as u32);
     assert_eq!(rust_out, c_out);
-    for plane in c_out.chunks_exact(PLANE_STRIDE) {
+    for plane in c_out.as_chunks::<PLANE_STRIDE>().0 {
         assert_eq!(&plane[PIXELS..], &[0x5a; PLANE_STRIDE - PIXELS]);
     }
 }

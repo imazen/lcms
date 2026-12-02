@@ -196,14 +196,14 @@ pub fn create_rgb_profile(
         }
     }
 
-    if let Some(pr) = primaries {
-        if !cms_write_tag(
+    if let Some(pr) = primaries
+        && !cms_write_tag(
             &mut icc,
             tags::SigChromaticityTag,
             Some(TagObject::Chromaticity(*pr)),
-        ) {
-            return None;
-        }
+        )
+    {
+        return None;
     }
 
     Some(icc)
@@ -252,14 +252,14 @@ pub fn create_gray_profile(
             return None;
         }
     }
-    if let Some(tc) = transfer {
-        if !cms_write_tag(
+    if let Some(tc) = transfer
+        && !cms_write_tag(
             &mut icc,
             tags::SigGrayTRCTag,
             Some(TagObject::Curve(tc.clone())),
-        ) {
-            return None;
-        }
+        )
+    {
+        return None;
     }
     Some(icc)
 }
@@ -963,7 +963,7 @@ fn create_named_color_devicelink(xform: &mut crate::xform::Transform) -> Option<
         let mut ob = [0u8; 32];
         let n_out = (channels_of_color_space(xform.exit_color_space).max(0) as usize) * 2;
         xform.do_transform(&ib, &mut ob[..n_out.max(2)], 1);
-        for (j, b) in ob.chunks_exact(2).enumerate() {
+        for (j, b) in ob.as_chunks::<2>().0.iter().enumerate() {
             nc2.list[i as usize].device_colorant[j] = u16::from_le_bytes([b[0], b[1]]);
         }
     }
@@ -996,21 +996,21 @@ pub fn transform2_device_link(
     let x_lut = xform.lut.as_ref()?;
 
     // Named-color transform → the named-color devicelink path
-    if let Some(first) = x_lut.elements.as_ref() {
-        if first.stage_type() == ssig::SigNamedColorElemType {
-            let mut icc = create_named_color_devicelink(xform)?;
-            if exact {
-                profile::set_profile_version(&mut icc, version);
-                if !cms_write_tag(
-                    &mut icc,
-                    tags::SigMediaWhitePointTag,
-                    Some(TagObject::Xyz(d50_xyz())),
-                ) {
-                    return None;
-                }
+    if let Some(first) = x_lut.elements.as_ref()
+        && first.stage_type() == ssig::SigNamedColorElemType
+    {
+        let mut icc = create_named_color_devicelink(xform)?;
+        if exact {
+            profile::set_profile_version(&mut icc, version);
+            if !cms_write_tag(
+                &mut icc,
+                tags::SigMediaWhitePointTag,
+                Some(TagObject::Xyz(d50_xyz())),
+            ) {
+                return None;
             }
-            return Some(icc);
         }
+        return Some(icc);
     }
 
     let mut lut = x_lut.dup()?;
@@ -1099,20 +1099,20 @@ pub fn transform2_device_link(
             &mut dw_flags,
         );
 
-        if let Some(first) = lut.first_stage() {
-            if first.stage_type() != ssig::SigCurveSetElemType {
-                let st = stage_alloc_identity_curves(ctx, chans_in.max(0) as u32)?;
-                if !lut.insert_stage(StageLoc::AtBegin, st) {
-                    return None;
-                }
+        if let Some(first) = lut.first_stage()
+            && first.stage_type() != ssig::SigCurveSetElemType
+        {
+            let st = stage_alloc_identity_curves(ctx, chans_in.max(0) as u32)?;
+            if !lut.insert_stage(StageLoc::AtBegin, st) {
+                return None;
             }
         }
-        if let Some(last) = lut.last_stage() {
-            if last.stage_type() != ssig::SigCurveSetElemType {
-                let st = stage_alloc_identity_curves(ctx, chans_out.max(0) as u32)?;
-                if !lut.insert_stage(StageLoc::AtEnd, st) {
-                    return None;
-                }
+        if let Some(last) = lut.last_stage()
+            && last.stage_type() != ssig::SigCurveSetElemType
+        {
+            let st = stage_alloc_identity_curves(ctx, chans_out.max(0) as u32)?;
+            if !lut.insert_stage(StageLoc::AtEnd, st) {
+                return None;
             }
         }
         allowed = find_combination(&lut, version >= 4.0, destination_tag);
@@ -1130,16 +1130,15 @@ pub fn transform2_device_link(
     }
 
     // Colorant tables have special rules depending on device class
-    if let Some(clrt) = &xform.input_colorants {
-        if (device_class == pc::SigLinkClass || device_class == pc::SigInputClass)
-            && !cms_write_tag(
-                &mut icc,
-                tags::SigColorantTableTag,
-                Some(TagObject::ColorantTable(clrt.clone())),
-            )
-        {
-            return None;
-        }
+    if let Some(clrt) = &xform.input_colorants
+        && (device_class == pc::SigLinkClass || device_class == pc::SigInputClass)
+        && !cms_write_tag(
+            &mut icc,
+            tags::SigColorantTableTag,
+            Some(TagObject::ColorantTable(clrt.clone())),
+        )
+    {
+        return None;
     }
     if let Some(clrt) = &xform.output_colorants {
         let tag = if device_class == pc::SigLinkClass {
@@ -1152,12 +1151,11 @@ pub fn transform2_device_link(
         }
     }
 
-    if device_class == pc::SigLinkClass {
-        if let Some(seq) = &xform.sequence {
-            if !crate::io1::write_profile_sequence(&mut icc, seq) {
-                return None;
-            }
-        }
+    if device_class == pc::SigLinkClass
+        && let Some(seq) = &xform.sequence
+        && !crate::io1::write_profile_sequence(&mut icc, seq)
+    {
+        return None;
     }
 
     let wp = if device_class == pc::SigInputClass {

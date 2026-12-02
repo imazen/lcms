@@ -132,8 +132,8 @@ fn md5_transform(buf: &mut [u32; 4], i_n: &[u32; 16]) {
 #[inline]
 fn in_as_words(i_n: &[u8; 64]) -> [u32; 16] {
     let mut w = [0u32; 16];
-    for (k, chunk) in i_n.chunks_exact(4).enumerate() {
-        w[k] = u32::from_le_bytes(chunk.try_into().unwrap());
+    for (k, chunk) in i_n.as_chunks::<4>().0.iter().enumerate() {
+        w[k] = u32::from_le_bytes(*chunk);
     }
     w
 }

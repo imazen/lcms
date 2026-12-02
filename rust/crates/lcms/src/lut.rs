@@ -155,12 +155,11 @@ impl Drop for Stage {
     fn drop(&mut self) {
         // `FreeElemPtr(mpe)` — the C plugin's destructor for ForeignEval
         // stages; `next`'s own Drop handles the chain afterwards.
-        if let StageData::ForeignEval { free, .. } = &self.data {
-            if *free != 0 {
-                if let Some(h) = *crate::context::STAGE_HOOKS.read().unwrap() {
-                    (h.free)(self as *const Stage as usize);
-                }
-            }
+        if let StageData::ForeignEval { free, .. } = &self.data
+            && *free != 0
+            && let Some(h) = *crate::context::STAGE_HOOKS.read().unwrap()
+        {
+            (h.free)(self as *const Stage as usize);
         }
     }
 }
@@ -409,11 +408,11 @@ fn evaluate_clut_float(input: &[f32], output: &mut [f32], mpe: &Stage) {
     if let StageData::CLut(d) = &mpe.data {
         // Fast path: prebuilt params when the foreign-kernel arm doesn't
         // apply — kills the per-pixel struct copy.
-        if !(d.foreign.is_some() && crate::intrp::foreign_hooks().is_some()) {
-            if let Some(p) = &d.params_f {
-                p.eval_float(input, output);
-                return;
-            }
+        if !(d.foreign.is_some() && crate::intrp::foreign_hooks().is_some())
+            && let Some(p) = &d.params_f
+        {
+            p.eval_float(input, output);
+            return;
         }
         let p = InterpParams {
             dw_flags: d.dw_flags,
@@ -444,23 +443,23 @@ fn evaluate_clut_float_in16(input: &[f32], output: &mut [f32], mpe: &Stage) {
         let n_out = mpe.output_channels as usize;
         // Fast path: prebuilt params when the foreign-kernel arm doesn't
         // apply — kills the per-pixel struct copy.
-        if !(d.foreign.is_some() && crate::intrp::foreign_hooks().is_some()) {
-            if let Some(p) = &d.params16 {
-                if n_in <= 4 && n_out <= 4 {
-                    let mut in16 = [0u16; 4];
-                    let mut out16 = [0u16; 4];
-                    from_float_to16(input, &mut in16, n_in);
-                    p.eval16(&in16[..n_in], &mut out16[..n_out]);
-                    from_16_to_float(&out16, output, n_out);
-                } else {
-                    let mut in16 = [0u16; MAX_STAGE_CHANNELS];
-                    let mut out16 = [0u16; MAX_STAGE_CHANNELS];
-                    from_float_to16(input, &mut in16, n_in);
-                    p.eval16(&in16, &mut out16[..n_out]);
-                    from_16_to_float(&out16, output, n_out);
-                }
-                return;
+        if !(d.foreign.is_some() && crate::intrp::foreign_hooks().is_some())
+            && let Some(p) = &d.params16
+        {
+            if n_in <= 4 && n_out <= 4 {
+                let mut in16 = [0u16; 4];
+                let mut out16 = [0u16; 4];
+                from_float_to16(input, &mut in16, n_in);
+                p.eval16(&in16[..n_in], &mut out16[..n_out]);
+                from_16_to_float(&out16, output, n_out);
+            } else {
+                let mut in16 = [0u16; MAX_STAGE_CHANNELS];
+                let mut out16 = [0u16; MAX_STAGE_CHANNELS];
+                from_float_to16(input, &mut in16, n_in);
+                p.eval16(&in16, &mut out16[..n_out]);
+                from_16_to_float(&out16, output, n_out);
             }
+            return;
         }
         let p = InterpParams {
             dw_flags: d.dw_flags,
@@ -766,11 +765,11 @@ pub fn stage_sample_clut16bit(mpe: &mut Stage, sampler: &mut Sampler16, dw_flags
             return false;
         }
 
-        if dw_flags & SAMPLER_INSPECT == 0 {
-            if let Some(a) = clut.tab16.as_mut() {
-                let tab = std::sync::Arc::make_mut(a);
-                tab[index..index + n_outputs].copy_from_slice(&out[..n_outputs]);
-            }
+        if dw_flags & SAMPLER_INSPECT == 0
+            && let Some(a) = clut.tab16.as_mut()
+        {
+            let tab = std::sync::Arc::make_mut(a);
+            tab[index..index + n_outputs].copy_from_slice(&out[..n_outputs]);
         }
 
         index += n_outputs;
@@ -827,11 +826,11 @@ pub fn stage_sample_clut_float(mpe: &mut Stage, sampler: &mut SamplerFloat, dw_f
             return false;
         }
 
-        if dw_flags & SAMPLER_INSPECT == 0 {
-            if let Some(a) = clut.tab_float.as_mut() {
-                let tab = std::sync::Arc::make_mut(a);
-                tab[index..index + n_outputs].copy_from_slice(&out[..n_outputs]);
-            }
+        if dw_flags & SAMPLER_INSPECT == 0
+            && let Some(a) = clut.tab_float.as_mut()
+        {
+            let tab = std::sync::Arc::make_mut(a);
+            tab[index..index + n_outputs].copy_from_slice(&out[..n_outputs]);
         }
 
         index += n_outputs;

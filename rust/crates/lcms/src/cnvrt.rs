@@ -495,23 +495,23 @@ pub fn link_profiles(
     // C consults ctx-registered `cmsPluginRenderingIntent` `Link` fns for
     // non-standard intents before the built-in intent table
     // (`_cmsLinkProfiles`/`GetIntentPlugin`).
-    if let Some(h) = INTENT_LINK_HOOK.get() {
-        if let Some(cctx) = ctx.as_ref() {
-            for ci in &cctx.c_intents {
-                if ci.intent as u32 == intents[0] {
-                    // C's `Intent->Link` returning NULL fails the transform —
-                    // the result is not retried against the default table.
-                    return h(
-                        ctx.as_ref(),
-                        ci.link,
-                        profiles,
-                        intents,
-                        bpc,
-                        adaptation_states,
-                        dw_flags,
-                    )
-                    .map(|p| *p);
-                }
+    if let Some(h) = INTENT_LINK_HOOK.get()
+        && let Some(cctx) = ctx.as_ref()
+    {
+        for ci in &cctx.c_intents {
+            if ci.intent as u32 == intents[0] {
+                // C's `Intent->Link` returning NULL fails the transform —
+                // the result is not retried against the default table.
+                return h(
+                    ctx.as_ref(),
+                    ci.link,
+                    profiles,
+                    intents,
+                    bpc,
+                    adaptation_states,
+                    dw_flags,
+                )
+                .map(|p| *p);
             }
         }
     }

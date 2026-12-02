@@ -73,7 +73,9 @@ fn proofing_transform() {
                     rt.do_transform(&inb, &mut ro, 1)
                 }
                 let ro16: Vec<u16> = ro
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|b| u16::from_be_bytes([b[0], b[1]]))
                     .collect();
                 assert_eq!(co, ro16[..3], "proof eval i{pi}");
@@ -138,7 +140,9 @@ fn multiprofile_chains() {
                         rt.do_transform(&inb, &mut ro, 1);
                     }
                     let ro16: Vec<u16> = ro
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|b| u16::from_be_bytes([b[0], b[1]]))
                         .collect();
                     assert_eq!(co, ro16[..3], "chain n{n} v{v:#x}");
@@ -209,7 +213,9 @@ fn gamut_check_transform() {
                     rt.do_transform(&inb, &mut ro, 1)
                 }
                 let ro16: Vec<u16> = ro
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|b| u16::from_be_bytes([b[0], b[1]]))
                     .collect();
                 assert_eq!(co, ro16[..3], "gamut eval pos{pos}");
@@ -281,7 +287,9 @@ fn line_stride_transform() {
             );
             rt.do_transform_line_stride(&inb, &mut ro, 4, 2, 8, 6, 6, 6);
             let ro16: Vec<u16> = ro
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|b| u16::from_be_bytes([b[0], b[1]]))
                 .collect();
             if co != ro16.as_slice() {
@@ -339,7 +347,9 @@ fn flag_branches() {
                 let mut rt2 = rt.unwrap();
                 rt2.do_transform(&inb, &mut ro, 1);
                 let ro16: Vec<u16> = ro
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|b| u16::from_ne_bytes([b[0], b[1]]))
                     .collect();
                 if name == "nulltransform" || name == "copyalpha" {

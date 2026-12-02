@@ -580,16 +580,17 @@ pub fn cms_read_tag(icc: &mut IccProfile, sig: u32) -> Option<&TagObject> {
     };
     match obj {
         Some(o) => {
-            if let Some(d) = desc {
-                if !avoid_check && elem_count < d.elem_count {
-                    err::signal_error(
-                        None,
-                        ERROR_CORRUPTION_DETECTED,
-                        "inconsistent number of items",
-                    );
-                    icc.tag_ptrs[n] = None;
-                    return None;
-                }
+            if let Some(d) = desc
+                && !avoid_check
+                && elem_count < d.elem_count
+            {
+                err::signal_error(
+                    None,
+                    ERROR_CORRUPTION_DETECTED,
+                    "inconsistent number of items",
+                );
+                icc.tag_ptrs[n] = None;
+                return None;
             }
             icc.tag_ptrs[n] = Some(o);
             icc.tag_ptrs[n].as_ref()
@@ -683,13 +684,12 @@ pub fn cms_write_tag(icc: &mut IccProfile, sig: u32, data: Option<TagObject>) ->
     // `DupPtr` — C dups the caller's data via the type handler before
     // storing it. For foreign objects the FFI hands us the raw pointer;
     // stamp the cbox and dup through the C callback.
-    if let crate::tagtypes::TagObject::Foreign(f) = &mut obj {
-        if handler.foreign != 0 {
-            if let Some(hooks) = *crate::context::TAGTYPE_HOOKS.read().unwrap() {
-                f.cbox = handler.foreign;
-                f.ptr = (hooks.dup)(handler.foreign, f.ptr, desc.elem_count as usize);
-            }
-        }
+    if let crate::tagtypes::TagObject::Foreign(f) = &mut obj
+        && handler.foreign != 0
+        && let Some(hooks) = *crate::context::TAGTYPE_HOOKS.read().unwrap()
+    {
+        f.cbox = handler.foreign;
+        f.ptr = (hooks.dup)(handler.foreign, f.ptr, desc.elem_count as usize);
     }
     // `Type_Dictionary_Dup` -> `cmsDictDup` — iterates head→tail
     // prepending each entry, which REVERSES the stored order
@@ -988,19 +988,19 @@ fn save_tags(
             // Blind copy of an unmodified on-disk tag. C checks
             // `FileOrig != NULL && Icc->TagOffsets[i] != 0` where TagOffsets[i]
             // was just assigned Begin — the check reduces to FileOrig!=NULL.
-            if let Some(src) = file_orig.as_deref_mut() {
-                if orig_offsets[i] != 0 {
-                    let mut mem = vec![0u8; orig_sizes[i] as usize];
-                    if !src.seek(orig_offsets[i])
-                        || src.read(&mut mem, orig_sizes[i], 1) != 1
-                        || !io.write(orig_sizes[i], &mem)
-                    {
-                        return false;
-                    }
-                    icc.tag_sizes[i] = io.used_space.wrapping_sub(begin);
-                    if !io::write_alignment(io) {
-                        return false;
-                    }
+            if let Some(src) = file_orig.as_deref_mut()
+                && orig_offsets[i] != 0
+            {
+                let mut mem = vec![0u8; orig_sizes[i] as usize];
+                if !src.seek(orig_offsets[i])
+                    || src.read(&mut mem, orig_sizes[i], 1) != 1
+                    || !io.write(orig_sizes[i], &mem)
+                {
+                    return false;
+                }
+                icc.tag_sizes[i] = io.used_space.wrapping_sub(begin);
+                if !io::write_alignment(io) {
+                    return false;
                 }
             }
             continue;
@@ -1099,11 +1099,12 @@ pub fn save_profile_to_iohandler(icc: &mut IccProfile, out: Option<&mut IoHandle
 fn save_profile_to_iohandler_inner(icc: &mut IccProfile, out: Option<&mut IoHandler>) -> u32 {
     // Header-plugin version ceiling — the registered plugin declares the
     // maximum ICC version it accepts; above it the save fails.
-    if let Some(c) = icc.ctx.as_ref() {
-        if c.c_header.write_ptr != 0 && icc.version > c.c_header.icc_version {
-            err::signal_error(Some(c), ERROR_UNKNOWN_EXTENSION, "Unsupported ICC version");
-            return 0;
-        }
+    if let Some(c) = icc.ctx.as_ref()
+        && c.c_header.write_ptr != 0
+        && icc.version > c.c_header.icc_version
+    {
+        err::signal_error(Some(c), ERROR_UNKNOWN_EXTENSION, "Unsupported ICC version");
+        return 0;
     }
     // Keep = pre-swap profile; its io is the blind-copy source
     let mut orig_io = icc.io.take();
@@ -1131,15 +1132,14 @@ fn save_profile_to_iohandler_inner(icc: &mut IccProfile, out: Option<&mut IoHand
 
     // Pass 2: real write into the target handler. The header plugin runs
     // inside `write_header` right after the 128-byte header.
-    if let Some(out_io) = out {
-        if !set_links(icc)
+    if let Some(out_io) = out
+        && (!set_links(icc)
             || !write_header(icc, used_space, out_io)
-            || !save_tags(icc, out_io, orig_io.as_mut(), &orig_offsets, &orig_sizes)
-        {
-            restore_dir(icc, &orig_offsets, &orig_sizes);
-            icc.io = orig_io;
-            return 0;
-        }
+            || !save_tags(icc, out_io, orig_io.as_mut(), &orig_offsets, &orig_sizes))
+    {
+        restore_dir(icc, &orig_offsets, &orig_sizes);
+        icc.io = orig_io;
+        return 0;
     }
     // C restores the entire Keep copy — offsets/sizes must return to
     // their pre-call values for subsequent save calls.

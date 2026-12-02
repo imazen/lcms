@@ -91,10 +91,10 @@ fn mpe_has_undefined_element(bytes: &[u8]) -> Option<bool> {
     let positions = bytes.get(16..start)?;
     let mut spans = Vec::new();
     spans.try_reserve_exact(n).ok()?;
-    for position in positions.chunks_exact(8) {
+    for position in positions.as_chunks::<8>().0.iter() {
         let offset = u32_at(position, 0)? as usize;
         let size = u32_at(position, 4)? as usize;
-        if offset < start || offset % 4 != 0 || size < 12 {
+        if offset < start || !offset.is_multiple_of(4) || size < 12 {
             return None;
         }
         let end = offset.checked_add(size)?;
@@ -129,10 +129,10 @@ pub(crate) fn bind_curves(object: &mut TagObject, kind: u32) -> bool {
         TagObject::Lut8(p) | TagObject::Lut16(p) | TagObject::LutA2B(p) | TagObject::LutB2A(p) => {
             let mut stage = p.elements.as_deref_mut();
             while let Some(s) = stage {
-                if let StageData::ToneCurves(curves) = &mut s.data {
-                    if !curves.iter_mut().all(|c| c.bind_icc()) {
-                        return false;
-                    }
+                if let StageData::ToneCurves(curves) = &mut s.data
+                    && !curves.iter_mut().all(|c| c.bind_icc())
+                {
+                    return false;
                 }
                 stage = s.next.as_deref_mut();
             }
@@ -412,10 +412,10 @@ pub(crate) fn write_tag(
         }
         _ => {}
     }
-    if kind == *b"curv" {
-        if let TagObject::ParametricCurve(c) = obj {
-            obj = TagObject::Curve(c);
-        }
+    if kind == *b"curv"
+        && let TagObject::ParametricCurve(c) = obj
+    {
+        obj = TagObject::Curve(c);
     }
     if let Some(lut) = pipeline_mut(&mut obj) {
         let has_clut = std::iter::successors(lut.elements.as_deref(), |s| s.next.as_deref())
@@ -423,21 +423,19 @@ pub(crate) fn write_tag(
         if matches!(&kind, b"mft1" | b"mft2") && !has_clut && !add_identity_grid(lut) {
             return refuse("ICC legacy LUT requires a CLUT");
         }
-        if matches!(&kind, b"mft1" | b"mft2") {
-            if let Some(StageData::Matrix { double, offset }) = lut.first_stage().map(|s| &s.data) {
-                let input = if sig.to_be_bytes().starts_with(b"A2B") {
-                    icc.color_space
-                } else {
-                    icc.pcs
-                };
-                if (input != u32::from_be_bytes(*b"XYZ ")
-                    && double != &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])
-                    || offset.as_ref().is_some_and(|v| v.iter().any(|&x| x != 0.0))
-                {
-                    return refuse(
-                        "legacy ICC LUT matrix requires a PCSXYZ input and has no offset",
-                    );
-                }
+        if matches!(&kind, b"mft1" | b"mft2")
+            && let Some(StageData::Matrix { double, offset }) = lut.first_stage().map(|s| &s.data)
+        {
+            let input = if sig.to_be_bytes().starts_with(b"A2B") {
+                icc.color_space
+            } else {
+                icc.pcs
+            };
+            if (input != u32::from_be_bytes(*b"XYZ ")
+                && double != &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])
+                || offset.as_ref().is_some_and(|v| v.iter().any(|&x| x != 0.0))
+            {
+                return refuse("legacy ICC LUT matrix requires a PCSXYZ input and has no offset");
             }
         }
         if !validate_pipeline(lut, &kind) {
@@ -609,7 +607,9 @@ pub(crate) fn expand_compact_v2_description(data: &[u8]) -> Option<Vec<u8>> {
     let table_end = 132usize.checked_add(count.checked_mul(12)?)?;
     let entries = data.get(132..table_end)?;
     let mut records = entries
-        .chunks_exact(12)
+        .as_chunks::<12>()
+        .0
+        .iter()
         .enumerate()
         .filter(|(_, r)| &r[..4] == b"desc");
     let (i, record) = records.next()?;
@@ -619,7 +619,7 @@ pub(crate) fn expand_compact_v2_description(data: &[u8]) -> Option<Vec<u8>> {
     let offset = u32_at(record, 4)? as usize;
     let declared = u32_at(record, 8)? as usize;
     let desc = data.get(offset..offset.checked_add(declared)?)?;
-    if offset < table_end || offset % 4 != 0 || desc.get(..8)? != b"desc\0\0\0\0" {
+    if offset < table_end || !offset.is_multiple_of(4) || desc.get(..8)? != b"desc\0\0\0\0" {
         return None;
     }
     let ascii_end = 12usize.checked_add(u32_at(desc, 8)? as usize)?;
@@ -638,7 +638,7 @@ pub(crate) fn expand_compact_v2_description(data: &[u8]) -> Option<Vec<u8>> {
     }
     let next = offset.checked_add(prefix_end)?;
     let mut first_after = usize::MAX;
-    for (index, entry) in entries.chunks_exact(12).enumerate() {
+    for (index, entry) in entries.as_chunks::<12>().0.iter().enumerate() {
         if index == i {
             continue;
         }
@@ -683,11 +683,11 @@ pub(crate) fn validate_directory(data: &[u8]) -> bool {
         let end = 132usize.checked_add(count.checked_mul(12)?)?;
         let entries = data.get(132..end)?;
         let mut spans = Vec::new();
-        for rec in entries.chunks_exact(12) {
+        for rec in entries.as_chunks::<12>().0.iter() {
             let sig = u32_at(rec, 0)?;
             let start = u32_at(rec, 4)? as usize;
             let len = u32_at(rec, 8)? as usize;
-            if sig == 0 || start < end || start % 4 != 0 || len < 8 {
+            if sig == 0 || start < end || !start.is_multiple_of(4) || len < 8 {
                 return None;
             }
             let stop = start.checked_add(len)?;

@@ -547,10 +547,10 @@ impl fmt::Debug for Format {
         if let Some(n) = self.name() {
             return write!(f, "Format::{n}");
         }
-        if self.is_planar() {
-            if let Some(n) = Format(self.0 & !PLANAR_SH).name() {
-                return write!(f, "Format::{n}.planar()");
-            }
+        if self.is_planar()
+            && let Some(n) = Format(self.0 & !PLANAR_SH).name()
+        {
+            return write!(f, "Format::{n}.planar()");
         }
         write!(f, "Format(0x{:x})", self.0)
     }
@@ -2355,7 +2355,7 @@ impl Plan {
             "plan formats {fi:?} -> {fo:?} have zero-size pixels"
         );
         assert!(
-            in_len % pi == 0,
+            in_len.is_multiple_of(pi),
             "input is {in_len} bytes, not a whole number of {pi}-byte {fi:?} pixels"
         );
         let n = in_len / pi;
@@ -2464,7 +2464,7 @@ impl Plan {
             "in-place needs equal interleaved pixel sizes, got {fi:?} -> {fo:?}"
         );
         assert!(
-            buf.len() % px == 0,
+            buf.len().is_multiple_of(px),
             "buffer is not a whole number of {px}-byte pixels"
         );
         let mut tmp = [0u8; 4096];

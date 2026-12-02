@@ -840,10 +840,10 @@ fn tag_links() {
         // pinned below.
         let rbytes = profile::save_profile_to_mem(&mut rp);
         eprintln!("save c={cn} r={:?}", rbytes.as_ref().map(|b| b.len()));
-        if let Some(rb) = &rbytes {
-            if rb.len() != cn as usize {
-                eprintln!("DIVERGE linked save c={cn} r={}", rb.len());
-            }
+        if let Some(rb) = &rbytes
+            && rb.len() != cn as usize
+        {
+            eprintln!("DIVERGE linked save c={cn} r={}", rb.len());
         }
     }
 }

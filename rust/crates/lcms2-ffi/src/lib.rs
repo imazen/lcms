@@ -410,15 +410,14 @@ pub unsafe extern "C" fn cmsEvalToneCurve16(curve: Handle, v: u16) -> u16 {
         return 0;
     }
     let c = unsafe { &*(curve as *const CmsToneCurve) };
-    if c.n_entries > 0 {
-        if let Some(ip) = unsafe { c.interp_params.as_ref() } {
-            if ip.interpolation != 0 {
-                let f: Lerp16C = unsafe { std::mem::transmute(ip.interpolation) };
-                let mut out = 0u16;
-                unsafe { f(&v, &mut out, ip) };
-                return out;
-            }
-        }
+    if c.n_entries > 0
+        && let Some(ip) = unsafe { c.interp_params.as_ref() }
+        && ip.interpolation != 0
+    {
+        let f: Lerp16C = unsafe { std::mem::transmute(ip.interpolation) };
+        let mut out = 0u16;
+        unsafe { f(&v, &mut out, ip) };
+        return out;
     }
     let Some(c) = curve_rust(curve) else { return 0 };
     c.eval16(v)
@@ -1362,12 +1361,12 @@ pub unsafe extern "C" fn cmsDeleteTransform(h: Handle) {
     if !h.is_null() {
         let t = unsafe { Box::from_raw(h as *mut Transform) };
         // `FreePrivateDataFn` — a transform plugin's user-data destructor
-        if let Some(fx) = t.foreign {
-            if fx.free_fn != 0 {
-                type F = unsafe extern "C" fn(*mut c_void);
-                let f: F = unsafe { std::mem::transmute(fx.free_fn) };
-                unsafe { f(fx.user_data as *mut c_void) };
-            }
+        if let Some(fx) = t.foreign
+            && fx.free_fn != 0
+        {
+            type F = unsafe extern "C" fn(*mut c_void);
+            let f: F = unsafe { std::mem::transmute(fx.free_fn) };
+            unsafe { f(fx.user_data as *mut c_void) };
         }
         drop(t);
     }
@@ -1988,12 +1987,13 @@ pub unsafe extern "C" fn cmsSmoothToneCurve(curve: Handle, lambda: f64) -> c_int
         return 0;
     };
     if lcms::gamma::smooth_tone_curve(None, &mut c, lambda) {
-        if let Some(cc) = tc_ref(curve) {
-            if !cc.table16.is_null() && cc.n_entries == c.table16.len() as u32 {
-                unsafe {
-                    std::ptr::copy_nonoverlapping(c.table16.as_ptr(), cc.table16, c.table16.len())
-                };
-            }
+        if let Some(cc) = tc_ref(curve)
+            && !cc.table16.is_null()
+            && cc.n_entries == c.table16.len() as u32
+        {
+            unsafe {
+                std::ptr::copy_nonoverlapping(c.table16.as_ptr(), cc.table16, c.table16.len())
+            };
         }
         1
     } else {
@@ -3835,16 +3835,16 @@ pub unsafe extern "C" fn cmsGetPostScriptCRD(
         None => return 0,
     };
     let n = lcms::ps2::get_post_script_crd(None, p, intent, flags, &mut io);
-    if n > 0 {
-        if let lcms::io::IoStream::Mem(m) = &io.stream {
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    m.block.as_ptr(),
-                    buf as *mut u8,
-                    (n as usize).min(size as usize),
-                )
-            };
-        }
+    if n > 0
+        && let lcms::io::IoStream::Mem(m) = &io.stream
+    {
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                m.block.as_ptr(),
+                buf as *mut u8,
+                (n as usize).min(size as usize),
+            )
+        };
     }
     n
 }
@@ -3871,16 +3871,16 @@ pub unsafe extern "C" fn cmsGetPostScriptCSA(
         None => return 0,
     };
     let n = lcms::ps2::get_post_script_csa(None, p, intent, flags, &mut io);
-    if n > 0 {
-        if let lcms::io::IoStream::Mem(m) = &io.stream {
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    m.block.as_ptr(),
-                    buf as *mut u8,
-                    (n as usize).min(size as usize),
-                )
-            };
-        }
+    if n > 0
+        && let lcms::io::IoStream::Mem(m) = &io.stream
+    {
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                m.block.as_ptr(),
+                buf as *mut u8,
+                (n as usize).min(size as usize),
+            )
+        };
     }
     n
 }

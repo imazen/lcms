@@ -276,10 +276,11 @@ impl ToneCurve {
     }
 
     fn inverse_icc_parametric(&self, y: f64) -> f64 {
-        if let Some(s) = self.icc_parametric() {
-            if s.r#type == 1 && s.params[0] > 0.0 {
-                return y.cpow(1.0 / s.params[0]);
-            }
+        if let Some(s) = self.icc_parametric()
+            && s.r#type == 1
+            && s.params[0] > 0.0
+        {
+            return y.cpow(1.0 / s.params[0]);
         }
         let at = |x| self.eval_icc(x, false);
         let start = at(0.0);
@@ -894,10 +895,10 @@ fn allocate_tone_curve_struct(
     }
 
     let mut table16 = bytemuck::try_zeroed_vec::<u16>(n_entries as usize).ok()?;
-    if let Some(v) = values {
-        if n_entries > 0 {
-            table16.copy_from_slice(v);
-        }
+    if let Some(v) = values
+        && n_entries > 0
+    {
+        table16.copy_from_slice(v);
     }
 
     let mut segs: Vec<CurveSegment> = Vec::new();
@@ -905,42 +906,42 @@ fn allocate_tone_curve_struct(
     let mut c_evals: Vec<Option<usize>> = Vec::new();
     let mut seg_interp: Vec<Option<InterpFnFloat>> = Vec::new();
 
-    if let Some(segments) = segments {
-        if n_segments > 0 {
-            for seg in segments {
-                // Type 0 is a special marker for table-based curves — resolve
-                // the 1in/1out float kernel (plugin-aware like C).
-                let kernel = if seg.r#type == 0 {
-                    compute_interp_params(
-                        ctx,
-                        seg.n_grid_points,
-                        1,
-                        1,
-                        InterpTable::F32(&[]),
-                        LERP_FLAGS_FLOAT,
-                    )
-                    .map(|p| match p.interpolation {
-                        Interpolation::LerpFloat(f) => f,
-                        _ => unreachable!(),
-                    })
-                } else {
-                    None
-                };
+    if let Some(segments) = segments
+        && n_segments > 0
+    {
+        for seg in segments {
+            // Type 0 is a special marker for table-based curves — resolve
+            // the 1in/1out float kernel (plugin-aware like C).
+            let kernel = if seg.r#type == 0 {
+                compute_interp_params(
+                    ctx,
+                    seg.n_grid_points,
+                    1,
+                    1,
+                    InterpTable::F32(&[]),
+                    LERP_FLAGS_FLOAT,
+                )
+                .map(|p| match p.interpolation {
+                    Interpolation::LerpFloat(f) => f,
+                    _ => unreachable!(),
+                })
+            } else {
+                None
+            };
 
-                // memmove(&p->Segments[i], &Segments[i], ...) + SampledPoints dup
-                let st = seg.r#type;
-                segs.push(seg.clone());
-                seg_interp.push(kernel);
+            // memmove(&p->Segments[i], &Segments[i], ...) + SampledPoints dup
+            let st = seg.r#type;
+            segs.push(seg.clone());
+            seg_interp.push(kernel);
 
-                let evaluator = get_parametric_curve_by_type(ctx, st).map(|(_, c)| c.evaluator);
-                evals.push(evaluator);
-                // C-evaluator arm — only when no native collection matched.
-                c_evals.push(if evaluator.is_none() {
-                    parametric_curve_in_c_sets(ctx, st).map(|(_, s)| s.evaluator)
-                } else {
-                    None
-                });
-            }
+            let evaluator = get_parametric_curve_by_type(ctx, st).map(|(_, c)| c.evaluator);
+            evals.push(evaluator);
+            // C-evaluator arm — only when no native collection matched.
+            c_evals.push(if evaluator.is_none() {
+                parametric_curve_in_c_sets(ctx, st).map(|(_, s)| s.evaluator)
+            } else {
+                None
+            });
         }
     }
 

@@ -1758,29 +1758,127 @@ impl TransformPlan {
             if self.input_format == self.output_format
                 && crate::pack::t_planar(self.input_format) == 0
                 && crate::pack::t_extra(self.input_format) == 0
+                && let Some(l) = self.lut.as_ref()
+                && let Some(crate::opt::OptData::Identity) = l.opt_data.as_ref()
             {
-                if let Some(l) = self.lut.as_ref() {
-                    if let Some(crate::opt::OptData::Identity) = l.opt_data.as_ref() {
-                        let pplb = ppl as usize
-                            * (crate::pack::t_channels(self.input_format)
-                                + crate::pack::t_extra(self.input_format))
-                                as usize
-                            * pixel_size(self.input_format) as usize;
-                        let mut i_off = 0usize;
-                        let mut o_off = 0usize;
-                        for _ in 0..lines {
-                            output[o_off..o_off + pplb]
-                                .copy_from_slice(&input[i_off..i_off + pplb]);
-                            i_off += stride.bytes_per_line_in as usize;
-                            o_off += stride.bytes_per_line_out as usize;
+                let pplb = ppl as usize
+                    * (crate::pack::t_channels(self.input_format)
+                        + crate::pack::t_extra(self.input_format)) as usize
+                    * pixel_size(self.input_format) as usize;
+                let mut i_off = 0usize;
+                let mut o_off = 0usize;
+                for _ in 0..lines {
+                    output[o_off..o_off + pplb].copy_from_slice(&input[i_off..i_off + pplb]);
+                    i_off += stride.bytes_per_line_in as usize;
+                    o_off += stride.bytes_per_line_out as usize;
+                }
+                return;
+            }
+            if self.input_format == RGB16
+                && self.output_format == RGB16
+                && let Some(l) = self.lut.as_ref()
+            {
+                if let Some(crate::opt::OptData::MatShaper(p)) = l.opt_data.as_ref() {
+                    let ppl6 = ppl as usize * 6;
+                    let mut i_off = 0usize;
+                    let mut o_off = 0usize;
+                    for _ in 0..lines {
+                        let iline = &input[i_off..i_off + ppl6];
+                        let oline = &mut output[o_off..o_off + ppl6];
+                        for i in 0..ppl as usize {
+                            let px = i * 6;
+                            let r = p.shaper1[0][(u16::from_le_bytes(
+                                iline[px..px + 2].try_into().unwrap(),
+                            ) & 0xff) as usize];
+                            let g = p.shaper1[1][(u16::from_le_bytes(
+                                iline[px + 2..px + 4].try_into().unwrap(),
+                            ) & 0xff) as usize];
+                            let b = p.shaper1[2][(u16::from_le_bytes(
+                                iline[px + 4..px + 6].try_into().unwrap(),
+                            ) & 0xff) as usize];
+                            let l1 = (p.mat[0][0]
+                                .wrapping_mul(r)
+                                .wrapping_add(p.mat[0][1].wrapping_mul(g))
+                                .wrapping_add(p.mat[0][2].wrapping_mul(b))
+                                .wrapping_add(p.off[0])
+                                .wrapping_add(0x2000))
+                                >> 14;
+                            let l2 = (p.mat[1][0]
+                                .wrapping_mul(r)
+                                .wrapping_add(p.mat[1][1].wrapping_mul(g))
+                                .wrapping_add(p.mat[1][2].wrapping_mul(b))
+                                .wrapping_add(p.off[1])
+                                .wrapping_add(0x2000))
+                                >> 14;
+                            let l3 = (p.mat[2][0]
+                                .wrapping_mul(r)
+                                .wrapping_add(p.mat[2][1].wrapping_mul(g))
+                                .wrapping_add(p.mat[2][2].wrapping_mul(b))
+                                .wrapping_add(p.off[2])
+                                .wrapping_add(0x2000))
+                                >> 14;
+                            oline[px..px + 2].copy_from_slice(
+                                &p.shaper2[l1.clamp(0, 16384) as usize].to_le_bytes(),
+                            );
+                            oline[px + 2..px + 4].copy_from_slice(
+                                &p.shaper2[16385 + l2.clamp(0, 16384) as usize].to_le_bytes(),
+                            );
+                            oline[px + 4..px + 6].copy_from_slice(
+                                &p.shaper2[2 * 16385 + l3.clamp(0, 16384) as usize].to_le_bytes(),
+                            );
                         }
-                        return;
+                        i_off += stride.bytes_per_line_in as usize;
+                        o_off += stride.bytes_per_line_out as usize;
+                    }
+                    return;
+                }
+                if let Some(crate::opt::OptData::ClutOnly(c)) = l.opt_data.as_ref() {
+                    // Fused `unroll3_words`→3-in/3-out tetrahedral→`pack3_words`.
+                    if c.params16.n_outputs == 3
+                        && matches!(
+                            c.params16.interpolation,
+                            crate::intrp::Interpolation::Lerp16(f)
+                                if std::ptr::fn_addr_eq(
+                                    f,
+                                    crate::intrp::tetrahedral_interp16
+                                        as crate::intrp::InterpFn16,
+                                )
+                        )
+                    {
+                        #[cfg(target_arch = "x86_64")]
+                        if let Some(token) = crate::intrp::x64v3_cached() {
+                            return clut16_tetra_loop_v3(
+                                token,
+                                &c.params16,
+                                input,
+                                output,
+                                ppl,
+                                lines,
+                                stride,
+                                6,
+                                6,
+                            );
+                        }
+                        return clut16_tetra_loop_scalar(
+                            &c.params16,
+                            input,
+                            output,
+                            ppl,
+                            lines,
+                            stride,
+                            6,
+                            6,
+                        );
                     }
                 }
-            }
-            if self.input_format == RGB16 && self.output_format == RGB16 {
-                if let Some(l) = self.lut.as_ref() {
-                    if let Some(crate::opt::OptData::MatShaper(p)) = l.opt_data.as_ref() {
+                if let Some(crate::opt::OptData::Curves16(c)) = l.opt_data.as_ref() {
+                    // Fused `unroll3_words`→`Curves16`→`pack3_words` —
+                    // 3 full-width tables indexed straight from registers,
+                    // no `w_in`/`w_out` stack round-trip.
+                    if c.curves.len() == 3 && c.curves.iter().all(|t| t.len() == 0x10000) {
+                        let t0: &[u16; 0x10000] = c.curves[0].as_slice().try_into().unwrap();
+                        let t1: &[u16; 0x10000] = c.curves[1].as_slice().try_into().unwrap();
+                        let t2: &[u16; 0x10000] = c.curves[2].as_slice().try_into().unwrap();
                         let ppl6 = ppl as usize * 6;
                         let mut i_off = 0usize;
                         let mut o_off = 0usize;
@@ -1789,160 +1887,45 @@ impl TransformPlan {
                             let oline = &mut output[o_off..o_off + ppl6];
                             for i in 0..ppl as usize {
                                 let px = i * 6;
-                                let r = p.shaper1[0][(u16::from_le_bytes(
-                                    iline[px..px + 2].try_into().unwrap(),
-                                ) & 0xff)
+                                let r = t0[u16::from_le_bytes(iline[px..px + 2].try_into().unwrap())
                                     as usize];
-                                let g = p.shaper1[1][(u16::from_le_bytes(
+                                let g = t1[u16::from_le_bytes(
                                     iline[px + 2..px + 4].try_into().unwrap(),
-                                ) & 0xff)
-                                    as usize];
-                                let b = p.shaper1[2][(u16::from_le_bytes(
+                                ) as usize];
+                                let b = t2[u16::from_le_bytes(
                                     iline[px + 4..px + 6].try_into().unwrap(),
-                                ) & 0xff)
-                                    as usize];
-                                let l1 = (p.mat[0][0]
-                                    .wrapping_mul(r)
-                                    .wrapping_add(p.mat[0][1].wrapping_mul(g))
-                                    .wrapping_add(p.mat[0][2].wrapping_mul(b))
-                                    .wrapping_add(p.off[0])
-                                    .wrapping_add(0x2000))
-                                    >> 14;
-                                let l2 = (p.mat[1][0]
-                                    .wrapping_mul(r)
-                                    .wrapping_add(p.mat[1][1].wrapping_mul(g))
-                                    .wrapping_add(p.mat[1][2].wrapping_mul(b))
-                                    .wrapping_add(p.off[1])
-                                    .wrapping_add(0x2000))
-                                    >> 14;
-                                let l3 = (p.mat[2][0]
-                                    .wrapping_mul(r)
-                                    .wrapping_add(p.mat[2][1].wrapping_mul(g))
-                                    .wrapping_add(p.mat[2][2].wrapping_mul(b))
-                                    .wrapping_add(p.off[2])
-                                    .wrapping_add(0x2000))
-                                    >> 14;
-                                oline[px..px + 2].copy_from_slice(
-                                    &p.shaper2[l1.clamp(0, 16384) as usize].to_le_bytes(),
-                                );
-                                oline[px + 2..px + 4].copy_from_slice(
-                                    &p.shaper2[16385 + l2.clamp(0, 16384) as usize].to_le_bytes(),
-                                );
-                                oline[px + 4..px + 6].copy_from_slice(
-                                    &p.shaper2[2 * 16385 + l3.clamp(0, 16384) as usize]
-                                        .to_le_bytes(),
-                                );
+                                ) as usize];
+                                let px64 = (r as u64) | ((g as u64) << 16) | ((b as u64) << 32);
+                                oline[px..px + 6].copy_from_slice(&px64.to_le_bytes()[..6]);
                             }
                             i_off += stride.bytes_per_line_in as usize;
                             o_off += stride.bytes_per_line_out as usize;
                         }
                         return;
                     }
-                    if let Some(crate::opt::OptData::ClutOnly(c)) = l.opt_data.as_ref() {
-                        // Fused `unroll3_words`→3-in/3-out tetrahedral→`pack3_words`.
-                        if c.params16.n_outputs == 3
-                            && matches!(
-                                c.params16.interpolation,
-                                crate::intrp::Interpolation::Lerp16(f)
-                                    if std::ptr::fn_addr_eq(
-                                        f,
-                                        crate::intrp::tetrahedral_interp16
-                                            as crate::intrp::InterpFn16,
-                                    )
-                            )
-                        {
-                            #[cfg(target_arch = "x86_64")]
-                            if let Some(token) = crate::intrp::x64v3_cached() {
-                                return clut16_tetra_loop_v3(
-                                    token,
-                                    &c.params16,
-                                    input,
-                                    output,
-                                    ppl,
-                                    lines,
-                                    stride,
-                                    6,
-                                    6,
-                                );
-                            }
-                            return clut16_tetra_loop_scalar(
-                                &c.params16,
-                                input,
-                                output,
-                                ppl,
-                                lines,
-                                stride,
-                                6,
-                                6,
-                            );
-                        }
-                    }
-                    if let Some(crate::opt::OptData::Curves16(c)) = l.opt_data.as_ref() {
-                        // Fused `unroll3_words`→`Curves16`→`pack3_words` —
-                        // 3 full-width tables indexed straight from registers,
-                        // no `w_in`/`w_out` stack round-trip.
-                        if c.curves.len() == 3 && c.curves.iter().all(|t| t.len() == 0x10000) {
-                            let t0: &[u16; 0x10000] = c.curves[0].as_slice().try_into().unwrap();
-                            let t1: &[u16; 0x10000] = c.curves[1].as_slice().try_into().unwrap();
-                            let t2: &[u16; 0x10000] = c.curves[2].as_slice().try_into().unwrap();
-                            let ppl6 = ppl as usize * 6;
-                            let mut i_off = 0usize;
-                            let mut o_off = 0usize;
-                            for _ in 0..lines {
-                                let iline = &input[i_off..i_off + ppl6];
-                                let oline = &mut output[o_off..o_off + ppl6];
-                                for i in 0..ppl as usize {
-                                    let px = i * 6;
-                                    let r = t0[u16::from_le_bytes(
-                                        iline[px..px + 2].try_into().unwrap(),
-                                    ) as usize];
-                                    let g = t1[u16::from_le_bytes(
-                                        iline[px + 2..px + 4].try_into().unwrap(),
-                                    ) as usize];
-                                    let b = t2[u16::from_le_bytes(
-                                        iline[px + 4..px + 6].try_into().unwrap(),
-                                    ) as usize];
-                                    let px64 = (r as u64) | ((g as u64) << 16) | ((b as u64) << 32);
-                                    oline[px..px + 6].copy_from_slice(&px64.to_le_bytes()[..6]);
-                                }
-                                i_off += stride.bytes_per_line_in as usize;
-                                o_off += stride.bytes_per_line_out as usize;
-                            }
-                            return;
-                        }
-                    }
                 }
             }
-            if self.input_format == RGBA16 && self.output_format == RGBA16 {
-                if let Some(l) = self.lut.as_ref() {
-                    if let Some(crate::opt::OptData::ClutOnly(c)) = l.opt_data.as_ref() {
-                        // `unroll3_words_skip1`→tetra3→`pack3_words_and_skip1`
-                        if c.params16.n_outputs == 3
-                            && matches!(
-                                c.params16.interpolation,
-                                crate::intrp::Interpolation::Lerp16(f)
-                                    if std::ptr::fn_addr_eq(
-                                        f,
-                                        crate::intrp::tetrahedral_interp16
-                                            as crate::intrp::InterpFn16,
-                                    )
-                            )
-                        {
-                            #[cfg(target_arch = "x86_64")]
-                            if let Some(token) = crate::intrp::x64v3_cached() {
-                                return clut16_tetra_loop_v3(
-                                    token,
-                                    &c.params16,
-                                    input,
-                                    output,
-                                    ppl,
-                                    lines,
-                                    stride,
-                                    8,
-                                    8,
-                                );
-                            }
-                            return clut16_tetra_loop_scalar(
+            if self.input_format == RGBA16
+                && self.output_format == RGBA16
+                && let Some(l) = self.lut.as_ref()
+            {
+                if let Some(crate::opt::OptData::ClutOnly(c)) = l.opt_data.as_ref() {
+                    // `unroll3_words_skip1`→tetra3→`pack3_words_and_skip1`
+                    if c.params16.n_outputs == 3
+                        && matches!(
+                            c.params16.interpolation,
+                            crate::intrp::Interpolation::Lerp16(f)
+                                if std::ptr::fn_addr_eq(
+                                    f,
+                                    crate::intrp::tetrahedral_interp16
+                                        as crate::intrp::InterpFn16,
+                                )
+                        )
+                    {
+                        #[cfg(target_arch = "x86_64")]
+                        if let Some(token) = crate::intrp::x64v3_cached() {
+                            return clut16_tetra_loop_v3(
+                                token,
                                 &c.params16,
                                 input,
                                 output,
@@ -1953,176 +1936,122 @@ impl TransformPlan {
                                 8,
                             );
                         }
+                        return clut16_tetra_loop_scalar(
+                            &c.params16,
+                            input,
+                            output,
+                            ppl,
+                            lines,
+                            stride,
+                            8,
+                            8,
+                        );
                     }
-                    if let Some(crate::opt::OptData::Curves16(c)) = l.opt_data.as_ref() {
-                        // `unroll3_words_skip1`→Curves16→`pack3_words_and_skip1`
-                        if c.curves.len() == 3 && c.curves.iter().all(|t| t.len() == 0x10000) {
-                            let t0: &[u16; 0x10000] = c.curves[0].as_slice().try_into().unwrap();
-                            let t1: &[u16; 0x10000] = c.curves[1].as_slice().try_into().unwrap();
-                            let t2: &[u16; 0x10000] = c.curves[2].as_slice().try_into().unwrap();
-                            let ppl8 = ppl as usize * 8;
-                            let mut i_off = 0usize;
-                            let mut o_off = 0usize;
-                            for _ in 0..lines {
-                                let iline = &input[i_off..i_off + ppl8];
-                                let oline = &mut output[o_off..o_off + ppl8];
-                                for i in 0..ppl as usize {
-                                    let px = i * 8;
-                                    let r = t0[u16::from_le_bytes(
-                                        iline[px..px + 2].try_into().unwrap(),
-                                    ) as usize];
-                                    let g = t1[u16::from_le_bytes(
-                                        iline[px + 2..px + 4].try_into().unwrap(),
-                                    ) as usize];
-                                    let b = t2[u16::from_le_bytes(
-                                        iline[px + 4..px + 6].try_into().unwrap(),
-                                    ) as usize];
-                                    let px64 = (r as u64) | ((g as u64) << 16) | ((b as u64) << 32);
-                                    oline[px..px + 6].copy_from_slice(&px64.to_le_bytes()[..6]);
-                                }
-                                i_off += stride.bytes_per_line_in as usize;
-                                o_off += stride.bytes_per_line_out as usize;
+                }
+                if let Some(crate::opt::OptData::Curves16(c)) = l.opt_data.as_ref() {
+                    // `unroll3_words_skip1`→Curves16→`pack3_words_and_skip1`
+                    if c.curves.len() == 3 && c.curves.iter().all(|t| t.len() == 0x10000) {
+                        let t0: &[u16; 0x10000] = c.curves[0].as_slice().try_into().unwrap();
+                        let t1: &[u16; 0x10000] = c.curves[1].as_slice().try_into().unwrap();
+                        let t2: &[u16; 0x10000] = c.curves[2].as_slice().try_into().unwrap();
+                        let ppl8 = ppl as usize * 8;
+                        let mut i_off = 0usize;
+                        let mut o_off = 0usize;
+                        for _ in 0..lines {
+                            let iline = &input[i_off..i_off + ppl8];
+                            let oline = &mut output[o_off..o_off + ppl8];
+                            for i in 0..ppl as usize {
+                                let px = i * 8;
+                                let r = t0[u16::from_le_bytes(iline[px..px + 2].try_into().unwrap())
+                                    as usize];
+                                let g = t1[u16::from_le_bytes(
+                                    iline[px + 2..px + 4].try_into().unwrap(),
+                                ) as usize];
+                                let b = t2[u16::from_le_bytes(
+                                    iline[px + 4..px + 6].try_into().unwrap(),
+                                ) as usize];
+                                let px64 = (r as u64) | ((g as u64) << 16) | ((b as u64) << 32);
+                                oline[px..px + 6].copy_from_slice(&px64.to_le_bytes()[..6]);
                             }
-                            return;
+                            i_off += stride.bytes_per_line_in as usize;
+                            o_off += stride.bytes_per_line_out as usize;
                         }
+                        return;
                     }
                 }
             }
-            if self.input_format == RGB8 && self.output_format == RGB8 {
-                if let Some(l) = self.lut.as_ref() {
-                    if let Some(crate::opt::OptData::Curves16(c)) = l.opt_data.as_ref() {
-                        // `unroll3_bytes`→Curves8 (256-pt)→`pack3_bytes`
-                        if c.curves.len() == 3 && c.curves.iter().all(|t| t.len() == 256) {
-                            let t0: &[u16; 256] = c.curves[0].as_slice().try_into().unwrap();
-                            let t1: &[u16; 256] = c.curves[1].as_slice().try_into().unwrap();
-                            let t2: &[u16; 256] = c.curves[2].as_slice().try_into().unwrap();
-                            let ppl3 = ppl as usize * 3;
-                            let mut i_off = 0usize;
-                            let mut o_off = 0usize;
-                            for _ in 0..lines {
-                                let iline = &input[i_off..i_off + ppl3];
-                                let oline = &mut output[o_off..o_off + ppl3];
-                                for i in 0..ppl as usize {
-                                    let px = i * 3;
-                                    oline[px] = crate::pack::f16to8(t0[iline[px] as usize]);
-                                    oline[px + 1] = crate::pack::f16to8(t1[iline[px + 1] as usize]);
-                                    oline[px + 2] = crate::pack::f16to8(t2[iline[px + 2] as usize]);
-                                }
-                                i_off += stride.bytes_per_line_in as usize;
-                                o_off += stride.bytes_per_line_out as usize;
-                            }
-                            return;
+            if self.input_format == RGB8
+                && self.output_format == RGB8
+                && let Some(l) = self.lut.as_ref()
+                && let Some(crate::opt::OptData::Curves16(c)) = l.opt_data.as_ref()
+            {
+                // `unroll3_bytes`→Curves8 (256-pt)→`pack3_bytes`
+                if c.curves.len() == 3 && c.curves.iter().all(|t| t.len() == 256) {
+                    let t0: &[u16; 256] = c.curves[0].as_slice().try_into().unwrap();
+                    let t1: &[u16; 256] = c.curves[1].as_slice().try_into().unwrap();
+                    let t2: &[u16; 256] = c.curves[2].as_slice().try_into().unwrap();
+                    let ppl3 = ppl as usize * 3;
+                    let mut i_off = 0usize;
+                    let mut o_off = 0usize;
+                    for _ in 0..lines {
+                        let iline = &input[i_off..i_off + ppl3];
+                        let oline = &mut output[o_off..o_off + ppl3];
+                        for i in 0..ppl as usize {
+                            let px = i * 3;
+                            oline[px] = crate::pack::f16to8(t0[iline[px] as usize]);
+                            oline[px + 1] = crate::pack::f16to8(t1[iline[px + 1] as usize]);
+                            oline[px + 2] = crate::pack::f16to8(t2[iline[px + 2] as usize]);
                         }
+                        i_off += stride.bytes_per_line_in as usize;
+                        o_off += stride.bytes_per_line_out as usize;
                     }
+                    return;
                 }
             }
             const GRAY8: u32 = 3 << 16 | 1 << 3 | 1;
             const GRAY16: u32 = 3 << 16 | 1 << 3 | 2;
             // Fused `unroll1_byte`→eval→`pack1_byte`…N bytes — 8-bit
             // variants of the 1-input gray shapes.
-            if self.input_format == GRAY8 {
-                if let Some(l) = self.lut.as_ref() {
-                    let of = self.output_format;
-                    let plain8 = crate::pack::t_bytes(of) == 1
-                        && crate::pack::t_colorspace(of) != crate::types::PT_LABV2
-                        && crate::pack::t_extra(of) == 0
-                        && crate::pack::t_doswap(of) == 0
-                        && crate::pack::t_flavor(of) == 0
-                        && crate::pack::t_swapfirst(of) == 0
-                        && crate::pack::t_endian16(of) == 0
-                        && crate::pack::t_premul(of) == 0
-                        && crate::pack::t_planar(of) == 0;
-                    if plain8 {
-                        if let Some(crate::opt::OptData::Curves16(c)) = l.opt_data.as_ref() {
-                            // 256-pt tables, eval index = input byte.
-                            if crate::pack::t_channels(of) as usize == c.curves.len()
-                                && c.curves.iter().all(|t| t.len() == 256)
-                            {
-                                let n_out = c.curves.len();
-                                let pplo = ppl as usize * n_out;
-                                let mut i_off = 0usize;
-                                let mut o_off = 0usize;
-                                for _ in 0..lines {
-                                    let iline = &input[i_off..i_off + ppl as usize];
-                                    let oline = &mut output[o_off..o_off + pplo];
-                                    for i in 0..ppl as usize {
-                                        let v = iline[i] as usize;
-                                        let po = i * n_out;
-                                        for (cch, t) in c.curves.iter().enumerate() {
-                                            oline[po + cch] = crate::pack::f16to8(t[v]);
-                                        }
+            if self.input_format == GRAY8
+                && let Some(l) = self.lut.as_ref()
+            {
+                let of = self.output_format;
+                let plain8 = crate::pack::t_bytes(of) == 1
+                    && crate::pack::t_colorspace(of) != crate::types::PT_LABV2
+                    && crate::pack::t_extra(of) == 0
+                    && crate::pack::t_doswap(of) == 0
+                    && crate::pack::t_flavor(of) == 0
+                    && crate::pack::t_swapfirst(of) == 0
+                    && crate::pack::t_endian16(of) == 0
+                    && crate::pack::t_premul(of) == 0
+                    && crate::pack::t_planar(of) == 0;
+                if plain8 {
+                    if let Some(crate::opt::OptData::Curves16(c)) = l.opt_data.as_ref() {
+                        // 256-pt tables, eval index = input byte.
+                        if crate::pack::t_channels(of) as usize == c.curves.len()
+                            && c.curves.iter().all(|t| t.len() == 256)
+                        {
+                            let n_out = c.curves.len();
+                            let pplo = ppl as usize * n_out;
+                            let mut i_off = 0usize;
+                            let mut o_off = 0usize;
+                            for _ in 0..lines {
+                                let iline = &input[i_off..i_off + ppl as usize];
+                                let oline = &mut output[o_off..o_off + pplo];
+                                for i in 0..ppl as usize {
+                                    let v = iline[i] as usize;
+                                    let po = i * n_out;
+                                    for (cch, t) in c.curves.iter().enumerate() {
+                                        oline[po + cch] = crate::pack::f16to8(t[v]);
                                     }
-                                    i_off += stride.bytes_per_line_in as usize;
-                                    o_off += stride.bytes_per_line_out as usize;
                                 }
-                                return;
+                                i_off += stride.bytes_per_line_in as usize;
+                                o_off += stride.bytes_per_line_out as usize;
                             }
-                        }
-                        if let Some(crate::opt::OptData::ClutOnly(c)) = l.opt_data.as_ref() {
-                            let n_out = c.params16.n_outputs as usize;
-                            let interp1d = match c.params16.interpolation {
-                                crate::intrp::Interpolation::Lerp16(f)
-                                    if std::ptr::fn_addr_eq(
-                                        f,
-                                        crate::intrp::eval1_input as crate::intrp::InterpFn16,
-                                    ) =>
-                                {
-                                    Some(crate::intrp::eval1_input as crate::intrp::InterpFn16)
-                                }
-                                crate::intrp::Interpolation::Lerp16(f)
-                                    if std::ptr::fn_addr_eq(
-                                        f,
-                                        crate::intrp::lin_lerp_1d as crate::intrp::InterpFn16,
-                                    ) =>
-                                {
-                                    Some(crate::intrp::lin_lerp_1d as crate::intrp::InterpFn16)
-                                }
-                                _ => None,
-                            };
-                            if let Some(eval1d) = interp1d.filter(|_| {
-                                (1..=4).contains(&n_out)
-                                    && crate::pack::t_channels(of) == n_out as u32
-                            }) {
-                                let p = &c.params16;
-                                let pplo = ppl as usize * n_out;
-                                let mut i_off = 0usize;
-                                let mut o_off = 0usize;
-                                for _ in 0..lines {
-                                    let iline = &input[i_off..i_off + ppl as usize];
-                                    let oline = &mut output[o_off..o_off + pplo];
-                                    let mut w_out = [0u16; 4];
-                                    for i in 0..ppl as usize {
-                                        let v = crate::pack::f8to16(iline[i]);
-                                        eval1d(&[v], &mut w_out, p);
-                                        let po = i * n_out;
-                                        for cch in 0..n_out {
-                                            oline[po + cch] = crate::pack::f16to8(w_out[cch]);
-                                        }
-                                    }
-                                    i_off += stride.bytes_per_line_in as usize;
-                                    o_off += stride.bytes_per_line_out as usize;
-                                }
-                                return;
-                            }
+                            return;
                         }
                     }
-                }
-            }
-            // Fused `unroll1_word`→`eval1_input`→N-word pack — resampled
-            // 1-input CLUTs (gray→gray, gray→Lab, gray→RGB).
-            if self.input_format == GRAY16 {
-                if let Some(l) = self.lut.as_ref() {
                     if let Some(crate::opt::OptData::ClutOnly(c)) = l.opt_data.as_ref() {
-                        let of = self.output_format;
-                        let plain16 = crate::pack::t_bytes(of) == 2
-                            && crate::pack::t_colorspace(of) != crate::types::PT_LABV2
-                            && crate::pack::t_extra(of) == 0
-                            && crate::pack::t_doswap(of) == 0
-                            && crate::pack::t_flavor(of) == 0
-                            && crate::pack::t_swapfirst(of) == 0
-                            && crate::pack::t_endian16(of) == 0
-                            && crate::pack::t_premul(of) == 0
-                            && crate::pack::t_planar(of) == 0;
                         let n_out = c.params16.n_outputs as usize;
                         let interp1d = match c.params16.interpolation {
                             crate::intrp::Interpolation::Lerp16(f)
@@ -2144,29 +2073,22 @@ impl TransformPlan {
                             _ => None,
                         };
                         if let Some(eval1d) = interp1d.filter(|_| {
-                            plain16
-                                && (1..=4).contains(&n_out)
-                                && crate::pack::t_channels(of) == n_out as u32
+                            (1..=4).contains(&n_out) && crate::pack::t_channels(of) == n_out as u32
                         }) {
                             let p = &c.params16;
-                            let obpp = n_out * 2;
-                            let ppl2 = ppl as usize * 2;
-                            let pplo = ppl as usize * obpp;
+                            let pplo = ppl as usize * n_out;
                             let mut i_off = 0usize;
                             let mut o_off = 0usize;
                             for _ in 0..lines {
-                                let iline = &input[i_off..i_off + ppl2];
+                                let iline = &input[i_off..i_off + ppl as usize];
                                 let oline = &mut output[o_off..o_off + pplo];
                                 let mut w_out = [0u16; 4];
                                 for i in 0..ppl as usize {
-                                    let px = i * 2;
-                                    let v =
-                                        u16::from_le_bytes(iline[px..px + 2].try_into().unwrap());
+                                    let v = crate::pack::f8to16(iline[i]);
                                     eval1d(&[v], &mut w_out, p);
-                                    let po = i * obpp;
+                                    let po = i * n_out;
                                     for cch in 0..n_out {
-                                        oline[po + cch * 2..po + cch * 2 + 2]
-                                            .copy_from_slice(&w_out[cch].to_le_bytes());
+                                        oline[po + cch] = crate::pack::f16to8(w_out[cch]);
                                     }
                                 }
                                 i_off += stride.bytes_per_line_in as usize;
@@ -2177,31 +2099,97 @@ impl TransformPlan {
                     }
                 }
             }
-            if self.input_format == GRAY16 && self.output_format == GRAY16 {
-                if let Some(l) = self.lut.as_ref() {
-                    if let Some(crate::opt::OptData::Curves16(c)) = l.opt_data.as_ref() {
-                        // Fused `unroll1_word`→1-curve `Curves16`→`pack1_word`.
-                        if c.curves.first().map(|t| t.len()) == Some(0x10000) {
-                            let t: &[u16; 0x10000] = c.curves[0].as_slice().try_into().unwrap();
-                            let ppl2 = ppl as usize * 2;
-                            let mut i_off = 0usize;
-                            let mut o_off = 0usize;
-                            for _ in 0..lines {
-                                let iline = &input[i_off..i_off + ppl2];
-                                let oline = &mut output[o_off..o_off + ppl2];
-                                for i in 0..ppl as usize {
-                                    let px = i * 2;
-                                    let v =
-                                        t[u16::from_le_bytes(iline[px..px + 2].try_into().unwrap())
-                                            as usize];
-                                    oline[px..px + 2].copy_from_slice(&v.to_le_bytes());
-                                }
-                                i_off += stride.bytes_per_line_in as usize;
-                                o_off += stride.bytes_per_line_out as usize;
-                            }
-                            return;
-                        }
+            // Fused `unroll1_word`→`eval1_input`→N-word pack — resampled
+            // 1-input CLUTs (gray→gray, gray→Lab, gray→RGB).
+            if self.input_format == GRAY16
+                && let Some(l) = self.lut.as_ref()
+                && let Some(crate::opt::OptData::ClutOnly(c)) = l.opt_data.as_ref()
+            {
+                let of = self.output_format;
+                let plain16 = crate::pack::t_bytes(of) == 2
+                    && crate::pack::t_colorspace(of) != crate::types::PT_LABV2
+                    && crate::pack::t_extra(of) == 0
+                    && crate::pack::t_doswap(of) == 0
+                    && crate::pack::t_flavor(of) == 0
+                    && crate::pack::t_swapfirst(of) == 0
+                    && crate::pack::t_endian16(of) == 0
+                    && crate::pack::t_premul(of) == 0
+                    && crate::pack::t_planar(of) == 0;
+                let n_out = c.params16.n_outputs as usize;
+                let interp1d = match c.params16.interpolation {
+                    crate::intrp::Interpolation::Lerp16(f)
+                        if std::ptr::fn_addr_eq(
+                            f,
+                            crate::intrp::eval1_input as crate::intrp::InterpFn16,
+                        ) =>
+                    {
+                        Some(crate::intrp::eval1_input as crate::intrp::InterpFn16)
                     }
+                    crate::intrp::Interpolation::Lerp16(f)
+                        if std::ptr::fn_addr_eq(
+                            f,
+                            crate::intrp::lin_lerp_1d as crate::intrp::InterpFn16,
+                        ) =>
+                    {
+                        Some(crate::intrp::lin_lerp_1d as crate::intrp::InterpFn16)
+                    }
+                    _ => None,
+                };
+                if let Some(eval1d) = interp1d.filter(|_| {
+                    plain16
+                        && (1..=4).contains(&n_out)
+                        && crate::pack::t_channels(of) == n_out as u32
+                }) {
+                    let p = &c.params16;
+                    let obpp = n_out * 2;
+                    let ppl2 = ppl as usize * 2;
+                    let pplo = ppl as usize * obpp;
+                    let mut i_off = 0usize;
+                    let mut o_off = 0usize;
+                    for _ in 0..lines {
+                        let iline = &input[i_off..i_off + ppl2];
+                        let oline = &mut output[o_off..o_off + pplo];
+                        let mut w_out = [0u16; 4];
+                        for i in 0..ppl as usize {
+                            let px = i * 2;
+                            let v = u16::from_le_bytes(iline[px..px + 2].try_into().unwrap());
+                            eval1d(&[v], &mut w_out, p);
+                            let po = i * obpp;
+                            for cch in 0..n_out {
+                                oline[po + cch * 2..po + cch * 2 + 2]
+                                    .copy_from_slice(&w_out[cch].to_le_bytes());
+                            }
+                        }
+                        i_off += stride.bytes_per_line_in as usize;
+                        o_off += stride.bytes_per_line_out as usize;
+                    }
+                    return;
+                }
+            }
+            if self.input_format == GRAY16
+                && self.output_format == GRAY16
+                && let Some(l) = self.lut.as_ref()
+                && let Some(crate::opt::OptData::Curves16(c)) = l.opt_data.as_ref()
+            {
+                // Fused `unroll1_word`→1-curve `Curves16`→`pack1_word`.
+                if c.curves.first().map(|t| t.len()) == Some(0x10000) {
+                    let t: &[u16; 0x10000] = c.curves[0].as_slice().try_into().unwrap();
+                    let ppl2 = ppl as usize * 2;
+                    let mut i_off = 0usize;
+                    let mut o_off = 0usize;
+                    for _ in 0..lines {
+                        let iline = &input[i_off..i_off + ppl2];
+                        let oline = &mut output[o_off..o_off + ppl2];
+                        for i in 0..ppl as usize {
+                            let px = i * 2;
+                            let v = t[u16::from_le_bytes(iline[px..px + 2].try_into().unwrap())
+                                as usize];
+                            oline[px..px + 2].copy_from_slice(&v.to_le_bytes());
+                        }
+                        i_off += stride.bytes_per_line_in as usize;
+                        o_off += stride.bytes_per_line_out as usize;
+                    }
+                    return;
                 }
             }
         }
@@ -2226,138 +2214,127 @@ impl TransformPlan {
             } else {
                 0
             };
-            if ipx != 0 && opx != 0 {
-                if let Some(l) = self.lut.as_ref() {
-                    if let Some(crate::opt::OptData::Curves16(c)) = l.opt_data.as_ref() {
-                        if c.curves.len() == 3 && c.curves.iter().all(|t| t.len() == 0x10000) {
-                            let t0: &[u16; 0x10000] = c.curves[0].as_slice().try_into().unwrap();
-                            let t1: &[u16; 0x10000] = c.curves[1].as_slice().try_into().unwrap();
-                            let t2: &[u16; 0x10000] = c.curves[2].as_slice().try_into().unwrap();
-                            let ppli = ppl as usize * ipx;
-                            let pplo = ppl as usize * opx;
-                            let mut cv = scratch.cache_in[0] as u64
-                                | (scratch.cache_in[1] as u64) << 16
-                                | (scratch.cache_in[2] as u64) << 32;
-                            let mut co = scratch.cache_out[0] as u64
-                                | (scratch.cache_out[1] as u64) << 16
-                                | (scratch.cache_out[2] as u64) << 32;
-                            let mut i_off = 0usize;
-                            let mut o_off = 0usize;
-                            for _ in 0..lines {
-                                let iline = &input[i_off..i_off + ppli];
-                                let oline = &mut output[o_off..o_off + pplo];
-                                for i in 0..ppl as usize {
-                                    let px = i * ipx;
-                                    let v64 =
-                                        (u16::from_le_bytes(iline[px..px + 2].try_into().unwrap())
-                                            as u64)
-                                            | ((u16::from_le_bytes(
-                                                iline[px + 2..px + 4].try_into().unwrap(),
-                                            )
-                                                as u64)
-                                                << 16)
-                                            | ((u16::from_le_bytes(
-                                                iline[px + 4..px + 6].try_into().unwrap(),
-                                            )
-                                                as u64)
-                                                << 32);
-                                    let px64 = if v64 == cv {
-                                        co
-                                    } else {
-                                        let o64 = (t0[v64 as u16 as usize] as u64)
-                                            | ((t1[(v64 >> 16) as u16 as usize] as u64) << 16)
-                                            | ((t2[(v64 >> 32) as u16 as usize] as u64) << 32);
-                                        cv = v64;
-                                        co = o64;
-                                        o64
-                                    };
-                                    let po = i * opx;
-                                    oline[po..po + 6].copy_from_slice(&px64.to_le_bytes()[..6]);
-                                }
-                                i_off += stride.bytes_per_line_in as usize;
-                                o_off += stride.bytes_per_line_out as usize;
-                            }
-                            return;
+            if ipx != 0
+                && opx != 0
+                && let Some(l) = self.lut.as_ref()
+            {
+                if let Some(crate::opt::OptData::Curves16(c)) = l.opt_data.as_ref()
+                    && c.curves.len() == 3
+                    && c.curves.iter().all(|t| t.len() == 0x10000)
+                {
+                    let t0: &[u16; 0x10000] = c.curves[0].as_slice().try_into().unwrap();
+                    let t1: &[u16; 0x10000] = c.curves[1].as_slice().try_into().unwrap();
+                    let t2: &[u16; 0x10000] = c.curves[2].as_slice().try_into().unwrap();
+                    let ppli = ppl as usize * ipx;
+                    let pplo = ppl as usize * opx;
+                    let mut cv = scratch.cache_in[0] as u64
+                        | (scratch.cache_in[1] as u64) << 16
+                        | (scratch.cache_in[2] as u64) << 32;
+                    let mut co = scratch.cache_out[0] as u64
+                        | (scratch.cache_out[1] as u64) << 16
+                        | (scratch.cache_out[2] as u64) << 32;
+                    let mut i_off = 0usize;
+                    let mut o_off = 0usize;
+                    for _ in 0..lines {
+                        let iline = &input[i_off..i_off + ppli];
+                        let oline = &mut output[o_off..o_off + pplo];
+                        for i in 0..ppl as usize {
+                            let px = i * ipx;
+                            let v64 = (u16::from_le_bytes(iline[px..px + 2].try_into().unwrap())
+                                as u64)
+                                | ((u16::from_le_bytes(iline[px + 2..px + 4].try_into().unwrap())
+                                    as u64)
+                                    << 16)
+                                | ((u16::from_le_bytes(iline[px + 4..px + 6].try_into().unwrap())
+                                    as u64)
+                                    << 32);
+                            let px64 = if v64 == cv {
+                                co
+                            } else {
+                                let o64 = (t0[v64 as u16 as usize] as u64)
+                                    | ((t1[(v64 >> 16) as u16 as usize] as u64) << 16)
+                                    | ((t2[(v64 >> 32) as u16 as usize] as u64) << 32);
+                                cv = v64;
+                                co = o64;
+                                o64
+                            };
+                            let po = i * opx;
+                            oline[po..po + 6].copy_from_slice(&px64.to_le_bytes()[..6]);
                         }
+                        i_off += stride.bytes_per_line_in as usize;
+                        o_off += stride.bytes_per_line_out as usize;
                     }
-                    if let Some(crate::opt::OptData::ClutOnly(c)) = l.opt_data.as_ref() {
-                        if c.params16.n_outputs == 3
-                            && matches!(
-                                c.params16.interpolation,
-                                crate::intrp::Interpolation::Lerp16(f)
-                                    if std::ptr::fn_addr_eq(
-                                        f,
-                                        crate::intrp::tetrahedral_interp16
-                                            as crate::intrp::InterpFn16,
-                                    )
+                    return;
+                }
+                if let Some(crate::opt::OptData::ClutOnly(c)) = l.opt_data.as_ref()
+                    && c.params16.n_outputs == 3
+                    && matches!(
+                        c.params16.interpolation,
+                        crate::intrp::Interpolation::Lerp16(f)
+                            if std::ptr::fn_addr_eq(
+                                f,
+                                crate::intrp::tetrahedral_interp16
+                                    as crate::intrp::InterpFn16,
                             )
-                        {
-                            #[cfg(target_arch = "x86_64")]
-                            if let Some(token) = crate::intrp::x64v3_cached() {
-                                return clut16_tetra_cached_v3(
-                                    token,
-                                    &c.params16,
-                                    input,
-                                    output,
-                                    ppl,
-                                    lines,
-                                    stride,
-                                    ipx,
-                                    opx,
-                                    &scratch.cache_in,
-                                    &scratch.cache_out,
-                                );
-                            }
-                            let p = &c.params16;
-                            let ppli = ppl as usize * ipx;
-                            let pplo = ppl as usize * opx;
-                            let mut cv = scratch.cache_in[0] as u64
-                                | (scratch.cache_in[1] as u64) << 16
-                                | (scratch.cache_in[2] as u64) << 32;
-                            let mut co = scratch.cache_out[0] as u64
-                                | (scratch.cache_out[1] as u64) << 16
-                                | (scratch.cache_out[2] as u64) << 32;
-                            let mut i_off = 0usize;
-                            let mut o_off = 0usize;
-                            for _ in 0..lines {
-                                let iline = &input[i_off..i_off + ppli];
-                                let oline = &mut output[o_off..o_off + pplo];
-                                for i in 0..ppl as usize {
-                                    let px = i * ipx;
-                                    let v64 =
-                                        (u16::from_le_bytes(iline[px..px + 2].try_into().unwrap())
-                                            as u64)
-                                            | ((u16::from_le_bytes(
-                                                iline[px + 2..px + 4].try_into().unwrap(),
-                                            )
-                                                as u64)
-                                                << 16)
-                                            | ((u16::from_le_bytes(
-                                                iline[px + 4..px + 6].try_into().unwrap(),
-                                            )
-                                                as u64)
-                                                << 32);
-                                    let px64 = if v64 == cv {
-                                        co
-                                    } else {
-                                        let vin =
-                                            [v64 as u16, (v64 >> 16) as u16, (v64 >> 32) as u16];
-                                        let [r, g, b] = crate::intrp::tetra3_interp16(vin, p);
-                                        let o64 =
-                                            (r as u64) | ((g as u64) << 16) | ((b as u64) << 32);
-                                        cv = v64;
-                                        co = o64;
-                                        o64
-                                    };
-                                    let po = i * opx;
-                                    oline[po..po + 6].copy_from_slice(&px64.to_le_bytes()[..6]);
-                                }
-                                i_off += stride.bytes_per_line_in as usize;
-                                o_off += stride.bytes_per_line_out as usize;
-                            }
-                            return;
-                        }
+                    )
+                {
+                    #[cfg(target_arch = "x86_64")]
+                    if let Some(token) = crate::intrp::x64v3_cached() {
+                        return clut16_tetra_cached_v3(
+                            token,
+                            &c.params16,
+                            input,
+                            output,
+                            ppl,
+                            lines,
+                            stride,
+                            ipx,
+                            opx,
+                            &scratch.cache_in,
+                            &scratch.cache_out,
+                        );
                     }
+                    let p = &c.params16;
+                    let ppli = ppl as usize * ipx;
+                    let pplo = ppl as usize * opx;
+                    let mut cv = scratch.cache_in[0] as u64
+                        | (scratch.cache_in[1] as u64) << 16
+                        | (scratch.cache_in[2] as u64) << 32;
+                    let mut co = scratch.cache_out[0] as u64
+                        | (scratch.cache_out[1] as u64) << 16
+                        | (scratch.cache_out[2] as u64) << 32;
+                    let mut i_off = 0usize;
+                    let mut o_off = 0usize;
+                    for _ in 0..lines {
+                        let iline = &input[i_off..i_off + ppli];
+                        let oline = &mut output[o_off..o_off + pplo];
+                        for i in 0..ppl as usize {
+                            let px = i * ipx;
+                            let v64 = (u16::from_le_bytes(iline[px..px + 2].try_into().unwrap())
+                                as u64)
+                                | ((u16::from_le_bytes(iline[px + 2..px + 4].try_into().unwrap())
+                                    as u64)
+                                    << 16)
+                                | ((u16::from_le_bytes(iline[px + 4..px + 6].try_into().unwrap())
+                                    as u64)
+                                    << 32);
+                            let px64 = if v64 == cv {
+                                co
+                            } else {
+                                let vin = [v64 as u16, (v64 >> 16) as u16, (v64 >> 32) as u16];
+                                let [r, g, b] = crate::intrp::tetra3_interp16(vin, p);
+                                let o64 = (r as u64) | ((g as u64) << 16) | ((b as u64) << 32);
+                                cv = v64;
+                                co = o64;
+                                o64
+                            };
+                            let po = i * opx;
+                            oline[po..po + 6].copy_from_slice(&px64.to_le_bytes()[..6]);
+                        }
+                        i_off += stride.bytes_per_line_in as usize;
+                        o_off += stride.bytes_per_line_out as usize;
+                    }
+                    return;
                 }
             }
         }
@@ -2370,72 +2347,21 @@ impl TransformPlan {
             Fmt::F16 { unroll, pack } => (unroll, pack),
             _ => return,
         };
-        if !gamut {
-            if let Some(l) = self.lut.as_ref() {
-                if let Some(od) = l.opt_data.as_ref() {
-                    let ci = &mut scratch.cache_in;
-                    let co = &mut scratch.cache_out;
-                    match od {
-                        crate::opt::OptData::ClutOnly(c) => {
-                            use crate::intrp::{self as ip, InterpFn16};
-                            let f = match c.params16.interpolation {
-                                ip::Interpolation::Lerp16(f) => f,
-                                _ => unreachable!("clut16 on float params"),
-                            };
-                            macro_rules! run {
-                                ($k:expr) => {
-                                    return xform16_run(
-                                        unroll,
-                                        pack,
-                                        &info,
-                                        input,
-                                        output,
-                                        ppl,
-                                        lines,
-                                        stride,
-                                        cache,
-                                        ci,
-                                        co,
-                                        |i, o| $k(i, o, &c.params16),
-                                    )
-                                };
-                            }
-                            // Concrete-kernel dispatch — the fn ptr resolves
-                            // once so the per-pixel call inlines fully.
-                            if std::ptr::fn_addr_eq(f, ip::eval4_inputs as InterpFn16) {
-                                run!(ip::eval4_inputs)
-                            } else if std::ptr::fn_addr_eq(
-                                f,
-                                ip::tetrahedral_interp16 as InterpFn16,
-                            ) {
-                                run!(ip::tetrahedral_interp16)
-                            } else if std::ptr::fn_addr_eq(f, ip::trilinear_interp16 as InterpFn16)
-                            {
-                                run!(ip::trilinear_interp16)
-                            } else if std::ptr::fn_addr_eq(f, ip::bilinear_interp16 as InterpFn16) {
-                                run!(ip::bilinear_interp16)
-                            } else if std::ptr::fn_addr_eq(f, ip::lin_lerp_1d as InterpFn16) {
-                                run!(ip::lin_lerp_1d)
-                            } else if std::ptr::fn_addr_eq(f, ip::eval1_input as InterpFn16) {
-                                run!(ip::eval1_input)
-                            } else {
-                                return xform16_run(
-                                    unroll,
-                                    pack,
-                                    &info,
-                                    input,
-                                    output,
-                                    ppl,
-                                    lines,
-                                    stride,
-                                    cache,
-                                    ci,
-                                    co,
-                                    |i, o| f(i, o, &c.params16),
-                                );
-                            }
-                        }
-                        crate::opt::OptData::MatShaper(_) => {
+        if !gamut
+            && let Some(l) = self.lut.as_ref()
+            && let Some(od) = l.opt_data.as_ref()
+        {
+            let ci = &mut scratch.cache_in;
+            let co = &mut scratch.cache_out;
+            match od {
+                crate::opt::OptData::ClutOnly(c) => {
+                    use crate::intrp::{self as ip, InterpFn16};
+                    let f = match c.params16.interpolation {
+                        ip::Interpolation::Lerp16(f) => f,
+                        _ => unreachable!("clut16 on float params"),
+                    };
+                    macro_rules! run {
+                        ($k:expr) => {
                             return xform16_run(
                                 unroll,
                                 pack,
@@ -2448,84 +2374,130 @@ impl TransformPlan {
                                 cache,
                                 ci,
                                 co,
-                                |i, o| {
-                                    crate::opt::mat_shaper_eval16(i, o, od);
-                                },
-                            );
-                        }
-                        crate::opt::OptData::Curves16(_) => {
-                            return xform16_run(
-                                unroll,
-                                pack,
-                                &info,
-                                input,
-                                output,
-                                ppl,
-                                lines,
-                                stride,
-                                cache,
-                                ci,
-                                co,
-                                |i, o| {
-                                    crate::opt::fast_eval_curves16(i, o, od);
-                                },
-                            );
-                        }
-                        crate::opt::OptData::Prelin16(_) => {
-                            return xform16_run(
-                                unroll,
-                                pack,
-                                &info,
-                                input,
-                                output,
-                                ppl,
-                                lines,
-                                stride,
-                                cache,
-                                ci,
-                                co,
-                                |i, o| {
-                                    crate::opt::prelin_eval16(i, o, od);
-                                },
-                            );
-                        }
-                        crate::opt::OptData::Prelin8(_) => {
-                            return xform16_run(
-                                unroll,
-                                pack,
-                                &info,
-                                input,
-                                output,
-                                ppl,
-                                lines,
-                                stride,
-                                cache,
-                                ci,
-                                co,
-                                |i, o| {
-                                    crate::opt::prelin_eval8(i, o, od);
-                                },
-                            );
-                        }
-                        crate::opt::OptData::Identity => {
-                            return xform16_run(
-                                unroll,
-                                pack,
-                                &info,
-                                input,
-                                output,
-                                ppl,
-                                lines,
-                                stride,
-                                cache,
-                                ci,
-                                co,
-                                |i, o| {
-                                    crate::opt::fast_identity16(i, o, od);
-                                },
-                            );
-                        }
+                                |i, o| $k(i, o, &c.params16),
+                            )
+                        };
                     }
+                    // Concrete-kernel dispatch — the fn ptr resolves
+                    // once so the per-pixel call inlines fully.
+                    if std::ptr::fn_addr_eq(f, ip::eval4_inputs as InterpFn16) {
+                        run!(ip::eval4_inputs)
+                    } else if std::ptr::fn_addr_eq(f, ip::tetrahedral_interp16 as InterpFn16) {
+                        run!(ip::tetrahedral_interp16)
+                    } else if std::ptr::fn_addr_eq(f, ip::trilinear_interp16 as InterpFn16) {
+                        run!(ip::trilinear_interp16)
+                    } else if std::ptr::fn_addr_eq(f, ip::bilinear_interp16 as InterpFn16) {
+                        run!(ip::bilinear_interp16)
+                    } else if std::ptr::fn_addr_eq(f, ip::lin_lerp_1d as InterpFn16) {
+                        run!(ip::lin_lerp_1d)
+                    } else if std::ptr::fn_addr_eq(f, ip::eval1_input as InterpFn16) {
+                        run!(ip::eval1_input)
+                    } else {
+                        return xform16_run(
+                            unroll,
+                            pack,
+                            &info,
+                            input,
+                            output,
+                            ppl,
+                            lines,
+                            stride,
+                            cache,
+                            ci,
+                            co,
+                            |i, o| f(i, o, &c.params16),
+                        );
+                    }
+                }
+                crate::opt::OptData::MatShaper(_) => {
+                    return xform16_run(
+                        unroll,
+                        pack,
+                        &info,
+                        input,
+                        output,
+                        ppl,
+                        lines,
+                        stride,
+                        cache,
+                        ci,
+                        co,
+                        |i, o| {
+                            crate::opt::mat_shaper_eval16(i, o, od);
+                        },
+                    );
+                }
+                crate::opt::OptData::Curves16(_) => {
+                    return xform16_run(
+                        unroll,
+                        pack,
+                        &info,
+                        input,
+                        output,
+                        ppl,
+                        lines,
+                        stride,
+                        cache,
+                        ci,
+                        co,
+                        |i, o| {
+                            crate::opt::fast_eval_curves16(i, o, od);
+                        },
+                    );
+                }
+                crate::opt::OptData::Prelin16(_) => {
+                    return xform16_run(
+                        unroll,
+                        pack,
+                        &info,
+                        input,
+                        output,
+                        ppl,
+                        lines,
+                        stride,
+                        cache,
+                        ci,
+                        co,
+                        |i, o| {
+                            crate::opt::prelin_eval16(i, o, od);
+                        },
+                    );
+                }
+                crate::opt::OptData::Prelin8(_) => {
+                    return xform16_run(
+                        unroll,
+                        pack,
+                        &info,
+                        input,
+                        output,
+                        ppl,
+                        lines,
+                        stride,
+                        cache,
+                        ci,
+                        co,
+                        |i, o| {
+                            crate::opt::prelin_eval8(i, o, od);
+                        },
+                    );
+                }
+                crate::opt::OptData::Identity => {
+                    return xform16_run(
+                        unroll,
+                        pack,
+                        &info,
+                        input,
+                        output,
+                        ppl,
+                        lines,
+                        stride,
+                        cache,
+                        ci,
+                        co,
+                        |i, o| {
+                            crate::opt::fast_identity16(i, o, od);
+                        },
+                    );
                 }
             }
         }
@@ -2592,184 +2564,175 @@ impl TransformPlan {
             Fmt::F32 { unroll, pack } => (unroll, pack),
             _ => return,
         };
-        if !gamut {
-            if let Some(l) = self.lut.as_ref() {
-                let direct_clut = match l.opt_data.as_ref() {
-                    Some(crate::opt::OptData::ClutOnly(c)) if c.params_f.is_none() => {
-                        Some(&c.params16)
-                    }
-                    None => l.single_float_u16_clut(),
-                    _ => None,
+        if !gamut && let Some(l) = self.lut.as_ref() {
+            let direct_clut = match l.opt_data.as_ref() {
+                Some(crate::opt::OptData::ClutOnly(c)) if c.params_f.is_none() => Some(&c.params16),
+                None => l.single_float_u16_clut(),
+                _ => None,
+            };
+            if let Some(p) = direct_clut
+                && p.foreign.is_none()
+                && std::ptr::fn_addr_eq(
+                    unroll,
+                    crate::pack::unroll_floats_to_float as crate::pack::UnpackF32Fn,
+                )
+                && std::ptr::fn_addr_eq(
+                    pack,
+                    crate::pack::pack_floats_from_float as crate::pack::PackF32Fn,
+                )
+            {
+                use crate::intrp::{self as ip, InterpFn16, Interpolation};
+                let Interpolation::Lerp16(kernel) = p.interpolation else {
+                    unreachable!("u16 CLUT on float params");
                 };
-                if let Some(p) = direct_clut
-                    && p.foreign.is_none()
-                    && std::ptr::fn_addr_eq(
-                        unroll,
-                        crate::pack::unroll_floats_to_float as crate::pack::UnpackF32Fn,
-                    )
-                    && std::ptr::fn_addr_eq(
-                        pack,
-                        crate::pack::pack_floats_from_float as crate::pack::PackF32Fn,
-                    )
-                {
-                    use crate::intrp::{self as ip, InterpFn16, Interpolation};
-                    let Interpolation::Lerp16(kernel) = p.interpolation else {
-                        unreachable!("u16 CLUT on float params");
-                    };
-                    macro_rules! tetra {
-                        ($pixel:literal) => {{
-                            #[cfg(target_arch = "x86_64")]
-                            if let Some(token) = ip::x64v3_cached() {
-                                return clutflt_tetra_loop_v3::<$pixel>(
-                                    token, p, input, output, ppl, lines, stride,
-                                );
-                            }
-                            return packed_float_clut::<$pixel, $pixel, false>(
-                                input,
-                                output,
-                                ppl,
-                                lines,
-                                stride,
-                                |[r, g, b, _]| {
-                                    let [r, g, b] = ip::tetra3_interp16([r, g, b], p);
-                                    [r, g, b, 0]
-                                },
+                macro_rules! tetra {
+                    ($pixel:literal) => {{
+                        #[cfg(target_arch = "x86_64")]
+                        if let Some(token) = ip::x64v3_cached() {
+                            return clutflt_tetra_loop_v3::<$pixel>(
+                                token, p, input, output, ppl, lines, stride,
                             );
-                        }};
-                    }
-                    macro_rules! eval4 {
-                        ($out:literal) => {{
-                            #[cfg(target_arch = "x86_64")]
-                            if let Some(token) = ip::x64v3_cached() {
-                                return clutflt_eval4_loop_v3::<$out>(
-                                    token, p, input, output, ppl, lines, stride,
-                                );
-                            }
-                            return packed_float_clut::<4, $out, true>(
-                                input,
-                                output,
-                                ppl,
-                                lines,
-                                stride,
-                                |values| {
-                                    let mut result = [0; 4];
-                                    ip::eval4_inputs(&values, &mut result[..$out], p);
-                                    result
-                                },
-                            );
-                        }};
-                    }
-                    match (
-                        self.input_format,
-                        self.output_format,
-                        p.n_inputs,
-                        p.n_outputs,
-                    ) {
-                        (src @ (RGB_FLT | RGBA_FLT), dst, 3, 3)
-                            if src == dst
-                                && std::ptr::fn_addr_eq(
-                                    kernel,
-                                    ip::tetrahedral_interp16 as InterpFn16,
-                                ) =>
-                        {
-                            if src == RGB_FLT {
-                                tetra!(3);
-                            } else {
-                                tetra!(4);
-                            }
                         }
-                        (CMYK_FLT, RGB_FLT, 4, 3)
-                            if std::ptr::fn_addr_eq(kernel, ip::eval4_inputs as InterpFn16) =>
-                        {
-                            eval4!(3);
-                        }
-                        (CMYK_FLT, CMYK_FLT, 4, 4)
-                            if std::ptr::fn_addr_eq(kernel, ip::eval4_inputs as InterpFn16) =>
-                        {
-                            eval4!(4);
-                        }
-                        _ => {}
-                    }
+                        return packed_float_clut::<$pixel, $pixel, false>(
+                            input,
+                            output,
+                            ppl,
+                            lines,
+                            stride,
+                            |[r, g, b, _]| {
+                                let [r, g, b] = ip::tetra3_interp16([r, g, b], p);
+                                [r, g, b, 0]
+                            },
+                        );
+                    }};
                 }
-                if let Some(crate::opt::OptData::ClutOnly(c)) = l.opt_data.as_ref() {
-                    if let Some(pf) = c.params_f.as_ref() {
-                        use crate::intrp::{self as ip, InterpFnFloat};
-                        let f = match pf.interpolation {
-                            ip::Interpolation::LerpFloat(f) => f,
-                            _ => unreachable!("clut_f32 on u16 params"),
-                        };
-                        macro_rules! run {
-                            ($k:expr) => {
-                                return xform_f32_run(
-                                    unroll,
-                                    pack,
-                                    &info,
-                                    input,
-                                    output,
-                                    ppl,
-                                    lines,
-                                    stride,
-                                    |i, o| $k(i, o, pf),
-                                )
-                            };
+                macro_rules! eval4 {
+                    ($out:literal) => {{
+                        #[cfg(target_arch = "x86_64")]
+                        if let Some(token) = ip::x64v3_cached() {
+                            return clutflt_eval4_loop_v3::<$out>(
+                                token, p, input, output, ppl, lines, stride,
+                            );
                         }
-                        if std::ptr::fn_addr_eq(f, ip::eval4_inputs_float as InterpFnFloat) {
-                            run!(ip::eval4_inputs_float)
-                        } else if std::ptr::fn_addr_eq(
-                            f,
-                            ip::tetrahedral_interp_float as InterpFnFloat,
-                        ) {
-                            run!(ip::tetrahedral_interp_float)
-                        } else if std::ptr::fn_addr_eq(
-                            f,
-                            ip::trilinear_interp_float as InterpFnFloat,
-                        ) {
-                            run!(ip::trilinear_interp_float)
+                        return packed_float_clut::<4, $out, true>(
+                            input,
+                            output,
+                            ppl,
+                            lines,
+                            stride,
+                            |values| {
+                                let mut result = [0; 4];
+                                ip::eval4_inputs(&values, &mut result[..$out], p);
+                                result
+                            },
+                        );
+                    }};
+                }
+                match (
+                    self.input_format,
+                    self.output_format,
+                    p.n_inputs,
+                    p.n_outputs,
+                ) {
+                    (src @ (RGB_FLT | RGBA_FLT), dst, 3, 3)
+                        if src == dst
+                            && std::ptr::fn_addr_eq(
+                                kernel,
+                                ip::tetrahedral_interp16 as InterpFn16,
+                            ) =>
+                    {
+                        if src == RGB_FLT {
+                            tetra!(3);
                         } else {
-                            run!(f)
+                            tetra!(4);
                         }
+                    }
+                    (CMYK_FLT, RGB_FLT, 4, 3)
+                        if std::ptr::fn_addr_eq(kernel, ip::eval4_inputs as InterpFn16) =>
+                    {
+                        eval4!(3);
+                    }
+                    (CMYK_FLT, CMYK_FLT, 4, 4)
+                        if std::ptr::fn_addr_eq(kernel, ip::eval4_inputs as InterpFn16) =>
+                    {
+                        eval4!(4);
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(crate::opt::OptData::ClutOnly(c)) = l.opt_data.as_ref() {
+                if let Some(pf) = c.params_f.as_ref() {
+                    use crate::intrp::{self as ip, InterpFnFloat};
+                    let f = match pf.interpolation {
+                        ip::Interpolation::LerpFloat(f) => f,
+                        _ => unreachable!("clut_f32 on u16 params"),
+                    };
+                    macro_rules! run {
+                        ($k:expr) => {
+                            return xform_f32_run(
+                                unroll,
+                                pack,
+                                &info,
+                                input,
+                                output,
+                                ppl,
+                                lines,
+                                stride,
+                                |i, o| $k(i, o, pf),
+                            )
+                        };
+                    }
+                    if std::ptr::fn_addr_eq(f, ip::eval4_inputs_float as InterpFnFloat) {
+                        run!(ip::eval4_inputs_float)
+                    } else if std::ptr::fn_addr_eq(f, ip::tetrahedral_interp_float as InterpFnFloat)
+                    {
+                        run!(ip::tetrahedral_interp_float)
+                    } else if std::ptr::fn_addr_eq(f, ip::trilinear_interp_float as InterpFnFloat) {
+                        run!(ip::trilinear_interp_float)
                     } else {
-                        // u16 CLUT — `EvaluateCLUTfloatIn16`: f32→u16
-                        // convert, 16-bit kernel, convert back — fused
-                        // into the loop, no per-pixel params rebuild.
-                        let pf16 = &c.params16;
-                        let n_in = pf16.n_inputs as usize;
-                        let n_out = pf16.n_outputs as usize;
-                        use crate::intrp::{self as ip, InterpFn16};
-                        let f = match pf16.interpolation {
-                            ip::Interpolation::Lerp16(f) => f,
-                            _ => unreachable!("clut16 on float params"),
+                        run!(f)
+                    }
+                } else {
+                    // u16 CLUT — `EvaluateCLUTfloatIn16`: f32→u16
+                    // convert, 16-bit kernel, convert back — fused
+                    // into the loop, no per-pixel params rebuild.
+                    let pf16 = &c.params16;
+                    let n_in = pf16.n_inputs as usize;
+                    let n_out = pf16.n_outputs as usize;
+                    use crate::intrp::{self as ip, InterpFn16};
+                    let f = match pf16.interpolation {
+                        ip::Interpolation::Lerp16(f) => f,
+                        _ => unreachable!("clut16 on float params"),
+                    };
+                    macro_rules! run16 {
+                        ($k:expr) => {
+                            return xform_f32_run(
+                                unroll,
+                                pack,
+                                &info,
+                                input,
+                                output,
+                                ppl,
+                                lines,
+                                stride,
+                                |i, o| {
+                                    let mut i16 = [0u16; MAX_CHANNELS];
+                                    let mut o16 = [0u16; MAX_CHANNELS];
+                                    crate::lut::from_float_to16(i, &mut i16, n_in);
+                                    $k(&i16, &mut o16[..n_out], pf16);
+                                    crate::lut::from_16_to_float(&o16, o, n_out);
+                                },
+                            )
                         };
-                        macro_rules! run16 {
-                            ($k:expr) => {
-                                return xform_f32_run(
-                                    unroll,
-                                    pack,
-                                    &info,
-                                    input,
-                                    output,
-                                    ppl,
-                                    lines,
-                                    stride,
-                                    |i, o| {
-                                        let mut i16 = [0u16; MAX_CHANNELS];
-                                        let mut o16 = [0u16; MAX_CHANNELS];
-                                        crate::lut::from_float_to16(i, &mut i16, n_in);
-                                        $k(&i16, &mut o16[..n_out], pf16);
-                                        crate::lut::from_16_to_float(&o16, o, n_out);
-                                    },
-                                )
-                            };
-                        }
-                        if std::ptr::fn_addr_eq(f, ip::eval4_inputs as InterpFn16) {
-                            run16!(ip::eval4_inputs)
-                        } else if std::ptr::fn_addr_eq(f, ip::tetrahedral_interp16 as InterpFn16) {
-                            run16!(ip::tetrahedral_interp16)
-                        } else if std::ptr::fn_addr_eq(f, ip::trilinear_interp16 as InterpFn16) {
-                            run16!(ip::trilinear_interp16)
-                        } else {
-                            run16!(f)
-                        }
+                    }
+                    if std::ptr::fn_addr_eq(f, ip::eval4_inputs as InterpFn16) {
+                        run16!(ip::eval4_inputs)
+                    } else if std::ptr::fn_addr_eq(f, ip::tetrahedral_interp16 as InterpFn16) {
+                        run16!(ip::tetrahedral_interp16)
+                    } else if std::ptr::fn_addr_eq(f, ip::trilinear_interp16 as InterpFn16) {
+                        run16!(ip::trilinear_interp16)
+                    } else {
+                        run16!(f)
                     }
                 }
             }
@@ -3130,25 +3093,25 @@ fn alloc_empty_transform(
 /// facade) starts where C's transform starts. Without that, a run whose
 /// first pixel was all zeros returned the zeroed `cache_out`.
 fn seed_cache(t: &mut Transform, flags: u32) {
-    if flags & FLAGS_NOCACHE == 0 {
-        if let Some(l) = &mut t.plan.lut {
-            let z_in = [0u16; MAX_CHANNELS];
-            let mut z_out = [0u16; MAX_CHANNELS];
-            match &mut t.plan.gamut_check {
-                Some(g) => {
-                    let mut g_out = [0u16; MAX_CHANNELS];
-                    g.eval16(&z_in, &mut g_out);
-                    if g_out[0] > 0 {
-                        z_out.copy_from_slice(&t.plan.alarm_codes);
-                    } else {
-                        l.eval16(&z_in, &mut z_out);
-                    }
+    if flags & FLAGS_NOCACHE == 0
+        && let Some(l) = &mut t.plan.lut
+    {
+        let z_in = [0u16; MAX_CHANNELS];
+        let mut z_out = [0u16; MAX_CHANNELS];
+        match &mut t.plan.gamut_check {
+            Some(g) => {
+                let mut g_out = [0u16; MAX_CHANNELS];
+                g.eval16(&z_in, &mut g_out);
+                if g_out[0] > 0 {
+                    z_out.copy_from_slice(&t.plan.alarm_codes);
+                } else {
+                    l.eval16(&z_in, &mut z_out);
                 }
-                None => l.eval16(&z_in, &mut z_out),
             }
-            t.scratch.cache_in = z_in;
-            t.scratch.cache_out = z_out;
+            None => l.eval16(&z_in, &mut z_out),
         }
+        t.scratch.cache_in = z_in;
+        t.scratch.cache_out = z_out;
     }
     t.plan.scratch_seed = t.scratch.clone();
 }
@@ -3323,26 +3286,26 @@ pub fn create_extended_transform(
     t.rendering_intent = last_intent;
     // `_cmsCreateGamutCheckPipeline` — the proof chain → a 3→1 CLUT, built from
     // the profile array + the gamut (proofing) profile (cmsxform.c:1227).
-    if flags & FLAGS_GAMUTCHECK != 0 {
-        if let Some(gp) = gamut_profile {
-            t.gamut_check = crate::sm::create_gamut_check_pipeline(
-                t.ctx.as_ref(),
-                profiles,
-                bpc,
-                intents,
-                adaptation_states,
-                gamut_pcs_position,
-                gp,
-            );
-            if exact && t.gamut_check.is_none() {
-                crate::spec::refuse("could not construct the SpecExact gamut check");
-                return None;
-            }
-            // C seeds the cache after the gamut check exists.
-            if t.gamut_check.is_some() {
-                let f = t.dw_flags;
-                seed_cache(&mut t, f);
-            }
+    if flags & FLAGS_GAMUTCHECK != 0
+        && let Some(gp) = gamut_profile
+    {
+        t.gamut_check = crate::sm::create_gamut_check_pipeline(
+            t.ctx.as_ref(),
+            profiles,
+            bpc,
+            intents,
+            adaptation_states,
+            gamut_pcs_position,
+            gp,
+        );
+        if exact && t.gamut_check.is_none() {
+            crate::spec::refuse("could not construct the SpecExact gamut check");
+            return None;
+        }
+        // C seeds the cache after the gamut check exists.
+        if t.gamut_check.is_some() {
+            let f = t.dw_flags;
+            seed_cache(&mut t, f);
         }
     }
     // white points (cmsxform.c:1220) — the raw `'wtpt'` tag via
@@ -3360,13 +3323,13 @@ pub fn create_extended_transform(
     t.entry_white_point = set_white_point(wp_in.as_ref());
     t.exit_white_point = set_white_point(wp_out.as_ref());
     // Try to read input and output colorant table (cmsxform.c:1241-1264)
-    if crate::profile::cms_is_tag(&profiles[0], crate::signatures::tag::SigColorantTableTag) {
-        if let Some(crate::tagtypes::TagObject::ColorantTable(list)) = crate::profile::cms_read_tag(
+    if crate::profile::cms_is_tag(&profiles[0], crate::signatures::tag::SigColorantTableTag)
+        && let Some(crate::tagtypes::TagObject::ColorantTable(list)) = crate::profile::cms_read_tag(
             profiles[0].as_mut(),
             crate::signatures::tag::SigColorantTableTag,
-        ) {
-            t.input_colorants = crate::named::dup_named_color_list(list);
-        }
+        )
+    {
+        t.input_colorants = crate::named::dup_named_color_list(list);
     }
     // Output is a little bit more complex.
     if profiles[n - 1].device_class == crate::signatures::profileclass::SigLinkClass {
@@ -3374,26 +3337,24 @@ pub fn create_extended_transform(
         if crate::profile::cms_is_tag(
             &profiles[n - 1],
             crate::signatures::tag::SigColorantTableOutTag,
-        ) {
-            if let Some(crate::tagtypes::TagObject::ColorantTable(list)) =
-                crate::profile::cms_read_tag(
-                    profiles[n - 1].as_mut(),
-                    crate::signatures::tag::SigColorantTableOutTag,
-                )
-            {
-                t.output_colorants = crate::named::dup_named_color_list(list);
-            }
+        ) && let Some(crate::tagtypes::TagObject::ColorantTable(list)) =
+            crate::profile::cms_read_tag(
+                profiles[n - 1].as_mut(),
+                crate::signatures::tag::SigColorantTableOutTag,
+            )
+        {
+            t.output_colorants = crate::named::dup_named_color_list(list);
         }
     } else if crate::profile::cms_is_tag(
         &profiles[n - 1],
         crate::signatures::tag::SigColorantTableTag,
-    ) {
-        if let Some(crate::tagtypes::TagObject::ColorantTable(list)) = crate::profile::cms_read_tag(
+    ) && let Some(crate::tagtypes::TagObject::ColorantTable(list)) =
+        crate::profile::cms_read_tag(
             profiles[n - 1].as_mut(),
             crate::signatures::tag::SigColorantTableTag,
-        ) {
-            t.output_colorants = crate::named::dup_named_color_list(list);
-        }
+        )
+    {
+        t.output_colorants = crate::named::dup_named_color_list(list);
     }
     // Store the sequence of profiles (cmsxform.c:1267)
     t.sequence = if exact || flags & crate::types::FLAGS_KEEP_SEQUENCE != 0 {

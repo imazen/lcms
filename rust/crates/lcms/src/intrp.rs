@@ -212,11 +212,11 @@ impl<'a> InterpParams<'a> {
     /// kernel is the float one, like C would crash on a null call.
     #[inline]
     pub fn eval16(&self, input: &[u16], output: &mut [u16]) {
-        if let Some(fb) = &self.foreign {
-            if let Some(h) = foreign_hooks() {
-                (h.kernel16)(input, output, fb);
-                return;
-            }
+        if let Some(fb) = &self.foreign
+            && let Some(h) = foreign_hooks()
+        {
+            (h.kernel16)(input, output, fb);
+            return;
         }
         match self.kernel {
             KernelKind::Eval4 => {
@@ -284,11 +284,11 @@ impl<'a> InterpParams<'a> {
     /// `p->Interpolation.LerpFloat(input, output, p)`
     #[inline]
     pub fn eval_float(&self, input: &[f32], output: &mut [f32]) {
-        if let Some(fb) = &self.foreign {
-            if let Some(h) = foreign_hooks() {
-                (h.kernel_float)(input, output, fb);
-                return;
-            }
+        if let Some(fb) = &self.foreign
+            && let Some(h) = foreign_hooks()
+        {
+            (h.kernel_float)(input, output, fb);
+            return;
         }
         match self.kernel {
             KernelKind::Eval4F => {

@@ -936,7 +936,7 @@ fn parametric_eval_arms2() {
             for x in xs {
                 let v16 = c::cmsEvalToneCurve16(g, (x * 65535.0) as u16);
                 let vf = c::cmsEvalToneCurveFloat(g, x);
-                if ty == 5 && (x * 1000.0) as u32 % 4 == 0 {
+                if ty == 5 && ((x * 1000.0) as u32).is_multiple_of(4) {
                     eprintln!("ty={ty} x={x} v16={v16} vf={vf:.4}");
                 }
             }

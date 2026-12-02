@@ -35,11 +35,13 @@ fn has_base(data: &[u8], kind: &[u8; 4]) -> bool {
 }
 
 fn from_utf16(data: &[u8]) -> Option<Vec<i32>> {
-    if data.len() % 2 != 0 {
+    if !data.len().is_multiple_of(2) {
         return None;
     }
     char::decode_utf16(
-        data.chunks_exact(2)
+        data.as_chunks::<2>()
+            .0
+            .iter()
             .map(|b| u16::from_be_bytes([b[0], b[1]])),
     )
     .map(|r| r.ok().map(|c| c as i32))
@@ -83,8 +85,10 @@ fn records(mlu: &Mlu) -> Option<Vec<([u8; 4], Vec<i32>)>> {
             let mut chars = mlu
                 .pool
                 .get(start..start.checked_add(len)?)?
-                .chunks_exact(4)
-                .map(|c| i32::from_ne_bytes(c.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| i32::from_ne_bytes(*c))
                 .collect::<Vec<_>>();
             // The in-memory MLU uses a zero unit to represent an empty string.
             if chars == [0] {
@@ -112,10 +116,10 @@ fn read_mluc(data: &[u8]) -> Option<(Mlu, usize)> {
     let entries = data.get(16..storage)?;
     let mut end = storage;
     let mut mlu = Mlu::default();
-    for entry in entries.chunks_exact(12) {
+    for entry in entries.as_chunks::<12>().0.iter() {
         let len = u32_at(entry, 4)? as usize;
         let at = u32_at(entry, 8)? as usize;
-        if at < storage || at % 2 != 0 {
+        if at < storage || !at.is_multiple_of(2) {
             return None;
         }
         let stop = at.checked_add(len)?;
@@ -293,7 +297,7 @@ fn read_psid(data: &[u8]) -> Option<ProfileSeqDesc> {
     let table_end = 12usize.checked_add((count as usize).checked_mul(8)?)?;
     let table = data.get(12..table_end)?;
     let mut seq = alloc_profile_seq_desc(None, count)?;
-    for (item, pos) in seq.seq.iter_mut().zip(table.chunks_exact(8)) {
+    for (item, pos) in seq.seq.iter_mut().zip(table.as_chunks::<8>().0.iter()) {
         let at = u32_at(pos, 0)? as usize;
         let len = u32_at(pos, 4)? as usize;
         if at < table_end || len < 32 {
@@ -341,7 +345,7 @@ fn read_dict(data: &[u8]) -> Option<Dict> {
             if at == 0 {
                 return Some(None);
             }
-            if at < store || at % 4 != 0 {
+            if at < store || !at.is_multiple_of(4) {
                 return None;
             }
             Some(Some(data.get(at..at.checked_add(size)?)?))

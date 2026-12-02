@@ -2160,7 +2160,9 @@ fn spec_exact_cicp_text_and_malformed_boundaries() {
     let tag = |b: &[u8]| -> Vec<u8> {
         let n = u32::from_be_bytes(b[128..132].try_into().unwrap()) as usize;
         let data = b[132..132 + n * 12]
-            .chunks_exact(12)
+            .as_chunks::<12>()
+            .0
+            .iter()
             .find(|r| &r[..4] == b"xUnk")
             .unwrap();
         let off = u32::from_be_bytes(data[4..8].try_into().unwrap()) as usize;
@@ -2237,7 +2239,9 @@ fn spec_exact_legacy_translation_and_extended_mpe() {
 fn spec_tag_payload<'a>(profile: &'a [u8], name: &[u8; 4]) -> &'a [u8] {
     let count = u32::from_be_bytes(profile[128..132].try_into().unwrap()) as usize;
     let entry = profile[132..132 + 12 * count]
-        .chunks_exact(12)
+        .as_chunks::<12>()
+        .0
+        .iter()
         .find(|r| &r[..4] == name)
         .unwrap();
     let offset = u32::from_be_bytes(entry[4..8].try_into().unwrap()) as usize;
@@ -2638,7 +2642,9 @@ fn spec_default_restores_compact_description_only() {
     strict_plan.transform_pixels(&input, &mut reference);
     let mut compact = with_tag(&base, b"desc", &desc[..28]);
     let entry = compact[132..]
-        .chunks_exact(12)
+        .as_chunks::<12>()
+        .0
+        .iter()
         .position(|r| &r[..4] == b"desc")
         .unwrap()
         * 12
@@ -2671,7 +2677,9 @@ fn spec_default_restores_compact_description_only() {
     let mut bad_bounds = compact;
     let count = u32::from_be_bytes(bad_bounds[128..132].try_into().unwrap()) as usize;
     let entry = bad_bounds[132..132 + count * 12]
-        .chunks_exact(12)
+        .as_chunks::<12>()
+        .0
+        .iter()
         .position(|r| &r[..4] == b"wtpt")
         .unwrap()
         * 12
