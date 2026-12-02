@@ -6,7 +6,7 @@
 
 ### Added
 
-- Cancellation and progress for `lcms::api` through `how-far`: `PlanOptions::pulse` stops plan building from inside CLUT sampling (at most 2.3 ms between checks on the slowest measured links), and `transform_with_pulse` / `apply_with_pulse` / `apply_strided_with_pulse` / `apply_par_with_pulse` check every 16K pixels and report pixels done. `Plan::proofing_with_options` joins the options-taking constructors. (5ed3d5cc)
+- Cancellation and progress for `lcms::api` through `how-far`: `Plan::with_options_with_pulse`, `multiprofile_with_options_with_pulse` and `proofing_with_options_with_pulse` stop plan building from inside CLUT sampling and between optimizer stages (at most 2.3 ms between checks on the slowest measured links), and `transform_with_pulse` / `apply_with_pulse` / `apply_strided_with_pulse` / `apply_par_with_pulse` check every 16K pixels (planar formats included) and report pixels done. `Plan::proofing_with_options` joins the options-taking constructors; `lcms::api` re-exports `how_far::AsStopReason` and `whereat::ResultAtExt`. (5ed3d5cc, 1d93a612)
 
 - `lcms2-api` shim matches `lcms2` 6.3.0: 563 of 571 API items and 126 of 139 checked signatures, all 157 `PixelFormat` constants, the remaining `Intent` and `ColorSpaceSignature` variants, profile header and query methods, context-generic constructors, transform format and global-state accessors; `just lcms2-api-probe` remeasures. (25393b12)
 
@@ -20,7 +20,7 @@
 
 ### Changed
 
-- `api::Result<T>` is `Result<T, At<Error>>`: `whereat` traces record where each error started (read it with `err.error()`). `Error` and `ErrorKind` are `#[non_exhaustive]`, with `ErrorKind::Cancelled(StopReason)` for a stopped pulse. `PlanOptions` has a lifetime for its pulse. (5ed3d5cc)
+- `api::Result<T>` is `Result<T, At<Error>>`: `whereat` traces record where each error started (read it with `err.error()`). `Error` and `ErrorKind` are `#[non_exhaustive]`, with `ErrorKind::Cancelled(StopReason)` for a stopped pulse. (5ed3d5cc)
 
 - Align `lcms2-api` shim signatures with `lcms2` 6.3.0 (the shim has no users yet): `Profile::new_rgb` takes `(&CIExyY, &CIExyYTRIPLE, &[&ToneCurve])`; `Profile::pcs` returns `ColorSpaceSignature`; `remove_tag` returns `bool`; `MLU::new` takes `usize`; `ColorSpaceSignatureExt::pixel_type` returns `PixelType`; `ThreadContext::supported_intents` returns C's intent names; `ColorimetricIntentImageState` uses the ICC signature values; `ViewingConditions` has the lcms2-sys field names; `new_lab4_context` takes a white point; unknown header values read as the lcms2 crate's defaults.; drop the duplicate spellings `CIEXYZTRIPLE`, `CIELAB`, `PixelFormat::LAB_*`/`RGBA_DBL` and `Transform::new_proofing_flags`. (25393b12, 5334eabb)
 
@@ -37,6 +37,9 @@
 
 - `detect_black_point` returns no black point for intents a profile can't use as input, as C does (was a zero XYZ). (0737bfa5)
 - Parity C ABI: `cmsCreateProofingTransform` builds a plain transform without the proofing flags and applies BPC to the first two profiles only, as C does. (4e2ff8ef)
+
+- `lcms2-api` shim: `Profile::read_tag` and `info` read v2 `desc` and `text` tags (were `Tag::None`/`None` on v2 profiles), and `Profile::new_device_link` honors its flags (was always 16-bit). (1d93a612)
+- The crate package includes Little CMS's MIT copyright notice (`LICENSE-LCMS2-MIT`). (8df98f9a)
 
 - `lcms2-api` shim transforms now honor black-point compensation, use the global adaptation state (was 3.0) and build C's proofing layout; opened profiles save and hash as the lcms2 crate does instead of re-encoding every tag. (25393b12)
 
