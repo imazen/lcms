@@ -3464,6 +3464,10 @@ pub unsafe extern "C" fn cmsCreateProofingTransform(
     flags: c_uint,
 ) -> Handle {
     ensure_foreign_hooks();
+    // C: without SOFTPROOFING or GAMUTCHECK this is a plain cmsCreateTransform.
+    if flags & (lcms::types::FLAGS_SOFTPROOFING | lcms::types::FLAGS_GAMUTCHECK) == 0 {
+        return unsafe { cmsCreateTransform(input, in_fmt, output, out_fmt, intent, flags) };
+    }
     let (i, o, pr) = (prof_ref(input), prof_ref(output), prof_ref(proof));
     let (Some(i), Some(o), Some(pr)) = (i, o, pr) else {
         return ptr::null_mut();
@@ -3478,7 +3482,9 @@ pub unsafe extern "C" fn cmsCreateProofingTransform(
         unsafe { Box::from_raw(pr) },
         unsafe { Box::from_raw(o) },
     ];
-    let mut bpc = [flags & lcms::types::FLAGS_BLACKPOINTCOMPENSATION != 0; 4];
+    // C: BPC {DoBPC, DoBPC, 0, 0}.
+    let do_bpc = flags & lcms::types::FLAGS_BLACKPOINTCOMPENSATION != 0;
+    let mut bpc = [do_bpc, do_bpc, false, false];
     let intents = [
         intent,
         intent,
