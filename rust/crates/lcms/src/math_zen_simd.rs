@@ -1,11 +1,17 @@
-//! Row-wise 4-lane SIMD evaluator for exact float matrix-shaper transforms
-//! under `math-zen` (`#![forbid(unsafe_code)]`).
+//! Row-wise 4-lane SIMD evaluator for exact float matrix-shaper and stage-chain
+//! transforms under `math-zen` (`#![forbid(unsafe_code)]`).
 //!
-//! Uses non-FMA `f64x4` arithmetic via `archmage` + `magetypes` (`v3` AVX2,
-//! `neon`, `wasm128`) with identical operation order and split rounding to
-//! scalar [`crate::math_zen::pow`], [`crate::gamma::default_eval_parametric_fn`],
-//! and 3×3 matrix evaluation, producing bit-identical `f32` pixels on every
-//! architecture.
+//! Uses `f64x4` arithmetic via `archmage` + `magetypes` (`v3` AVX2+FMA3,
+//! `neon`, `wasm128`):
+//! - `pow_x4` implements the Full-FMA canonical oracle (`HAVE_FAST_FMA = 1`)
+//!   with identical operation order to scalar [`crate::math_zen::pow`] on
+//!   AVX2+FMA3, AArch64 NEON, fused `wasm32` `+relaxed-simd`, and
+//!   `wasm128` + `precise-portable` (vectorized software FMA).
+//! - On non-relaxed / unfused `wasm128` without `precise-portable`, `pow_x4`
+//!   uses the fast non-FMA algorithm matching `math_zen::pow_nofma` bit-for-bit.
+//! - Curve affine arithmetic, 3×3 matrix multiply, and Lab/XYZ scaling stay
+//!   unfused (`*` and `+`) to remain bit-identical to scalar
+//!   `Pipeline::eval_float_compact` and C Little CMS (`-ffp-contract=off`).
 
 #![forbid(unsafe_code)]
 
@@ -15,7 +21,7 @@ use magetypes::simd::generic::{f64x4, i64x4};
 
 use crate::gamma::{MATRIX_DET_TOLERANCE, MINUS_INF, PLUS_INF, ToneCurve};
 use crate::lut::{FloatStageRef, MAX_ENCODEABLE_XYZ, Pipeline, StageData};
-use crate::math_zen::{POW_LOG_OFF, pow, pow_exp_inline, top12};
+use crate::math_zen::{POW_LOG_OFF, pow, top12};
 use crate::math_zen_tables::{
     EXP_INVLN2N, EXP_NEGLN2HIN, EXP_NEGLN2LON, EXP_POLY, EXP_SHIFT, EXP_TAB, POW_LOG_LN2HI,
     POW_LOG_LN2LO, POW_LOG_POLY, POW_LOG_TAB,
@@ -37,7 +43,9 @@ const MAX_XYZ_F32: f32 = MAX_ENCODEABLE_XYZ as f32;
 #[derive(Clone, Copy)]
 struct PowExp {
     y: f64,
+    #[cfg(any(test, all(target_arch = "wasm32", not(feature = "precise-portable"))))]
     yhi: f64,
+    #[cfg(any(test, all(target_arch = "wasm32", not(feature = "precise-portable"))))]
     ylo: f64,
 }
 
@@ -48,10 +56,17 @@ impl PowExp {
         if topy.wrapping_sub(0x3be) >= 0x43e - 0x3be {
             return None;
         }
-        let iy = y.to_bits();
-        let yhi = f64::from_bits(iy & (!0u64 << 27));
-        let ylo = y - yhi;
-        Some(Self { y, yhi, ylo })
+        #[cfg(any(test, all(target_arch = "wasm32", not(feature = "precise-portable"))))]
+        {
+            let iy = y.to_bits();
+            let yhi = f64::from_bits(iy & (!0u64 << 27));
+            let ylo = y - yhi;
+            Some(Self { y, yhi, ylo })
+        }
+        #[cfg(not(any(test, all(target_arch = "wasm32", not(feature = "precise-portable")))))]
+        {
+            Some(Self { y })
+        }
     }
 }
 
@@ -221,30 +236,350 @@ fn clamp_inf_to_f32<T: I64x4Bitcast>(token: T, out: f64x4<T>) -> [f32; 4] {
     }
 }
 
-#[cold]
-#[inline(never)]
-fn pow_scalar_fallback_x4(x: [f64; 4], y: f64) -> [f64; 4] {
-    x.map(|v| pow(v, y))
+#[cfg(any(
+    test,
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    all(
+        target_arch = "wasm32",
+        any(feature = "precise-portable", target_feature = "relaxed-simd")
+    )
+))]
+trait SimdFmaMode {
+    fn fma<T: I64x4Bitcast>(a: f64x4<T>, b: f64x4<T>, c: f64x4<T>) -> f64x4<T>;
+    fn fms<T: I64x4Bitcast>(a: f64x4<T>, b: f64x4<T>, c: f64x4<T>) -> f64x4<T>;
 }
 
-#[cold]
-#[inline(never)]
-fn pow_exp_fallback_x4(ehi: [f64; 4], elo: [f64; 4]) -> [f64; 4] {
-    [
-        pow_exp_inline(ehi[0], elo[0], 0),
-        pow_exp_inline(ehi[1], elo[1], 0),
-        pow_exp_inline(ehi[2], elo[2], 0),
-        pow_exp_inline(ehi[3], elo[3], 0),
-    ]
+#[cfg(any(
+    test,
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    all(target_arch = "wasm32", feature = "precise-portable")
+))]
+struct FusedFma;
+
+#[cfg(any(
+    test,
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    all(target_arch = "wasm32", feature = "precise-portable")
+))]
+impl SimdFmaMode for FusedFma {
+    #[inline(always)]
+    fn fma<T: I64x4Bitcast>(a: f64x4<T>, b: f64x4<T>, c: f64x4<T>) -> f64x4<T> {
+        a.mul_add_fused(b, c)
+    }
+
+    #[inline(always)]
+    fn fms<T: I64x4Bitcast>(a: f64x4<T>, b: f64x4<T>, c: f64x4<T>) -> f64x4<T> {
+        a.mul_sub_fused(b, c)
+    }
 }
 
-/// 4-lane non-FMA `pow(x, exp.y)`, bit-identical to [`crate::math_zen::pow`].
+#[cfg(all(target_arch = "wasm32", target_feature = "relaxed-simd"))]
+struct RelaxedFma;
+
+#[cfg(all(target_arch = "wasm32", target_feature = "relaxed-simd"))]
+impl SimdFmaMode for RelaxedFma {
+    #[inline(always)]
+    fn fma<T: I64x4Bitcast>(a: f64x4<T>, b: f64x4<T>, c: f64x4<T>) -> f64x4<T> {
+        a.mul_add_relaxed(b, c)
+    }
+
+    #[inline(always)]
+    fn fms<T: I64x4Bitcast>(a: f64x4<T>, b: f64x4<T>, c: f64x4<T>) -> f64x4<T> {
+        a.mul_sub_relaxed(b, c)
+    }
+}
+
+#[cfg(any(
+    test,
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    all(
+        target_arch = "wasm32",
+        any(feature = "precise-portable", target_feature = "relaxed-simd")
+    )
+))]
+trait PowX4Fallback<T> {
+    fn pow_fallback(token: T, x: [f64; 4], y: f64) -> [f64; 4];
+    fn exp_fallback(token: T, ehi: [f64; 4], elo: [f64; 4]) -> [f64; 4];
+}
+
+#[cfg(target_arch = "x86_64")]
+struct V3Fallback;
+
+#[cfg(target_arch = "x86_64")]
+impl PowX4Fallback<X64V3Token> for V3Fallback {
+    #[cold]
+    #[inline(never)]
+    fn pow_fallback(_token: X64V3Token, x: [f64; 4], y: f64) -> [f64; 4] {
+        #[cfg(target_feature = "fma")]
+        {
+            x.map(|v| crate::math_zen::pow_fma_hw(v, y))
+        }
+        #[cfg(not(target_feature = "fma"))]
+        {
+            x.map(|v| crate::math_zen::pow_fma_v3_t(_token, v, y))
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn exp_fallback(_token: X64V3Token, ehi: [f64; 4], elo: [f64; 4]) -> [f64; 4] {
+        #[cfg(target_feature = "fma")]
+        {
+            [
+                crate::math_zen::pow_exp_fma_hw(ehi[0], elo[0]),
+                crate::math_zen::pow_exp_fma_hw(ehi[1], elo[1]),
+                crate::math_zen::pow_exp_fma_hw(ehi[2], elo[2]),
+                crate::math_zen::pow_exp_fma_hw(ehi[3], elo[3]),
+            ]
+        }
+        #[cfg(not(target_feature = "fma"))]
+        {
+            [
+                crate::math_zen::pow_exp_fma_v3_t(_token, ehi[0], elo[0]),
+                crate::math_zen::pow_exp_fma_v3_t(_token, ehi[1], elo[1]),
+                crate::math_zen::pow_exp_fma_v3_t(_token, ehi[2], elo[2]),
+                crate::math_zen::pow_exp_fma_v3_t(_token, ehi[3], elo[3]),
+            ]
+        }
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+struct HwFallback;
+
+#[cfg(target_arch = "aarch64")]
+impl PowX4Fallback<NeonToken> for HwFallback {
+    #[cold]
+    #[inline(never)]
+    fn pow_fallback(_token: NeonToken, x: [f64; 4], y: f64) -> [f64; 4] {
+        x.map(|v| crate::math_zen::pow_fma_hw(v, y))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn exp_fallback(_token: NeonToken, ehi: [f64; 4], elo: [f64; 4]) -> [f64; 4] {
+        [
+            crate::math_zen::pow_exp_fma_hw(ehi[0], elo[0]),
+            crate::math_zen::pow_exp_fma_hw(ehi[1], elo[1]),
+            crate::math_zen::pow_exp_fma_hw(ehi[2], elo[2]),
+            crate::math_zen::pow_exp_fma_hw(ehi[3], elo[3]),
+        ]
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "relaxed-simd"))]
+struct WasmRelaxedFallback;
+
+#[cfg(all(target_arch = "wasm32", target_feature = "relaxed-simd"))]
+impl PowX4Fallback<Wasm128Token> for WasmRelaxedFallback {
+    #[cold]
+    #[inline(never)]
+    fn pow_fallback(_token: Wasm128Token, x: [f64; 4], y: f64) -> [f64; 4] {
+        x.map(|v| crate::math_zen::pow_fma_wasm_relaxed(v, y))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn exp_fallback(_token: Wasm128Token, ehi: [f64; 4], elo: [f64; 4]) -> [f64; 4] {
+        [
+            crate::math_zen::pow_exp_fma_wasm_relaxed(ehi[0], elo[0]),
+            crate::math_zen::pow_exp_fma_wasm_relaxed(ehi[1], elo[1]),
+            crate::math_zen::pow_exp_fma_wasm_relaxed(ehi[2], elo[2]),
+            crate::math_zen::pow_exp_fma_wasm_relaxed(ehi[3], elo[3]),
+        ]
+    }
+}
+
+#[cfg(any(test, all(target_arch = "wasm32", feature = "precise-portable")))]
+struct SoftFallback;
+
+#[cfg(any(test, all(target_arch = "wasm32", feature = "precise-portable")))]
+impl<T> PowX4Fallback<T> for SoftFallback {
+    #[cold]
+    #[inline(never)]
+    fn pow_fallback(_token: T, x: [f64; 4], y: f64) -> [f64; 4] {
+        x.map(|v| crate::math_zen::pow_fma_soft(v, y))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn exp_fallback(_token: T, ehi: [f64; 4], elo: [f64; 4]) -> [f64; 4] {
+        [
+            crate::math_zen::pow_exp_fma_soft(ehi[0], elo[0]),
+            crate::math_zen::pow_exp_fma_soft(ehi[1], elo[1]),
+            crate::math_zen::pow_exp_fma_soft(ehi[2], elo[2]),
+            crate::math_zen::pow_exp_fma_soft(ehi[3], elo[3]),
+        ]
+    }
+}
+
+/// 4-lane Full-FMA `pow(x, exp.y)`, bit-identical to the canonical FMA oracle
+/// (`crate::math_zen::pow` on hardware FMA or `precise-portable`).
+#[cfg(any(
+    test,
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    all(
+        target_arch = "wasm32",
+        any(feature = "precise-portable", target_feature = "relaxed-simd")
+    )
+))]
 #[inline(always)]
-fn pow_x4_generic<T: I64x4Bitcast>(token: T, x: f64x4<T>, exp: PowExp) -> f64x4<T> {
+fn pow_x4_fma_generic<T: I64x4Bitcast, M: SimdFmaMode, Fb: PowX4Fallback<T>>(
+    token: T,
+    x: f64x4<T>,
+    exp: PowExp,
+) -> f64x4<T> {
     let pos_norm = f64x4_to_i64x4(token, x.simd_ge(f64x4::splat_t(token, f64::MIN_POSITIVE)))
         & f64x4_to_i64x4(token, x.simd_le(f64x4::splat_t(token, f64::MAX)));
     if !pos_norm.all_true() {
-        return f64x4::from_array_t(token, pow_scalar_fallback_x4(x.to_array(), exp.y));
+        return f64x4::from_array_t(token, Fb::pow_fallback(token, x.to_array(), exp.y));
+    }
+
+    let ix_v = f64x4_to_i64x4(token, x);
+    let tmp_v = ix_v - i64x4::splat_t(token, POW_LOG_OFF as i64);
+    let tmp_arr = tmp_v.to_array();
+    let iz_v = ix_v - (tmp_v & i64x4::splat_t(token, (0xfffu64 << 52) as i64));
+    let z_v = iz_v.bitcast_to_f64();
+
+    let mut kd_arr = [0.0f64; 4];
+    let mut invc_arr = [0.0f64; 4];
+    let mut logc_arr = [0.0f64; 4];
+    let mut logctail_arr = [0.0f64; 4];
+    for lane in 0..4 {
+        let t = tmp_arr[lane];
+        let idx = (((t as u64) >> (52 - 7)) & 127) as usize;
+        kd_arr[lane] = (t >> 52) as f64;
+        let e = POW_LOG_TAB[idx];
+        invc_arr[lane] = e.invc;
+        logc_arr[lane] = e.logc;
+        logctail_arr[lane] = e.logctail;
+    }
+    let kd_v = f64x4::from_array_t(token, kd_arr);
+    let invc_v = f64x4::from_array_t(token, invc_arr);
+    let logc_v = f64x4::from_array_t(token, logc_arr);
+    let logctail_v = f64x4::from_array_t(token, logctail_arr);
+
+    let r_v = M::fma(z_v, invc_v, f64x4::splat_t(token, -1.0));
+
+    let t1_v = M::fma(kd_v, f64x4::splat_t(token, POW_LOG_LN2HI), logc_v);
+    let t2_v = t1_v + r_v;
+    let lo1_v = M::fma(kd_v, f64x4::splat_t(token, POW_LOG_LN2LO), logctail_v);
+    let lo2_v = (t1_v - t2_v) + r_v;
+
+    let ar_v = f64x4::splat_t(token, POW_LOG_POLY[0]) * r_v;
+    let ar2_v = r_v * ar_v;
+    let ar3_v = r_v * ar2_v;
+
+    let hi_v = t2_v + ar2_v;
+    let lo3_v = M::fms(ar_v, r_v, ar2_v);
+    let lo4_v = (t2_v - hi_v) + ar2_v;
+
+    let p56 = M::fma(
+        r_v,
+        f64x4::splat_t(token, POW_LOG_POLY[6]),
+        f64x4::splat_t(token, POW_LOG_POLY[5]),
+    );
+    let p34 = M::fma(
+        r_v,
+        f64x4::splat_t(token, POW_LOG_POLY[4]),
+        f64x4::splat_t(token, POW_LOG_POLY[3]),
+    );
+    let p12 = M::fma(
+        r_v,
+        f64x4::splat_t(token, POW_LOG_POLY[2]),
+        f64x4::splat_t(token, POW_LOG_POLY[1]),
+    );
+    let p36 = M::fma(ar2_v, p56, p34);
+    let p_v = ar3_v * M::fma(ar2_v, p36, p12);
+
+    let lo_v = (((lo1_v + lo2_v) + lo3_v) + lo4_v) + p_v;
+    let ly_v = hi_v + lo_v;
+    let ltail_v = (hi_v - ly_v) + lo_v;
+
+    let y_v = f64x4::splat_t(token, exp.y);
+    let ehi_v = y_v * ly_v;
+    let elo_v = M::fma(y_v, ltail_v, M::fms(y_v, ly_v, ehi_v));
+
+    let ehi_abs = ehi_v.abs();
+    let exp_in_range = f64x4_to_i64x4(token, ehi_abs.simd_ge(f64x4::splat_t(token, EXP_MIN_FAST)))
+        & f64x4_to_i64x4(token, ehi_abs.simd_lt(f64x4::splat_t(token, EXP_MAX_FAST)));
+    if !exp_in_range.all_true() {
+        return f64x4::from_array_t(
+            token,
+            Fb::exp_fallback(token, ehi_v.to_array(), elo_v.to_array()),
+        );
+    }
+
+    let ez_v = f64x4::splat_t(token, EXP_INVLN2N) * ehi_v;
+    let shift_v = f64x4::splat_t(token, EXP_SHIFT);
+    let ekd_shifted = ez_v + shift_v;
+    let ki_arr = f64x4_to_i64x4(token, ekd_shifted).to_array();
+    let ekd_v = ekd_shifted - shift_v;
+    let er_v = M::fma(
+        ekd_v,
+        f64x4::splat_t(token, EXP_NEGLN2LON),
+        M::fma(ekd_v, f64x4::splat_t(token, EXP_NEGLN2HIN), ehi_v),
+    ) + elo_v;
+
+    let mut tail_arr = [0.0f64; 4];
+    let mut scale_arr = [0.0f64; 4];
+    for lane in 0..4 {
+        let ki = ki_arr[lane] as u64;
+        let idx = 2 * ((ki as usize) & 127);
+        let top = ki.wrapping_shl(52 - 7);
+        tail_arr[lane] = f64::from_bits(EXP_TAB[idx]);
+        scale_arr[lane] = f64::from_bits(EXP_TAB[idx + 1].wrapping_add(top));
+    }
+    let tail_v = f64x4::from_array_t(token, tail_arr);
+    let scale_v = f64x4::from_array_t(token, scale_arr);
+    let er2_v = er_v * er_v;
+    let q0 = M::fma(
+        er_v,
+        f64x4::splat_t(token, EXP_POLY[1]),
+        f64x4::splat_t(token, EXP_POLY[0]),
+    );
+    let q1 = M::fma(
+        er_v,
+        f64x4::splat_t(token, EXP_POLY[3]),
+        f64x4::splat_t(token, EXP_POLY[2]),
+    );
+    let tmp_e = M::fma(er2_v * er2_v, q1, M::fma(er2_v, q0, tail_v + er_v));
+    M::fma(scale_v, tmp_e, scale_v)
+}
+
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "precise-portable"))))]
+#[cold]
+#[inline(never)]
+fn pow_nofma_fallback_x4(x: [f64; 4], y: f64) -> [f64; 4] {
+    x.map(|v| crate::math_zen::pow_nofma(v, y))
+}
+
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "precise-portable"))))]
+#[cold]
+#[inline(never)]
+fn pow_exp_nofma_fallback_x4(ehi: [f64; 4], elo: [f64; 4]) -> [f64; 4] {
+    [
+        crate::math_zen::pow_exp_nofma_inline(ehi[0], elo[0], 0),
+        crate::math_zen::pow_exp_nofma_inline(ehi[1], elo[1], 0),
+        crate::math_zen::pow_exp_nofma_inline(ehi[2], elo[2], 0),
+        crate::math_zen::pow_exp_nofma_inline(ehi[3], elo[3], 0),
+    ]
+}
+
+/// 4-lane non-FMA `pow(x, exp.y)`, bit-identical to `math_zen::pow_nofma`
+/// (used on non-relaxed / unfused `wasm128` when `precise-portable` is off).
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "precise-portable"))))]
+#[inline(always)]
+fn pow_x4_nofma_generic<T: I64x4Bitcast>(token: T, x: f64x4<T>, exp: PowExp) -> f64x4<T> {
+    let pos_norm = f64x4_to_i64x4(token, x.simd_ge(f64x4::splat_t(token, f64::MIN_POSITIVE)))
+        & f64x4_to_i64x4(token, x.simd_le(f64x4::splat_t(token, f64::MAX)));
+    if !pos_norm.all_true() {
+        return f64x4::from_array_t(token, pow_nofma_fallback_x4(x.to_array(), exp.y));
     }
 
     let ix_v = f64x4_to_i64x4(token, x);
@@ -319,7 +654,7 @@ fn pow_x4_generic<T: I64x4Bitcast>(token: T, x: f64x4<T>, exp: PowExp) -> f64x4<
     if !exp_in_range.all_true() {
         return f64x4::from_array_t(
             token,
-            pow_exp_fallback_x4(ehi_v.to_array(), elo_v.to_array()),
+            pow_exp_nofma_fallback_x4(ehi_v.to_array(), elo_v.to_array()),
         );
     }
 
@@ -349,6 +684,45 @@ fn pow_x4_generic<T: I64x4Bitcast>(token: T, x: f64x4<T>, exp: PowExp) -> f64x4<
         + (er2_v * er2_v)
             * (f64x4::splat_t(token, EXP_POLY[2]) + er_v * f64x4::splat_t(token, EXP_POLY[3]));
     scale_v + scale_v * tmp_e
+}
+
+trait PowX4Backend: I64x4Bitcast {
+    fn eval_pow_x4(self, x: f64x4<Self>, exp: PowExp) -> f64x4<Self>;
+}
+
+#[cfg(target_arch = "x86_64")]
+impl PowX4Backend for X64V3Token {
+    #[inline(always)]
+    fn eval_pow_x4(self, x: f64x4<Self>, exp: PowExp) -> f64x4<Self> {
+        pow_x4_fma_generic::<Self, FusedFma, V3Fallback>(self, x, exp)
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+impl PowX4Backend for NeonToken {
+    #[inline(always)]
+    fn eval_pow_x4(self, x: f64x4<Self>, exp: PowExp) -> f64x4<Self> {
+        pow_x4_fma_generic::<Self, FusedFma, HwFallback>(self, x, exp)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl PowX4Backend for Wasm128Token {
+    #[inline(always)]
+    fn eval_pow_x4(self, x: f64x4<Self>, exp: PowExp) -> f64x4<Self> {
+        #[cfg(target_feature = "relaxed-simd")]
+        if crate::math_zen::wasm_relaxed_f64_fuses(self) {
+            return pow_x4_fma_generic::<Self, RelaxedFma, WasmRelaxedFallback>(self, x, exp);
+        }
+        #[cfg(feature = "precise-portable")]
+        {
+            pow_x4_fma_generic::<Self, FusedFma, SoftFallback>(self, x, exp)
+        }
+        #[cfg(not(feature = "precise-portable"))]
+        {
+            pow_x4_nofma_generic(self, x, exp)
+        }
+    }
 }
 
 #[inline(always)]
@@ -575,7 +949,7 @@ fn eval_rows_generic<T: I64x4Bitcast, const CH: usize>(
 #[attune(_v3, _neon, _wasm128, -_scalar)]
 #[inline(never)]
 fn pow_x4(token: Token, x: f64x4<Token>, exp: PowExp) -> f64x4<Token> {
-    pow_x4_generic(token, x, exp)
+    token.eval_pow_x4(x, exp)
 }
 
 #[attune(_v3_t, _neon_t, _wasm128_t, -_scalar_t)]
@@ -656,7 +1030,7 @@ fn run_rgba4_scalar_t(
 
 /// Evaluate an exact packed `RGB_FLT -> RGB_FLT` (`CH = 3`) or
 /// `RGBA_FLT -> RGBA_FLT` (`CH = 4`) matrix-shaper transform using 4-lane
-/// non-FMA SIMD `pow`, returning `true` if handled.
+/// SIMD `pow`, returning `true` if handled.
 pub(crate) fn try_packed_float_matrix_shaper<const CH: usize>(
     pipeline: &Pipeline,
     input: &[u8],
@@ -1159,7 +1533,7 @@ fn run_stage_chain_scalar_t(
 
 /// Evaluate an exact 3-channel float stage chain (RGB/XYZ/Lab with parametric
 /// curves, matrices, `XYZ2Lab`, `Lab2XYZ`, and negative clipping) using 4-lane
-/// non-FMA SIMD `pow`, returning `true` if handled.
+/// SIMD `pow`, returning `true` if handled.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn try_packed_float_stage_chain(
     pipeline: &Pipeline,
@@ -1246,12 +1620,32 @@ mod tests {
     }
 
     #[attune(_*_t)]
-    fn eval_pow_x4_for_test(token: Token, xs: [f64; 4], exp: PowExp) -> [f64; 4] {
-        pow_x4_generic(token, f64x4::from_array_t(token, xs), exp).to_array()
+    fn eval_pow_x4_fma_for_test(token: Token, xs: [f64; 4], exp: PowExp) -> [f64; 4] {
+        pow_x4_fma_generic::<_, FusedFma, SoftFallback>(token, f64x4::from_array_t(token, xs), exp)
+            .to_array()
+    }
+
+    #[attune(_*_t)]
+    fn eval_pow_x4_nofma_for_test(token: Token, xs: [f64; 4], exp: PowExp) -> [f64; 4] {
+        pow_x4_nofma_generic(token, f64x4::from_array_t(token, xs), exp).to_array()
     }
 
     #[test]
     fn pow_x4_bit_exact_to_scalar() {
+        let scalar_uses_fma_oracle = cfg!(any(
+            feature = "precise-portable",
+            target_arch = "aarch64",
+            target_feature = "fma"
+        )) || {
+            #[cfg(target_arch = "x86_64")]
+            {
+                archmage::X64V3Token::summon().is_some()
+            }
+            #[cfg(not(target_arch = "x86_64"))]
+            {
+                false
+            }
+        };
         let exponents = [2.4, 1.0 / 2.4, 2.2, 1.0 / 3.0, 1.0, -0.5, 3.0, 20.0];
         let edge_xs = [
             0.0,
@@ -1282,13 +1676,40 @@ mod tests {
                     0.37,
                     edge_xs[(i + 7) % edge_xs.len()],
                 ];
-                let got = attuned!(eval_pow_x4_for_test(xs, exp));
+                let got_fma = attuned!(eval_pow_x4_fma_for_test(xs, exp));
+                let got_fma_scalar_tok = eval_pow_x4_fma_for_test_scalar_t(ScalarToken, xs, exp);
+                let got_nofma = attuned!(eval_pow_x4_nofma_for_test(xs, exp));
                 for lane in 0..4 {
-                    let want = pow(xs[lane], y);
+                    let want_soft = crate::math_zen::pow_fma_soft(xs[lane], y);
                     assert_eq!(
-                        got[lane].to_bits(),
-                        want.to_bits(),
-                        "edge mismatch for pow({:?}, {:?})",
+                        got_fma[lane].to_bits(),
+                        want_soft.to_bits(),
+                        "FMA edge mismatch vs soft FMA for pow({:?}, {:?})",
+                        xs[lane],
+                        y
+                    );
+                    assert_eq!(
+                        got_fma_scalar_tok[lane].to_bits(),
+                        want_soft.to_bits(),
+                        "ScalarToken fused FMA edge mismatch vs soft FMA for pow({:?}, {:?})",
+                        xs[lane],
+                        y
+                    );
+                    if scalar_uses_fma_oracle {
+                        let want_scalar = pow(xs[lane], y);
+                        assert_eq!(
+                            got_fma[lane].to_bits(),
+                            want_scalar.to_bits(),
+                            "FMA edge mismatch vs scalar pow({:?}, {:?})",
+                            xs[lane],
+                            y
+                        );
+                    }
+                    let want_nofma = crate::math_zen::pow_nofma(xs[lane], y);
+                    assert_eq!(
+                        got_nofma[lane].to_bits(),
+                        want_nofma.to_bits(),
+                        "non-FMA edge mismatch for pow({:?}, {:?})",
                         xs[lane],
                         y
                     );
@@ -1308,13 +1729,32 @@ mod tests {
                         _ => f64::from_bits(r),
                     };
                 }
-                let got = attuned!(eval_pow_x4_for_test(xs, exp));
+                let got_fma = attuned!(eval_pow_x4_fma_for_test(xs, exp));
+                let got_nofma = attuned!(eval_pow_x4_nofma_for_test(xs, exp));
                 for lane in 0..4 {
-                    let want = pow(xs[lane], y);
+                    let want_soft = crate::math_zen::pow_fma_soft(xs[lane], y);
                     assert_eq!(
-                        got[lane].to_bits(),
-                        want.to_bits(),
-                        "random mismatch for pow({:016x}, {:016x})",
+                        got_fma[lane].to_bits(),
+                        want_soft.to_bits(),
+                        "FMA random mismatch vs soft FMA for pow({:016x}, {:016x})",
+                        xs[lane].to_bits(),
+                        y.to_bits()
+                    );
+                    if scalar_uses_fma_oracle {
+                        let want_scalar = pow(xs[lane], y);
+                        assert_eq!(
+                            got_fma[lane].to_bits(),
+                            want_scalar.to_bits(),
+                            "FMA random mismatch vs scalar pow({:016x}, {:016x})",
+                            xs[lane].to_bits(),
+                            y.to_bits()
+                        );
+                    }
+                    let want_nofma = crate::math_zen::pow_nofma(xs[lane], y);
+                    assert_eq!(
+                        got_nofma[lane].to_bits(),
+                        want_nofma.to_bits(),
+                        "non-FMA random mismatch for pow({:016x}, {:016x})",
                         xs[lane].to_bits(),
                         y.to_bits()
                     );

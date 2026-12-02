@@ -2,12 +2,17 @@
 //!
 //! Three providers, picked by Cargo feature:
 //!
-//! - **`math-zen`** (default) — deterministic, table-driven `pow`, `exp`,
-//!   `exp2`, `ln`, and `log2` ported from Arm Optimized Routines (non-FMA,
-//!   safe Rust), plus the pure-Rust `libm` crate for the remaining functions.
-//!   The same bits on every host (including `wasm32`); the C oracle
-//!   (`lcms-cref`) resolves its math calls to this provider too, so parity
-//!   holds by construction.
+//! - **`math-zen`** (default) — table-driven `pow`, `exp`, `exp2`, `ln`, and
+//!   `log2` ported from Arm Optimized Routines (safe Rust, Full-FMA canonical
+//!   oracle on AVX2+FMA3, AArch64 NEON, and fused `wasm32` `+relaxed-simd`),
+//!   plus the pure-Rust `libm` crate for the remaining functions. On non-FMA
+//!   ISAs (pre-2013 x86-64 v1/v2, `i686`, non-relaxed `wasm128`, or unfused
+//!   `wasm32` relaxed-simd), it falls back to a fast non-FMA path (<= 1 ULP
+//!   on ~0.07% of inputs); opt into **`precise-portable`** to force IEEE-754
+//!   software FMA (`libm::fma` / vectorized `magetypes` fused FMA) so every
+//!   target reproduces the exact FMA oracle bits. The C oracle (`lcms-cref`)
+//!   resolves its math calls to this provider too, so parity holds by
+//!   construction.
 //! - **`math-libm`** — the pure-Rust `libm` crate for every function.
 //!   Deterministic on every host, slower on float transforms because
 //!   `libm::pow` uses the table-less FreeBSD/Sun 2004 algorithm.
@@ -228,9 +233,10 @@ mod imp {
     reason = "the full libm surface lcms2 calls, kept complete so a newly ported call site uses the glibc-exact wrapper instead of std"
 )]
 mod imp {
-    // `math-zen`: deterministic, table-driven `pow`/`exp`/`exp2`/`ln`/`log2`
-    // ported from Arm Optimized Routines (non-FMA), plus the pure-Rust `libm`
-    // crate for the remaining functions.
+    // `math-zen`: table-driven `pow`/`exp`/`exp2`/`ln`/`log2` ported from Arm
+    // Optimized Routines (Full-FMA canonical oracle; fast non-FMA fallback on
+    // non-FMA ISAs unless `precise-portable` is enabled), plus the pure-Rust
+    // `libm` crate for the remaining functions.
     #[inline]
     pub fn cos(x: f64) -> f64 {
         libm::cos(x)

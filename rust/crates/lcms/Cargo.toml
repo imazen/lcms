@@ -21,7 +21,12 @@ repository.workspace = true
 [features]
 # Math provider for transcendental fns (the lcms math module) — pick one.
 # - math-zen (default): ported Arm optimized-routines pow/exp/exp2/log/log2
-#   (non-FMA, safe Rust) + libm crate for the rest; deterministic, fast.
+#   (safe Rust, Full-FMA oracle on AVX2+FMA / aarch64 / fused wasm relaxed-simd;
+#   fast non-FMA fallback on non-FMA ISAs unless `precise-portable` is enabled)
+#   + libm crate for the rest.
+# - precise-portable (opt-in): force bit-exact software FMA (libm::fma) on
+#   non-FMA ISAs (baseline x86-64 without FMA, i686, non-relaxed wasm128) so
+#   every target reproduces the exact FMA oracle bits (slower on non-FMA ISAs).
 # - math-libm: pure-Rust libm crate for every function; deterministic, slower.
 # - math-rust: std f64 methods (host libm); fast, host-dependent bits.
 # If several are enabled (features unify), explicit opt-ins win over the
@@ -34,6 +39,7 @@ repository.workspace = true
 # - lcms2-api: lcms::lcms2 — a drop-in API shim matching the `lcms2`
 #   crate's shape (Transform<I,O> + Pod pixels) for easy migrations.
 default = ["math-zen"]
+precise-portable = []
 little-cms-api = []
 lcms2-api = []
 math-rust = []

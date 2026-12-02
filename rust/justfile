@@ -206,6 +206,7 @@ clippy:
     cargo clippy --workspace --all-targets --features "little-cms-api lcms2-api"
     cargo clippy --workspace --all-targets
     cargo clippy -p lcms --all-targets --no-default-features --features math-zen
+    cargo clippy -p lcms --all-targets --no-default-features --features "math-zen precise-portable"
     cargo clippy -p lcms --all-targets --no-default-features --features math-libm
     cargo clippy -p lcms --all-targets --no-default-features --features math-rust
 
