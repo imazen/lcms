@@ -21,7 +21,7 @@ output bit for bit by default, with opt-in ICC.1 specification modes.
 - **Migration.** The `lcms2-api` feature follows most of the API of the
   [`lcms2`](https://crates.io/crates/lcms2) crate.
 
-Rust 1.89 or later · AGPL-3.0 or commercial license.
+Rust 1.89 or later · MIT or Apache-2.0.
 
 ## Quick start
 
@@ -80,11 +80,10 @@ linking, black-point and gamut operations, and colorimetry.
 
 ## License
 
-Open-source users can use `lcms` under the
-[AGPL-3.0](https://github.com/imazen/lcms/blob/main/LICENSE-AGPL3).
-[Commercial licenses](https://github.com/imazen/lcms/blob/main/LICENSE-COMMERCIAL)
-with permissive terms start at $1 and scale with organization revenue and
-employee count: see [imazen.io/pricing](https://www.imazen.io/pricing).
+Licensed under either of
+[MIT](https://github.com/imazen/lcms/blob/main/LICENSE-MIT) or
+[Apache-2.0](https://github.com/imazen/lcms/blob/main/LICENSE-APACHE), at
+your option.
 
 The `reference/lcms2` submodule keeps its upstream MIT license. The Rust
 port is a derivative work of that MIT-licensed C source; its copyright

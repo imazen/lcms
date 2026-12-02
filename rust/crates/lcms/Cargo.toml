@@ -9,7 +9,7 @@ keywords = ["icc", "color", "color-management", "lcms", "profile"]
 categories = ["multimedia::images", "graphics"]
 # The crate itself: sources, license texts, the crates.io README and the
 # changelog. Tests, examples, benches and docs stay in the repository.
-include = ["/src", "LICENSE-AGPL3", "LICENSE-COMMERCIAL", "LICENSE-LCMS2-MIT", "README.crates.md", "CHANGELOG.md"]
+include = ["/src", "LICENSE-MIT", "LICENSE-APACHE", "LICENSE-LCMS2-MIT", "README.crates.md", "CHANGELOG.md"]
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

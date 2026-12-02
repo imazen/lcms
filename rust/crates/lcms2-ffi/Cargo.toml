@@ -3,7 +3,7 @@ name = "lcms2-ffi"
 version = "0.1.0"
 edition = "2024"
 rust-version.workspace = true
-license = "AGPL-3.0-only OR LicenseRef-Imazen-Commercial"
+license = "MIT OR Apache-2.0"
 description = "Parity-testing C ABI for the Rust Little CMS port; not for production use (use Little CMS itself)"
 publish = false
 
