@@ -1250,6 +1250,23 @@ pub fn pipeline_alloc(
     Some(lut)
 }
 
+#[cfg(all(
+    feature = "math-zen",
+    not(feature = "math-rust"),
+    not(feature = "math-libm")
+))]
+#[derive(Clone, Copy)]
+pub(crate) enum FloatStageRef<'a> {
+    Curves(&'a [ToneCurve; 3]),
+    Matrix {
+        matrix: [[f64; 3]; 3],
+        offset: Option<[f64; 3]>,
+    },
+    Xyz2Lab,
+    Lab2Xyz,
+    ClipNegatives,
+}
+
 impl Pipeline {
     pub(crate) fn float_matrix_shaper(&self) -> Option<(&[ToneCurve; 3], &Stage, &[ToneCurve; 3])> {
         if !self.uses_compact_float_eval() || self.input_channels != 3 || self.output_channels != 3
@@ -1279,6 +1296,61 @@ impl Pipeline {
             matrix,
             encode.as_slice().try_into().ok()?,
         ))
+    }
+
+    #[cfg(all(
+        feature = "math-zen",
+        not(feature = "math-rust"),
+        not(feature = "math-libm")
+    ))]
+    pub(crate) fn float_stage_chain(&self) -> Option<([FloatStageRef<'_>; 8], usize)> {
+        if !self.uses_compact_float_eval() || self.input_channels != 3 || self.output_channels != 3
+        {
+            return None;
+        }
+        let mut stages = [FloatStageRef::ClipNegatives; 8];
+        let mut len = 0usize;
+        let mut cur = self.elements.as_deref();
+        while let Some(stage) = cur {
+            if len >= stages.len() || stage.input_channels != 3 || stage.output_channels != 3 {
+                return None;
+            }
+            let kind = if std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_curves as StageEvalFn) {
+                let StageData::ToneCurves(curves) = &stage.data else {
+                    return None;
+                };
+                FloatStageRef::Curves(curves.as_slice().try_into().ok()?)
+            } else if std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_matrix as StageEvalFn) {
+                let StageData::Matrix { double, offset } = &stage.data else {
+                    return None;
+                };
+                let (rows, rem) = double.as_chunks::<3>();
+                let matrix: [[f64; 3]; 3] = rows.try_into().ok()?;
+                if !rem.is_empty() {
+                    return None;
+                }
+                let offset = match offset {
+                    Some(off) => Some(off.as_slice().try_into().ok()?),
+                    None => None,
+                };
+                FloatStageRef::Matrix { matrix, offset }
+            } else if std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_xyz2lab as StageEvalFn) {
+                FloatStageRef::Xyz2Lab
+            } else if std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_lab2xyz as StageEvalFn) {
+                FloatStageRef::Lab2Xyz
+            } else if std::ptr::fn_addr_eq(stage.eval_ptr, clipper as StageEvalFn) {
+                FloatStageRef::ClipNegatives
+            } else {
+                return None;
+            };
+            stages[len] = kind;
+            len += 1;
+            cur = stage.next.as_deref();
+        }
+        if len == 0 {
+            return None;
+        }
+        Some((stages, len))
     }
 
     /// `cmsPipelineInputChannels`

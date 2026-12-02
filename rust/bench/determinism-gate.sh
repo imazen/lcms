@@ -9,7 +9,7 @@
 # Rust, and `forbid(unsafe_code)` is unconditional.
 #
 # Legs:
-#   1. default (math-libm + interposed oracle): ALL cells must be C==R
+#   1. default (math-zen + interposed oracle): ALL cells must be C==R
 #      — parity under canonical math.
 #   2. LCMS_CREF_MATH=sys (system-libm oracle): divergence must stay
 #      confined to the transcendental cells — documents the libm delta.
@@ -24,7 +24,7 @@ GOLDENS=""
 TRIPLE=$(rustc -vV | awk '/host:/{print $2}')
 
 run_manifest () {
-    cargo test -p lcms --test determinism "$@" -- --nocapture 2>&1 \
+    cargo test -p lcms --features little-cms-api --test determinism "$@" -- --nocapture 2>&1 \
         | grep -E '^(CELL|DIGEST)'
 }
 
@@ -55,7 +55,7 @@ check () { # $1 label $2 cells $3 mode (all|confined)
 ABI=$(run_manifest)
 SYS=$(LCMS_CREF_MATH=sys run_manifest)
 
-check "abi(libm)" "$ABI" all
+check "abi(math-zen)" "$ABI" all
 check "sys-libm" "$SYS" confined
 
 echo "$ABI" | grep DIGEST | sed 's/^/abi /'

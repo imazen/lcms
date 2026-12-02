@@ -32,9 +32,10 @@ writable cases, typed refusals and unimplemented semantics in
    `api_c_parity` before the change). **Stamp v7 (2026-12-02), every
    non-MSVC target:** `-ffp-contract=off` (clang/GCC fuse a*b+c on aarch64;
    Rust never does). A no-op on x86_64: the full suite was unchanged there.
-3. **The oracle runs the port's libm.** `lcms-cref`'s `math_abi` defines
+3. **The oracle runs the port's math provider.** `lcms-cref`'s `math_abi` defines
    `pow`/`sin`/... (and `sincos`, Apple's `__sincos_stret`/`__exp10`) so C
-   resolves them to the `libm` crate, as the port does under `math-libm`.
+   resolves them to the same deterministic provider `lcms` uses (`math-zen`
+   by default, or `math-libm` when opted in).
    Not on Windows (MSVC CRT link collisions). Verified 2026-12-02: Linux
    aarch64 (glibc) and macOS arm64 run the full parity suite with one
    documented non-ASCII MLU difference each; CI gates Linux x64 only.

@@ -9,7 +9,7 @@ keywords = ["icc", "color", "color-management", "lcms", "profile"]
 categories = ["multimedia::images", "graphics"]
 # The crate itself: sources, license texts, the crates.io README and the
 # changelog. Tests, examples, benches and docs stay in the repository.
-include = ["/src", "LICENSE-MIT", "LICENSE-APACHE", "LICENSE-LCMS2-MIT", "README.crates.md", "CHANGELOG.md"]
+include = ["/src", "LICENSE-MIT", "LICENSE-APACHE", "LICENSE-LCMS2-MIT", "LICENSE-ARM-MIT", "README.crates.md", "CHANGELOG.md"]
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -20,11 +20,12 @@ repository.workspace = true
 
 [features]
 # Math provider for transcendental fns (the lcms math module) — pick one.
-# - math-libm (default): pure-Rust libm; deterministic, unsafe-free.
-# - math-rust: pure f64 methods; host-deterministic, not oracle-exact.
-# - math-zen: reserved for a correctly-rounded zenmath impl.
-# If several are enabled (features unify), opt-ins win over the default:
-# math-rust, then math-zen, then math-libm.
+# - math-zen (default): ported Arm optimized-routines pow/exp/exp2/log/log2
+#   (non-FMA, safe Rust) + libm crate for the rest; deterministic, fast.
+# - math-libm: pure-Rust libm crate for every function; deterministic, slower.
+# - math-rust: std f64 methods (host libm); fast, host-dependent bits.
+# If several are enabled (features unify), explicit opt-ins win over the
+# default: math-rust, then math-libm, then math-zen.
 # Surface features:
 # - little-cms-api: the C-parity `cms*`/`pub mod` surface — what the
 #   differential gates test (opt-in; `cargo test` needs it). Off => those
@@ -32,11 +33,11 @@ repository.workspace = true
 #   compat under lcms2-api).
 # - lcms2-api: lcms::lcms2 — a drop-in API shim matching the `lcms2`
 #   crate's shape (Transform<I,O> + Pod pixels) for easy migrations.
-default = ["math-libm"]
+default = ["math-zen"]
 little-cms-api = []
 lcms2-api = []
 math-rust = []
-math-zen = []
+math-zen = ["dep:libm"]
 math-libm = ["dep:libm"]
 
 [dependencies]

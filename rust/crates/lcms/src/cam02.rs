@@ -194,8 +194,10 @@ fn inverse_correlates(mut clr: Cam02Color, m: &CieCam02) -> Cam02Color {
         clr.b = 0.0;
     } else {
         let hr = clr.h * d2r;
-        // C merges sin(hr)/cos(hr) into one sincos libcall at -O2
-        let (sh, ch) = hr.sin_cos();
+        // C merges sin(hr)/cos(hr) into one sincos libcall at -O2; route
+        // through crate::math::sin_cos so deterministic providers don't fall
+        // back to the host libm.
+        let (sh, ch) = crate::math::sin_cos(hr);
         let p1 = e / t;
         let p3 = 21.0 / 20.0;
 

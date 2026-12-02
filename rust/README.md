@@ -219,12 +219,14 @@ whole pixel path is `&self` on shared state — no locks anywhere.
 ## Cargo features
 
 Ordinary Rust consumers can use the default features. Cargo selects
-`math-libm` for the transcendental math backend. Builds that disable
-default features select one provider explicitly. `math-rust` uses
-`f64` methods, and `math-zen` currently uses the same implementation
-while reserving the feature name for a future provider. When features
-unify to more than one provider, the opt-in wins: `math-rust`, then
-`math-zen`, then `math-libm`.
+`math-zen` for the transcendental math backend: ported non-FMA Arm
+Optimized Routines `pow`, `exp`, `exp2`, `ln`, and `log2` in safe Rust,
+plus the pure-Rust `libm` crate for the remaining functions (same bits on
+every host, including `wasm32`). Builds that disable default features
+select one provider explicitly: `math-libm` uses the pure-Rust `libm`
+crate for every function, and `math-rust` uses `f64` methods (host libm).
+When features unify to more than one provider, explicit opt-ins win over
+the default: **`math-rust`**, then **`math-libm`**, then **`math-zen`**.
 
 Use `little-cms-api` for the C-shaped Rust surface and `lcms2-api`
 for the migration facade. ICC behavior modes are runtime API choices.

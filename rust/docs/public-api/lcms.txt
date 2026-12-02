@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: lcms.txt 1080 lines (supported surface) | lcms.features.txt 2249 added (features: lcms2-api,little-cms-api,math-libm) | lcms.internal.txt 88 lines (88 hidden + 0 excluded-feature)
+# files: lcms.txt 1080 lines (supported surface) | lcms.features.txt 2249 added (features: lcms2-api,little-cms-api,math-zen) | lcms.internal.txt 94 lines (94 hidden + 0 excluded-feature)
 
 ## summary
 #

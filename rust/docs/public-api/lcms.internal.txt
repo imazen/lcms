@@ -1,5 +1,5 @@
 # lcms public API — doc(hidden) items and excluded-feature surface
-# excluded features: math-rust,math-zen
+# excluded features: math-libm,math-rust
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -9,13 +9,16 @@
 
 ## summary
 #
+#   pub modules                                 1
 #   pub consts/statics                          1
-#   free functions                              4
+#   free functions                              9
 #   inherent methods                           13
 #   struct fields                               2
 #   trait roster entries (type × trait)        68
 #
 # per-module pub lines:
+#   (root)                            1
+#   __cref_math                       5
 #   api                               8
 #   cnvrt                             2
 #   context                           1
@@ -25,8 +28,13 @@
 #   types                             1
 #   xform                             1
 
-## items (20 lines)
+## items (26 lines)
 
+pub fn __cref_math::exp(f64) -> core::option::Option<f64>
+pub fn __cref_math::exp2(f64) -> core::option::Option<f64>
+pub fn __cref_math::log(f64) -> core::option::Option<f64>
+pub fn __cref_math::log2(f64) -> core::option::Option<f64>
+pub fn __cref_math::pow(f64, f64) -> core::option::Option<f64>
 pub fn api::ColorSpace::assert_fields_are_eq(&self)
 pub fn api::Error::assert_fields_are_eq(&self)
 pub fn api::ErrorKind::assert_fields_are_eq(&self)
@@ -46,6 +54,7 @@ pub fn lcms2::PixelType::assert_fields_are_eq(&self)
 pub fn xform::dbg_detect_rgb_profile_gamma(&mut profile::IccProfile, f64) -> f64
 pub context::Context::behavior_mode: api::BehaviorMode
 pub types::Context::behavior_mode: api::BehaviorMode
+pub mod __cref_math
 pub static err::GLOBAL_LOG_HOOK: std::sync::poison::mutex::Mutex<core::option::Option<context::LogErrorHandler>>
 
 ## trait impls (68 types)
