@@ -4,11 +4,9 @@
 
 ### QUEUED BREAKING CHANGES
 
-- `lcms2-api` shim: `Profile::new_rgb` takes `(&CIExyY, &CIExyYTRIPLE, &[&ToneCurve])`; `Profile::pcs` returns `ColorSpaceSignature`; `remove_tag` returns `bool`; `MLU::new` takes `usize`; `ColorSpaceSignatureExt::pixel_type` returns `PixelType`; `ThreadContext::supported_intents` returns C's intent names; `ColorimetricIntentImageState` uses the ICC signature values; `ViewingConditions` has the lcms2-sys field names; `new_lab4_context` takes a white point; unknown header values read as the lcms2 crate's defaults. (50223eb7)
-
 ### Added
 
-- `lcms2-api` shim matches `lcms2` 6.3.0: 563 of 571 API items and 126 of 139 checked signatures, all 157 `PixelFormat` constants, the remaining `Intent` and `ColorSpaceSignature` variants, profile header and query methods, context-generic constructors, transform format and global-state accessors; `just lcms2-api-probe` remeasures. (50223eb7)
+- `lcms2-api` shim matches `lcms2` 6.3.0: 563 of 571 API items and 126 of 139 checked signatures, all 157 `PixelFormat` constants, the remaining `Intent` and `ColorSpaceSignature` variants, profile header and query methods, context-generic constructors, transform format and global-state accessors; `just lcms2-api-probe` remeasures. (25393b12)
 
 - Add explicit sampled tone curves for eligible packed float matrix-shaper plans. (61129f85)
 
@@ -20,9 +18,11 @@
 
 ### Changed
 
-- Point C and C++ users to Little CMS; the `lcms2-ffi` C ABI and `lcms-cref` oracle are for parity testing only, and `lcms2-ffi` is no longer publishable. (00929373)
-- Accelerate packed RGB8 matrix-shaper and CLUT transforms and default-grid RGB16 CLUT transforms on AVX2-capable x86-64 while preserving stock Little CMS output. (3dc4a616)
-- Fuse exact packed RGBF32 and CMYKF32 device-link CLUT transforms. (cab8ba28b5)
+- Align `lcms2-api` shim signatures with `lcms2` 6.3.0 (the shim has no users yet): `Profile::new_rgb` takes `(&CIExyY, &CIExyYTRIPLE, &[&ToneCurve])`; `Profile::pcs` returns `ColorSpaceSignature`; `remove_tag` returns `bool`; `MLU::new` takes `usize`; `ColorSpaceSignatureExt::pixel_type` returns `PixelType`; `ThreadContext::supported_intents` returns C's intent names; `ColorimetricIntentImageState` uses the ICC signature values; `ViewingConditions` has the lcms2-sys field names; `new_lab4_context` takes a white point; unknown header values read as the lcms2 crate's defaults.; drop the duplicate spellings `CIEXYZTRIPLE`, `CIELAB`, `PixelFormat::LAB_*`/`RGBA_DBL` and `Transform::new_proofing_flags`. (25393b12, 5334eabb)
+
+- Point C and C++ users to Little CMS; the `lcms2-ffi` C ABI and `lcms-cref` oracle are for parity testing only, and `lcms2-ffi` is no longer publishable. (93ce8281)
+- Accelerate packed RGB8 matrix-shaper and CLUT transforms and default-grid RGB16 CLUT transforms on AVX2-capable x86-64 while preserving stock Little CMS output. (f93411cc)
+- Fuse exact packed RGBF32 and CMYKF32 device-link CLUT transforms. (0faedf7c1d)
 - Pack exact byte output tables and copy alpha in the main RGB8 matrix-shaper loop. (61129f85)
 
 - Declare Rust 1.89 as the minimum supported version for the workspace. (171eeebcc9)
@@ -31,16 +31,16 @@
 
 ### Fixed
 
-- `detect_black_point` returns no black point for intents a profile can't use as input, as C does (was a zero XYZ). (d7d00bc0)
-- Parity C ABI: `cmsCreateProofingTransform` builds a plain transform without the proofing flags and applies BPC to the first two profiles only, as C does. (7c2edda9)
+- `detect_black_point` returns no black point for intents a profile can't use as input, as C does (was a zero XYZ). (0737bfa5)
+- Parity C ABI: `cmsCreateProofingTransform` builds a plain transform without the proofing flags and applies BPC to the first two profiles only, as C does. (4e2ff8ef)
 
-- `lcms2-api` shim transforms now honor black-point compensation, use the global adaptation state (was 3.0) and build C's proofing layout; opened profiles save and hash as the lcms2 crate does instead of re-encoding every tag. (50223eb7)
+- `lcms2-api` shim transforms now honor black-point compensation, use the global adaptation state (was 3.0) and build C's proofing layout; opened profiles save and hash as the lcms2 crate does instead of re-encoding every tag. (25393b12)
 
 - Supply all variadic output pointers to the C stage retrieval gate and check real RGB and CMYK profiles with nonuniform input. (a64c59ab)
 
-- Prepare the inverse type 4 cutoff once per curve while preserving mutable Little CMS evaluators. (9570acf721)
-- Precompute exact wrapping matrix-shaper products for packed RGB8 plans. (42ed35fc4b)
-- Speed up packed matrix-shaper and CLUT transforms and correct the final RGB8 CLUT corner lookup. (56bc4f4c)
-- Preserve RGBA float alpha, CMYK float ink units, and gray output formatting in fused transforms. (0596a24ea4)
+- Prepare the inverse type 4 cutoff once per curve while preserving mutable Little CMS evaluators. (0696cef478)
+- Precompute exact wrapping matrix-shaper products for packed RGB8 plans. (1f0289dd55)
+- Speed up packed matrix-shaper and CLUT transforms and correct the final RGB8 CLUT corner lookup. (6b6e706e)
+- Preserve RGBA float alpha, CMYK float ink units, and gray output formatting in fused transforms. (bd4bad00d2)
 - Correct native date storage and planar stride buffer sizing in the C oracle tests. (929c4c0745)
 - Honor ICC LUT precedence and direct absolute PCS, preserve legacy LUT encodings on resave, and validate SpecExact export models. (732a9f3c12)
