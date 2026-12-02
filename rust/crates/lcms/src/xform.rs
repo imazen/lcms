@@ -1228,6 +1228,30 @@ const BGR8: u32 = RGB8 | 1 << 10;
 const BGRA8: u32 = RGBA8 | 1 << 10 | 1 << 14;
 const RGB_FLT: u32 = 1 << 22 | 4 << 16 | 3 << 3 | 4;
 const RGBA_FLT: u32 = RGB_FLT | 1 << 7;
+#[cfg(all(
+    feature = "math-zen",
+    not(feature = "math-rust"),
+    not(feature = "math-libm")
+))]
+const LAB_FLT: u32 = 1 << 22 | 10 << 16 | 3 << 3 | 4;
+#[cfg(all(
+    feature = "math-zen",
+    not(feature = "math-rust"),
+    not(feature = "math-libm")
+))]
+const LABA_FLT: u32 = LAB_FLT | 1 << 7;
+#[cfg(all(
+    feature = "math-zen",
+    not(feature = "math-rust"),
+    not(feature = "math-libm")
+))]
+const XYZ_FLT: u32 = 1 << 22 | 9 << 16 | 3 << 3 | 4;
+#[cfg(all(
+    feature = "math-zen",
+    not(feature = "math-rust"),
+    not(feature = "math-libm")
+))]
+const XYZA_FLT: u32 = XYZ_FLT | 1 << 7;
 const CMYK_FLT: u32 = 1 << 22 | 6 << 16 | 4 << 3 | 4;
 
 impl TransformPlan {
@@ -2776,6 +2800,15 @@ impl TransformPlan {
                     ))]
                     if crate::math_zen_simd::try_packed_float_matrix_shaper::<3>(
                         l, input, output, ppl, lines, stride,
+                    ) || crate::math_zen_simd::try_packed_float_stage_chain(
+                        l,
+                        crate::math_zen_simd::FloatUnpack::Rgb3,
+                        crate::math_zen_simd::FloatPack::Rgb3,
+                        input,
+                        output,
+                        ppl,
+                        lines,
+                        stride,
                     ) {
                         return;
                     }
@@ -2797,6 +2830,15 @@ impl TransformPlan {
                     ))]
                     if crate::math_zen_simd::try_packed_float_matrix_shaper::<4>(
                         l, input, output, ppl, lines, stride,
+                    ) || crate::math_zen_simd::try_packed_float_stage_chain(
+                        l,
+                        crate::math_zen_simd::FloatUnpack::Rgba4,
+                        crate::math_zen_simd::FloatPack::Rgba4,
+                        input,
+                        output,
+                        ppl,
+                        lines,
+                        stride,
                     ) {
                         return;
                     }
@@ -2822,6 +2864,129 @@ impl TransformPlan {
                     );
                 }
                 _ => {}
+            }
+        }
+        #[cfg(all(
+            feature = "math-zen",
+            not(feature = "math-rust"),
+            not(feature = "math-libm")
+        ))]
+        if !gamut
+            && self.float_matrix_shaper.is_none()
+            && let Some(l) = self.lut.as_ref()
+            && l.input_channels() == 3
+            && l.output_channels() == 3
+            && l.uses_compact_float_eval()
+        {
+            use crate::math_zen_simd::{FloatPack, FloatUnpack};
+            let unpack_kind = match self.input_format {
+                RGB_FLT
+                    if std::ptr::fn_addr_eq(
+                        unroll,
+                        crate::pack::unroll_floats_to_float as crate::pack::UnpackF32Fn,
+                    ) =>
+                {
+                    Some(FloatUnpack::Rgb3)
+                }
+                RGBA_FLT
+                    if std::ptr::fn_addr_eq(
+                        unroll,
+                        crate::pack::unroll_floats_to_float as crate::pack::UnpackF32Fn,
+                    ) =>
+                {
+                    Some(FloatUnpack::Rgba4)
+                }
+                LAB_FLT
+                    if std::ptr::fn_addr_eq(
+                        unroll,
+                        crate::pack::unroll_lab_float_to_float as crate::pack::UnpackF32Fn,
+                    ) =>
+                {
+                    Some(FloatUnpack::Lab3)
+                }
+                LABA_FLT
+                    if std::ptr::fn_addr_eq(
+                        unroll,
+                        crate::pack::unroll_lab_float_to_float as crate::pack::UnpackF32Fn,
+                    ) =>
+                {
+                    Some(FloatUnpack::Laba4)
+                }
+                XYZ_FLT
+                    if std::ptr::fn_addr_eq(
+                        unroll,
+                        crate::pack::unroll_xyz_float_to_float as crate::pack::UnpackF32Fn,
+                    ) =>
+                {
+                    Some(FloatUnpack::Xyz3)
+                }
+                XYZA_FLT
+                    if std::ptr::fn_addr_eq(
+                        unroll,
+                        crate::pack::unroll_xyz_float_to_float as crate::pack::UnpackF32Fn,
+                    ) =>
+                {
+                    Some(FloatUnpack::Xyza4)
+                }
+                _ => None,
+            };
+            let pack_kind = match self.output_format {
+                RGB_FLT
+                    if std::ptr::fn_addr_eq(
+                        pack,
+                        crate::pack::pack_floats_from_float as crate::pack::PackF32Fn,
+                    ) =>
+                {
+                    Some(FloatPack::Rgb3)
+                }
+                RGBA_FLT
+                    if std::ptr::fn_addr_eq(
+                        pack,
+                        crate::pack::pack_floats_from_float as crate::pack::PackF32Fn,
+                    ) =>
+                {
+                    Some(FloatPack::Rgba4)
+                }
+                LAB_FLT
+                    if std::ptr::fn_addr_eq(
+                        pack,
+                        crate::pack::pack_lab_float_from_float as crate::pack::PackF32Fn,
+                    ) =>
+                {
+                    Some(FloatPack::Lab3)
+                }
+                LABA_FLT
+                    if std::ptr::fn_addr_eq(
+                        pack,
+                        crate::pack::pack_lab_float_from_float as crate::pack::PackF32Fn,
+                    ) =>
+                {
+                    Some(FloatPack::Laba4)
+                }
+                XYZ_FLT
+                    if std::ptr::fn_addr_eq(
+                        pack,
+                        crate::pack::pack_xyz_float_from_float as crate::pack::PackF32Fn,
+                    ) =>
+                {
+                    Some(FloatPack::Xyz3)
+                }
+                XYZA_FLT
+                    if std::ptr::fn_addr_eq(
+                        pack,
+                        crate::pack::pack_xyz_float_from_float as crate::pack::PackF32Fn,
+                    ) =>
+                {
+                    Some(FloatPack::Xyza4)
+                }
+                _ => None,
+            };
+            if let (Some(u), Some(p)) = (unpack_kind, pack_kind)
+                && crate::math_zen_simd::try_packed_float_stage_chain(
+                    l, u, p, input, output, ppl, lines, stride,
+                )
+            {
+                return;
             }
         }
         let mut f_in = [0f32; MAX_CHANNELS];
