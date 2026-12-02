@@ -25,8 +25,8 @@ lcms2::Pipeline: AsMut<lut::Pipeline>, AsRef<lut::Pipeline>, Deref, DerefMut
 lcms2::PixelFormat: Clone, Copy, Debug, Eq, PartialEq
 lcms2::PixelType: Clone, Copy, Debug, Eq, Hash, PartialEq
 lcms2::Profile<C>: Debug
+lcms2::Profile<C>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 lcms2::ProfileClassSignature: Clone, Copy, Debug, Eq, Hash, PartialEq
-lcms2::Profile<C>: !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 lcms2::Stage: AsMut<lut::Stage>, AsRef<lut::Stage>, Deref, DerefMut
 lcms2::Surround: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 lcms2::Tag<'a>: Debug
@@ -317,7 +317,7 @@ pub fn lcms2::ProfileClassSignature::from_u32(u32) -> core::option::Option<Self>
 pub fn lcms2::ProfileClassSignature::to_u32(self) -> u32
 pub fn lcms2::Profile<C>::link_tag(&mut self, lcms2::TagSignature, lcms2::TagSignature) -> bool
 pub fn lcms2::Profile<C>::new_bchsw_abstract_context(impl core::convert::AsRef<C>, usize, f64, f64, f64, f64, core::option::Option<(u32, u32)>) -> lcms2::LCMSResult<Self>
-pub fn lcms2::Profile<C>::new_file_context<P: core::convert::AsRef<std::path::Path>>(impl core::convert::AsRef<C>, P) -> std::io::error::Result<Self>
+pub fn lcms2::Profile<C>::new_file_context<P: core::convert::AsRef<std::path::Path>>(impl core::convert::AsRef<C>, P) -> core::io::error::Result<Self>
 pub fn lcms2::Profile<C>::new_gray_context(impl core::convert::AsRef<C>, &lcms2::CIExyY, &lcms2::ToneCurveRef) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Profile<C>::new_icc_context(impl core::convert::AsRef<C>, &[u8]) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Profile<C>::new_lab2_context(impl core::convert::AsRef<C>, &lcms2::CIExyY) -> lcms2::LCMSResult<Self>
@@ -332,7 +332,7 @@ pub fn lcms2::Profile<C>::pcs(&self) -> lcms2::ColorSpaceSignature
 pub fn lcms2::Profile<C>::profile_id(&self) -> lcms2::ProfileID
 pub fn lcms2::Profile<C>::read_tag<'a>(&'a self, lcms2::TagSignature) -> lcms2::Tag<'a>
 pub fn lcms2::Profile<C>::remove_tag(&mut self, lcms2::TagSignature) -> bool
-pub fn lcms2::Profile<C>::save_profile_to_file(&mut self, &std::path::Path) -> std::io::error::Result<()>
+pub fn lcms2::Profile<C>::save_profile_to_file(&mut self, &std::path::Path) -> core::io::error::Result<()>
 pub fn lcms2::Profile<C>::set_color_space(&mut self, lcms2::ColorSpaceSignature)
 pub fn lcms2::Profile<C>::set_default_profile_id(&mut self)
 pub fn lcms2::Profile<C>::set_device_class(&mut self, lcms2::ProfileClassSignature)
@@ -352,7 +352,7 @@ pub fn lcms2::Profile<C>::version(&self) -> f64
 pub fn lcms2::Profile<C>::write_tag(&mut self, lcms2::TagSignature, lcms2::Tag<'_>) -> bool
 pub fn lcms2::Profile<lcms2::GlobalContext>::ink_limiting(lcms2::ColorSpaceSignature, f64) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_device_link<I: core::marker::Copy + bytemuck::pod::Pod, O: core::marker::Copy + bytemuck::pod::Pod>(&lcms2::Transform<I, O>, f64, lcms2::Flags) -> lcms2::LCMSResult<Self>
-pub fn lcms2::Profile<lcms2::GlobalContext>::new_file<P: core::convert::AsRef<std::path::Path>>(P) -> std::io::error::Result<Self>
+pub fn lcms2::Profile<lcms2::GlobalContext>::new_file<P: core::convert::AsRef<std::path::Path>>(P) -> core::io::error::Result<Self>
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_gray(&lcms2::CIExyY, &lcms2::ToneCurveRef) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_icc(&[u8]) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_lab2() -> Self

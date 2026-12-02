@@ -176,6 +176,11 @@ coverage-cref:
 ## API docs --------------------------------------------------------------------
 
 # Regenerate the public-API surface snapshots (docs/public-api/).
+# rustdoc JSON (and so the snapshot text) changes between nightlies: pin one,
+# so CI and every host agree. Nightlies from 2026-12 add auto traits that
+# zenutils-apidoc 0.1.1 misreads. Override with ZEN_API_DOC_TOOLCHAIN.
+export ZEN_API_DOC_TOOLCHAIN := env_var_or_default("ZEN_API_DOC_TOOLCHAIN", "nightly-2026-10-06")
+
 api-doc:
     cargo test --manifest-path apidoc/Cargo.toml
     grep 'lcms2::' docs/public-api/lcms.features.txt | sort -u > docs/public-api/lcms2-shim.txt

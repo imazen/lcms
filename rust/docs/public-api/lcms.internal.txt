@@ -11,62 +11,38 @@
 #
 #   pub consts/statics                          1
 #   free functions                              4
-#   inherent methods                           33
+#   inherent methods                           13
 #   struct fields                               2
 #   trait roster entries (type × trait)        68
 #
 # per-module pub lines:
-#   api                              11
-#   cgats                             2
+#   api                               8
 #   cnvrt                             2
-#   context                           2
+#   context                           1
 #   err                               1
 #   gamma                             1
-#   gbd                               1
-#   intrp                             1
-#   lcms2                            16
-#   lut                               1
+#   lcms2                             5
 #   types                             1
 #   xform                             1
 
-## items (40 lines)
+## items (20 lines)
 
-pub fn api::BehaviorMode::assert_fields_are_eq(&self)
 pub fn api::ColorSpace::assert_fields_are_eq(&self)
 pub fn api::Error::assert_fields_are_eq(&self)
 pub fn api::ErrorKind::assert_fields_are_eq(&self)
 pub fn api::Format::assert_fields_are_eq(&self)
-pub fn api::InfoType::assert_fields_are_eq(&self)
-pub fn api::Intent::assert_fields_are_eq(&self)
 pub fn api::Locale::assert_fields_are_eq(&self)
 pub fn api::ProfileClass::assert_fields_are_eq(&self)
 pub fn api::ProfileReadWarning::assert_fields_are_eq(&self)
 pub fn api::Tag::assert_fields_are_eq(&self)
-pub fn cgats::Symbol::assert_fields_are_eq(&self)
-pub fn cgats::WriteMode::assert_fields_are_eq(&self)
 pub fn cnvrt::dbg_default_icc_intents(core::option::Option<&context::Context>, &mut [alloc::boxed::Box<profile::IccProfile>], &[u32], &mut [bool], &[f64], u32) -> core::option::Option<lut::Pipeline>
 pub fn cnvrt::dbg_detect_tac(&mut profile::IccProfile) -> f64
-pub fn context::PluginType::assert_fields_are_eq(&self)
 pub fn gamma::dbg_allocate_tone_curve_struct(core::option::Option<&context::Context>, u32, u32, core::option::Option<&[gamma::CurveSegment]>, core::option::Option<&[u16]>) -> core::option::Option<gamma::ToneCurve>
-pub fn gbd::GdbPointType::assert_fields_are_eq(&self)
-pub fn intrp::KernelKind::assert_fields_are_eq(&self)
-pub fn lcms2::AllowCache::assert_fields_are_eq(&self)
-pub fn lcms2::ColorSpaceSignature::assert_fields_are_eq(&self)
-pub fn lcms2::ColorimetricIntentImageState::assert_fields_are_eq(&self)
-pub fn lcms2::DisallowCache::assert_fields_are_eq(&self)
-pub fn lcms2::Error::assert_fields_are_eq(&self)
 pub fn lcms2::Flags<F>::assert_fields_are_eq(&self)
-pub fn lcms2::InfoType::assert_fields_are_eq(&self)
-pub fn lcms2::Intent::assert_fields_are_eq(&self)
 pub fn lcms2::Locale::assert_fields_are_eq(&self)
 pub fn lcms2::NamedColorInfo::assert_fields_are_eq(&self)
 pub fn lcms2::PixelFormat::assert_fields_are_eq(&self)
 pub fn lcms2::PixelType::assert_fields_are_eq(&self)
-pub fn lcms2::ProfileClassSignature::assert_fields_are_eq(&self)
-pub fn lcms2::Surround::assert_fields_are_eq(&self)
-pub fn lcms2::TagSignature::assert_fields_are_eq(&self)
-pub fn lcms2::TechnologySignature::assert_fields_are_eq(&self)
-pub fn lut::StageLoc::assert_fields_are_eq(&self)
 pub fn xform::dbg_detect_rgb_profile_gamma(&mut profile::IccProfile, f64) -> f64
 pub context::Context::behavior_mode: api::BehaviorMode
 pub types::Context::behavior_mode: api::BehaviorMode

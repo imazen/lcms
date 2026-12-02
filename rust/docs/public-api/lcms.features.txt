@@ -623,9 +623,9 @@ pub const half_tables::SHIFT: [u8; 512]
 pub mod intrp
 pub enum intrp::InterpTable<'a>
 pub intrp::InterpTable::F32(&'a [f32])
-pub intrp::InterpTable::F32Rc(alloc::sync::Arc<[f32]>)
+pub intrp::InterpTable::F32Rc(alloc::rcs::arc::Arc<[f32]>)
 pub intrp::InterpTable::U16(&'a [u16])
-pub intrp::InterpTable::U16Rc(alloc::sync::Arc<[u16]>)
+pub intrp::InterpTable::U16Rc(alloc::rcs::arc::Arc<[u16]>)
 pub enum intrp::Interpolation
 pub intrp::Interpolation::Lerp16(intrp::InterpFn16)
 pub intrp::Interpolation::LerpFloat(intrp::InterpFnFloat)
@@ -688,7 +688,7 @@ pub type intrp::InterpFn16 = fn(&[u16], &mut [u16], &intrp::InterpParams<'_>)
 pub type intrp::InterpFnFloat = fn(&[f32], &mut [f32], &intrp::InterpParams<'_>)
 pub mod io
 pub enum io::IoStream
-pub io::IoStream::File(std::io::buffered::bufreader::BufReader<std::fs::File>)
+pub io::IoStream::File(alloc::io::buffered::bufreader::BufReader<std::fs::File>)
 pub io::IoStream::Mem(io::FileMem)
 pub io::IoStream::Null
 pub io::IoStream::Null::pointer: u32
@@ -1194,7 +1194,7 @@ pub struct lcms2::PixelType(pub u32)
 pub struct lcms2::Profile<C>
 pub fn lcms2::Profile<lcms2::GlobalContext>::ink_limiting(lcms2::ColorSpaceSignature, f64) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_device_link<I: core::marker::Copy + bytemuck::pod::Pod, O: core::marker::Copy + bytemuck::pod::Pod>(&lcms2::Transform<I, O>, f64, lcms2::Flags) -> lcms2::LCMSResult<Self>
-pub fn lcms2::Profile<lcms2::GlobalContext>::new_file<P: core::convert::AsRef<std::path::Path>>(P) -> std::io::error::Result<Self>
+pub fn lcms2::Profile<lcms2::GlobalContext>::new_file<P: core::convert::AsRef<std::path::Path>>(P) -> core::io::error::Result<Self>
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_gray(&lcms2::CIExyY, &lcms2::ToneCurveRef) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_icc(&[u8]) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_lab2() -> Self
@@ -1206,7 +1206,7 @@ pub fn lcms2::Profile<lcms2::GlobalContext>::new_srgb() -> Self
 pub fn lcms2::Profile<lcms2::GlobalContext>::new_xyz() -> Self
 pub fn lcms2::Profile<C>::ink_limiting_context(impl core::convert::AsRef<C>, lcms2::ColorSpaceSignature, f64) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Profile<C>::new_bchsw_abstract_context(impl core::convert::AsRef<C>, usize, f64, f64, f64, f64, core::option::Option<(u32, u32)>) -> lcms2::LCMSResult<Self>
-pub fn lcms2::Profile<C>::new_file_context<P: core::convert::AsRef<std::path::Path>>(impl core::convert::AsRef<C>, P) -> std::io::error::Result<Self>
+pub fn lcms2::Profile<C>::new_file_context<P: core::convert::AsRef<std::path::Path>>(impl core::convert::AsRef<C>, P) -> core::io::error::Result<Self>
 pub fn lcms2::Profile<C>::new_gray_context(impl core::convert::AsRef<C>, &lcms2::CIExyY, &lcms2::ToneCurveRef) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Profile<C>::new_icc_context(impl core::convert::AsRef<C>, &[u8]) -> lcms2::LCMSResult<Self>
 pub fn lcms2::Profile<C>::new_lab2_context(impl core::convert::AsRef<C>, &lcms2::CIExyY) -> lcms2::LCMSResult<Self>
@@ -1244,7 +1244,7 @@ pub fn lcms2::Profile<C>::pcs(&self) -> lcms2::ColorSpaceSignature
 pub fn lcms2::Profile<C>::profile_id(&self) -> lcms2::ProfileID
 pub fn lcms2::Profile<C>::read_tag<'a>(&'a self, lcms2::TagSignature) -> lcms2::Tag<'a>
 pub fn lcms2::Profile<C>::remove_tag(&mut self, lcms2::TagSignature) -> bool
-pub fn lcms2::Profile<C>::save_profile_to_file(&mut self, &std::path::Path) -> std::io::error::Result<()>
+pub fn lcms2::Profile<C>::save_profile_to_file(&mut self, &std::path::Path) -> core::io::error::Result<()>
 pub fn lcms2::Profile<C>::set_color_space(&mut self, lcms2::ColorSpaceSignature)
 pub fn lcms2::Profile<C>::set_default_profile_id(&mut self)
 pub fn lcms2::Profile<C>::set_device_class(&mut self, lcms2::ProfileClassSignature)
@@ -1397,8 +1397,8 @@ pub lut::CLutData::n_samples: [u32; 15]
 pub lut::CLutData::opta: [u32; 15]
 pub lut::CLutData::params16: core::option::Option<alloc::boxed::Box<intrp::InterpParams<'static>>>
 pub lut::CLutData::params_f: core::option::Option<alloc::boxed::Box<intrp::InterpParams<'static>>>
-pub lut::CLutData::tab16: core::option::Option<alloc::sync::Arc<[u16]>>
-pub lut::CLutData::tab_float: core::option::Option<alloc::sync::Arc<[f32]>>
+pub lut::CLutData::tab16: core::option::Option<alloc::rcs::arc::Arc<[u16]>>
+pub lut::CLutData::tab_float: core::option::Option<alloc::rcs::arc::Arc<[f32]>>
 pub struct lut::Pipeline
 pub lut::Pipeline::elements: core::option::Option<alloc::boxed::Box<lut::Stage>>
 pub lut::Pipeline::eval16_fn: lut::PipelineEval16Fn
@@ -2306,7 +2306,7 @@ cgats::It8: !Freeze
 context::Context: !Freeze
 gbd::Gbd: !Freeze
 lcms2::Flags<F>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
-lcms2::Profile<C>: !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+lcms2::Profile<C>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 lcms2::ThreadContext: !Freeze
 lcms2::Transform<I, O, C, F>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 profile::IccProfile: !Freeze
@@ -2367,9 +2367,9 @@ pub fn api::Dict::iter(&self) -> impl core::iter::traits::double_ended::DoubleEn
 pub fn api::Dict::len(&self) -> usize
 pub fn api::Dict::new() -> api::Dict
 impl core::clone::Clone for api::Dict
-pub fn api::Dict::clone(&self) -> api::Dict
+pub fn api::Dict::clone(&self) -> Self
 impl core::default::Default for api::Dict
-pub fn api::Dict::default() -> api::Dict
+pub fn api::Dict::default() -> Self
 impl core::fmt::Debug for api::Dict
 pub fn api::Dict::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Freeze for api::Dict
@@ -2386,7 +2386,7 @@ pub fn api::IccData::bytes(&self) -> &[u8]
 pub fn api::IccData::is_binary(&self) -> bool
 pub fn api::IccData::text(&str) -> api::Result<api::IccData>
 impl core::clone::Clone for api::IccData
-pub fn api::IccData::clone(&self) -> api::IccData
+pub fn api::IccData::clone(&self) -> Self
 impl core::fmt::Debug for api::IccData
 pub fn api::IccData::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Freeze for api::IccData
@@ -2397,7 +2397,7 @@ impl core::marker::UnsafeUnpin for api::IccData
 impl core::panic::unwind_safe::RefUnwindSafe for api::IccData
 impl core::panic::unwind_safe::UnwindSafe for api::IccData
 impl core::clone::Clone for api::IccViewingConditions
-pub fn api::IccViewingConditions::clone(&self) -> api::IccViewingConditions
+pub fn api::IccViewingConditions::clone(&self) -> Self
 impl core::fmt::Debug for api::IccViewingConditions
 pub fn api::IccViewingConditions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Freeze for api::IccViewingConditions
@@ -2408,7 +2408,7 @@ impl core::marker::UnsafeUnpin for api::IccViewingConditions
 impl core::panic::unwind_safe::RefUnwindSafe for api::IccViewingConditions
 impl core::panic::unwind_safe::UnwindSafe for api::IccViewingConditions
 impl core::clone::Clone for api::Mhc2
-pub fn api::Mhc2::clone(&self) -> api::Mhc2
+pub fn api::Mhc2::clone(&self) -> Self
 impl core::fmt::Debug for api::Mhc2
 pub fn api::Mhc2::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Freeze for api::Mhc2
@@ -2428,13 +2428,13 @@ pub fn api::Mlu::new() -> api::Mlu
 pub fn api::Mlu::set(&mut self, api::Locale, &str) -> api::Result<()>
 pub fn api::Mlu::set_ascii(&mut self, api::Locale, &str) -> api::Result<()>
 impl core::clone::Clone for api::Mlu
-pub fn api::Mlu::clone(&self) -> api::Mlu
+pub fn api::Mlu::clone(&self) -> Self
 impl core::convert::From<&str> for api::Mlu
 pub fn api::Mlu::from(&str) -> api::Mlu
 impl core::convert::From<api::Mlu> for api::TagData<'_>
 pub fn api::TagData<'_>::from(api::Mlu) -> Self
 impl core::default::Default for api::Mlu
-pub fn api::Mlu::default() -> api::Mlu
+pub fn api::Mlu::default() -> Self
 impl core::fmt::Debug for api::Mlu
 pub fn api::Mlu::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Freeze for api::Mlu
@@ -2456,7 +2456,7 @@ pub fn api::NamedColorList::prefix(&self) -> alloc::string::String
 pub fn api::NamedColorList::push(&mut self, &str, [u16; 3], &[u16]) -> api::Result<()>
 pub fn api::NamedColorList::suffix(&self) -> alloc::string::String
 impl core::clone::Clone for api::NamedColorList
-pub fn api::NamedColorList::clone(&self) -> api::NamedColorList
+pub fn api::NamedColorList::clone(&self) -> Self
 impl core::convert::From<api::NamedColorList> for api::TagData<'_>
 pub fn api::TagData<'_>::from(api::NamedColorList) -> Self
 impl core::fmt::Debug for api::NamedColorList
@@ -2491,7 +2491,7 @@ pub fn api::Pipeline::output_channels(&self) -> u32
 pub fn api::Pipeline::set_save_as_8bits(&mut self, bool) -> bool
 pub fn api::Pipeline::stage_count(&self) -> u32
 impl core::clone::Clone for api::Pipeline
-pub fn api::Pipeline::clone(&self) -> api::Pipeline
+pub fn api::Pipeline::clone(&self) -> Self
 impl core::fmt::Debug for api::Pipeline
 pub fn api::Pipeline::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a> core::iter::traits::collect::IntoIterator for &'a api::Pipeline
@@ -2521,7 +2521,7 @@ pub fn api::ProfileSeqDesc::is_empty(&self) -> bool
 pub fn api::ProfileSeqDesc::iter(&self) -> core::slice::iter::Iter<'_, api::ProfileSeqEntry>
 pub fn api::ProfileSeqDesc::len(&self) -> usize
 impl core::clone::Clone for api::ProfileSeqDesc
-pub fn api::ProfileSeqDesc::clone(&self) -> api::ProfileSeqDesc
+pub fn api::ProfileSeqDesc::clone(&self) -> Self
 impl core::fmt::Debug for api::ProfileSeqDesc
 pub fn api::ProfileSeqDesc::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a> core::iter::traits::collect::IntoIterator for &'a api::ProfileSeqDesc
@@ -2545,7 +2545,7 @@ pub fn api::ProfileSeqEntry::model(&self) -> core::option::Option<&api::Mlu>
 pub fn api::ProfileSeqEntry::profile_id(&self) -> types::ProfileId
 pub fn api::ProfileSeqEntry::technology(&self) -> u32
 impl core::clone::Clone for api::ProfileSeqEntry
-pub fn api::ProfileSeqEntry::clone(&self) -> api::ProfileSeqEntry
+pub fn api::ProfileSeqEntry::clone(&self) -> Self
 impl core::fmt::Debug for api::ProfileSeqEntry
 pub fn api::ProfileSeqEntry::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Freeze for api::ProfileSeqEntry
@@ -2557,7 +2557,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for api::ProfileSeqEntry
 impl core::panic::unwind_safe::UnwindSafe for api::ProfileSeqEntry
 pub api::Screening::channels: [api::ScreeningChannel; 16]
 impl core::clone::Clone for api::Screening
-pub fn api::Screening::clone(&self) -> api::Screening
+pub fn api::Screening::clone(&self) -> Self
 impl core::fmt::Debug for api::Screening
 pub fn api::Screening::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Freeze for api::Screening
@@ -2568,9 +2568,9 @@ impl core::marker::UnsafeUnpin for api::Screening
 impl core::panic::unwind_safe::RefUnwindSafe for api::Screening
 impl core::panic::unwind_safe::UnwindSafe for api::Screening
 impl core::clone::Clone for api::ScreeningChannel
-pub fn api::ScreeningChannel::clone(&self) -> api::ScreeningChannel
+pub fn api::ScreeningChannel::clone(&self) -> Self
 impl core::default::Default for api::ScreeningChannel
-pub fn api::ScreeningChannel::default() -> api::ScreeningChannel
+pub fn api::ScreeningChannel::default() -> Self
 impl core::fmt::Debug for api::ScreeningChannel
 pub fn api::ScreeningChannel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for api::ScreeningChannel
@@ -2594,7 +2594,7 @@ pub fn api::Stage::input_channels(&self) -> u32
 pub fn api::Stage::output_channels(&self) -> u32
 pub fn api::Stage::stage_type(&self) -> u32
 impl core::clone::Clone for api::Stage
-pub fn api::Stage::clone(&self) -> api::Stage
+pub fn api::Stage::clone(&self) -> Self
 impl core::fmt::Debug for api::Stage
 pub fn api::Stage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for api::Stage
@@ -2649,7 +2649,7 @@ pub api::UcrBg::bg: api::ToneCurve
 pub api::UcrBg::desc: api::Mlu
 pub api::UcrBg::ucr: api::ToneCurve
 impl core::clone::Clone for api::UcrBg
-pub fn api::UcrBg::clone(&self) -> api::UcrBg
+pub fn api::UcrBg::clone(&self) -> Self
 impl core::fmt::Debug for api::UcrBg
 pub fn api::UcrBg::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Freeze for api::UcrBg
@@ -2660,13 +2660,13 @@ impl core::marker::UnsafeUnpin for api::UcrBg
 impl core::panic::unwind_safe::RefUnwindSafe for api::UcrBg
 impl core::panic::unwind_safe::UnwindSafe for api::UcrBg
 impl core::clone::Clone for api::VideoSignal
-pub fn api::VideoSignal::clone(&self) -> api::VideoSignal
+pub fn api::VideoSignal::clone(&self) -> Self
 impl core::cmp::PartialEq for api::VideoSignal
-pub fn api::VideoSignal::eq(&self, &api::VideoSignal) -> bool
+pub fn api::VideoSignal::eq(&self, &Self) -> bool
 impl core::convert::From<api::VideoSignal> for api::TagData<'_>
 pub fn api::TagData<'_>::from(api::VideoSignal) -> Self
 impl core::default::Default for api::VideoSignal
-pub fn api::VideoSignal::default() -> api::VideoSignal
+pub fn api::VideoSignal::default() -> Self
 impl core::fmt::Debug for api::VideoSignal
 pub fn api::VideoSignal::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for api::VideoSignal
