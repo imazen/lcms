@@ -2,17 +2,22 @@
 //!
 //! Three providers, picked by Cargo feature:
 //!
-//! - **`math-libm`** (default) — the pure-Rust `libm` crate. The same
-//!   results on every host; the C oracle (`lcms-cref`) resolves its math
-//!   calls to this provider too, so parity holds by construction.
+//! - **`math-zen`** (default) — deterministic, table-driven `pow`, `exp`,
+//!   `exp2`, `ln`, and `log2` ported from Arm Optimized Routines (non-FMA,
+//!   safe Rust), plus the pure-Rust `libm` crate for the remaining functions.
+//!   The same bits on every host (including `wasm32`); the C oracle
+//!   (`lcms-cref`) resolves its math calls to this provider too, so parity
+//!   holds by construction.
+//! - **`math-libm`** — the pure-Rust `libm` crate for every function.
+//!   Deterministic on every host, slower on float transforms because
+//!   `libm::pow` uses the table-less FreeBSD/Sun 2004 algorithm.
 //! - **`math-rust`** — `f64` methods, which call the platform's math
-//!   library. Faster for float transforms, but results follow the host.
-//! - **`math-zen`** — reserved for a correctly-rounded provider; today it
-//!   uses the `math-rust` implementation.
+//!   library. Fast on hosts with FMA-accelerated `libm`, but results follow
+//!   the host.
 //!
 //! Features unify across a dependency graph, so several may be on at once:
-//! an explicit opt-in wins over the default, `math-rust` over `math-zen`
-//! over `math-libm`.
+//! explicit opt-ins win over the default — **`math-rust`** over
+//! **`math-libm`** over **`math-zen`**.
 //!
 #![forbid(unsafe_code)]
 
@@ -118,11 +123,7 @@ mod imp {
 /// system-libm oracle wherever libm's approximation differs (the
 /// correctly-rounded glibc fns on 2.39+ mostly match; musl/fdlibm and
 /// MSVCRT diverge more).
-#[cfg(all(
-    not(feature = "math-rust"),
-    not(feature = "math-zen"),
-    feature = "math-libm"
-))]
+#[cfg(all(not(feature = "math-rust"), feature = "math-libm"))]
 #[allow(
     dead_code,
     reason = "the full libm surface lcms2 calls, kept complete so a newly ported call site uses the glibc-exact wrapper instead of std"
@@ -217,7 +218,11 @@ mod imp {
     }
 }
 
-#[cfg(all(not(feature = "math-rust"), feature = "math-zen"))]
+#[cfg(all(
+    not(feature = "math-rust"),
+    not(feature = "math-libm"),
+    feature = "math-zen"
+))]
 #[allow(
     dead_code,
     reason = "the full libm surface lcms2 calls, kept complete so a newly ported call site uses the glibc-exact wrapper instead of std"

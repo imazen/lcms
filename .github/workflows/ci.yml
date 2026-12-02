@@ -151,6 +151,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --features little-cms-api,lcms2-api -- -D warnings
       - name: Clippy (default features)
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Clippy (math-zen only)
+        run: cargo clippy -p lcms --all-targets --no-default-features --features math-zen -- -D warnings
       - name: Clippy (math-libm only)
         run: cargo clippy -p lcms --all-targets --no-default-features --features math-libm -- -D warnings
       - name: Clippy (math-rust only)

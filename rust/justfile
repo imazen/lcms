@@ -21,7 +21,7 @@ test-math-rust:
 
 # Facade-only surface — what a `--no-default-features` consumer sees.
 test-default:
-    cargo test --workspace --no-default-features --features math-libm
+    cargo test --workspace --no-default-features --features math-zen
 
 # Cancellation latency of plan building and transforms in an optimized
 # build: the longest stretch without a pulse check must stay under 20 ms.
@@ -205,6 +205,7 @@ fmt:
 clippy:
     cargo clippy --workspace --all-targets --features "little-cms-api lcms2-api"
     cargo clippy --workspace --all-targets
+    cargo clippy -p lcms --all-targets --no-default-features --features math-zen
     cargo clippy -p lcms --all-targets --no-default-features --features math-libm
     cargo clippy -p lcms --all-targets --no-default-features --features math-rust
 

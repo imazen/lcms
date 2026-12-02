@@ -1103,11 +1103,12 @@ unsafe extern "C" {
 // Canonical-math interposition: symbols named exactly like the libm
 // functions lcms2 calls. A static-linked oracle resolves `pow`/`sin`/
 // ... to THESE definitions (the executable's own symbols win over
-// libm.so at link time), so the oracle runs the same `libm`-crate code
-// the port uses under `math-libm` — bit-exact by construction on every
-// platform, no -D defines, no unsafe on the lcms side.
+// libm.so at link time), so the oracle runs the same deterministic math
+// provider `lcms` was built with (`math-zen` by default, or `math-libm`
+// when opted in) — bit-exact by construction on every platform, no -D
+// defines, no unsafe on the lcms side.
 // `LCMS_CREF_MATH=sys` (cfg math_sys) restores the real system libm
-// oracle for math-delta documentation.
+// oracle for math-delta documentation and stock-C benchmarks.
 // Not on Windows: the MSVC CRT defines these symbols too, and its linker
 // reports duplicates (LNK2005) instead of letting the program's own win.
 #[cfg(all(not(math_sys), not(windows)))]
@@ -1118,11 +1119,19 @@ pub mod math_abi {
             pub extern "C" fn $n($($a: f64),*) -> f64 { libm::$f($($a),*) }
         };
     }
-    m!(pow, pow, x: f64, y: f64);
+    macro_rules! m_zen {
+        ($n:ident, $f:ident, $($a:ident : f64),*) => {
+            #[unsafe(no_mangle)]
+            pub extern "C" fn $n($($a: f64),*) -> f64 {
+                lcms::__cref_math::$f($($a),*).unwrap_or_else(|| libm::$f($($a),*))
+            }
+        };
+    }
+    m_zen!(pow, pow, x: f64, y: f64);
     m!(cos, cos, x: f64);
     m!(sin, sin, x: f64);
-    m!(log, log, x: f64);
-    m!(exp, exp, x: f64);
+    m_zen!(log, log, x: f64);
+    m_zen!(exp, exp, x: f64);
     m!(atan, atan, x: f64);
     m!(atan2, atan2, y: f64, x: f64);
     m!(log10, log10, x: f64);
@@ -1134,8 +1143,8 @@ pub mod math_abi {
     m!(cbrt, cbrt, x: f64);
     m!(hypot, hypot, x: f64, y: f64);
     m!(fmod, fmod, x: f64, y: f64);
-    m!(log2, log2, x: f64);
-    m!(exp2, exp2, x: f64);
+    m_zen!(log2, log2, x: f64);
+    m_zen!(exp2, exp2, x: f64);
     m!(expm1, expm1, x: f64);
     m!(log1p, log1p, x: f64);
 
@@ -1155,7 +1164,7 @@ pub mod math_abi {
 
     // Apple clang lowers a sin+cos pair to `__sincos_stret` and
     // `pow(10, x)` to `__exp10` (both in Apple's libm); interpose those so
-    // the oracle stays on the libm crate on macOS too.
+    // the oracle stays on the port's provider on macOS too.
     #[cfg(target_vendor = "apple")]
     #[repr(C)]
     pub struct SinCos {
@@ -1171,6 +1180,6 @@ pub mod math_abi {
     #[cfg(target_vendor = "apple")]
     #[unsafe(no_mangle)]
     pub extern "C" fn __exp10(x: f64) -> f64 {
-        libm::pow(10.0, x)
+        pow(10.0, x)
     }
 }

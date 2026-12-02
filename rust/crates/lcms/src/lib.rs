@@ -130,10 +130,130 @@ pub mod math;
 #[cfg(not(feature = "little-cms-api"))]
 #[allow(dead_code)]
 pub(crate) mod math;
-#[cfg(all(feature = "math-zen", not(feature = "math-rust")))]
+#[cfg(all(
+    feature = "math-zen",
+    not(feature = "math-rust"),
+    not(feature = "math-libm")
+))]
 pub(crate) mod math_zen;
-#[cfg(all(feature = "math-zen", not(feature = "math-rust")))]
+#[cfg(all(
+    feature = "math-zen",
+    not(feature = "math-rust"),
+    not(feature = "math-libm")
+))]
 mod math_zen_tables;
+
+/// Internal bridge for the test-only `lcms-cref` oracle crate so its
+/// `math_abi` symbol interposition resolves `pow`/`exp`/`exp2`/`log`/`log2`
+/// to `math_zen` whenever `math-zen` is the active provider in `lcms`.
+/// Not part of the public API.
+#[doc(hidden)]
+pub mod __cref_math {
+    #[inline(always)]
+    pub fn pow(x: f64, y: f64) -> Option<f64> {
+        #[cfg(all(
+            feature = "math-zen",
+            not(feature = "math-rust"),
+            not(feature = "math-libm")
+        ))]
+        {
+            Some(crate::math_zen::pow(x, y))
+        }
+        #[cfg(not(all(
+            feature = "math-zen",
+            not(feature = "math-rust"),
+            not(feature = "math-libm")
+        )))]
+        {
+            let _ = (x, y);
+            None
+        }
+    }
+
+    #[inline(always)]
+    pub fn exp(x: f64) -> Option<f64> {
+        #[cfg(all(
+            feature = "math-zen",
+            not(feature = "math-rust"),
+            not(feature = "math-libm")
+        ))]
+        {
+            Some(crate::math_zen::exp(x))
+        }
+        #[cfg(not(all(
+            feature = "math-zen",
+            not(feature = "math-rust"),
+            not(feature = "math-libm")
+        )))]
+        {
+            let _ = x;
+            None
+        }
+    }
+
+    #[inline(always)]
+    pub fn exp2(x: f64) -> Option<f64> {
+        #[cfg(all(
+            feature = "math-zen",
+            not(feature = "math-rust"),
+            not(feature = "math-libm")
+        ))]
+        {
+            Some(crate::math_zen::exp2(x))
+        }
+        #[cfg(not(all(
+            feature = "math-zen",
+            not(feature = "math-rust"),
+            not(feature = "math-libm")
+        )))]
+        {
+            let _ = x;
+            None
+        }
+    }
+
+    #[inline(always)]
+    pub fn log(x: f64) -> Option<f64> {
+        #[cfg(all(
+            feature = "math-zen",
+            not(feature = "math-rust"),
+            not(feature = "math-libm")
+        ))]
+        {
+            Some(crate::math_zen::log(x))
+        }
+        #[cfg(not(all(
+            feature = "math-zen",
+            not(feature = "math-rust"),
+            not(feature = "math-libm")
+        )))]
+        {
+            let _ = x;
+            None
+        }
+    }
+
+    #[inline(always)]
+    pub fn log2(x: f64) -> Option<f64> {
+        #[cfg(all(
+            feature = "math-zen",
+            not(feature = "math-rust"),
+            not(feature = "math-libm")
+        ))]
+        {
+            Some(crate::math_zen::log2(x))
+        }
+        #[cfg(not(all(
+            feature = "math-zen",
+            not(feature = "math-rust"),
+            not(feature = "math-libm")
+        )))]
+        {
+            let _ = x;
+            None
+        }
+    }
+}
 #[cfg(feature = "little-cms-api")]
 pub mod md5;
 #[cfg(not(feature = "little-cms-api"))]

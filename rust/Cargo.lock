@@ -377,6 +377,7 @@ name = "lcms-cref"
 version = "0.0.0"
 dependencies = [
  "cc",
+ "lcms",
  "libm",
 ]
 
