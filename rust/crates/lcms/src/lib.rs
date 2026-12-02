@@ -130,6 +130,10 @@ pub mod math;
 #[cfg(not(feature = "little-cms-api"))]
 #[allow(dead_code)]
 pub(crate) mod math;
+#[cfg(all(feature = "math-zen", not(feature = "math-rust")))]
+pub(crate) mod math_zen;
+#[cfg(all(feature = "math-zen", not(feature = "math-rust")))]
+mod math_zen_tables;
 #[cfg(feature = "little-cms-api")]
 pub mod md5;
 #[cfg(not(feature = "little-cms-api"))]
