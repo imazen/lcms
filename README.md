@@ -1,4 +1,4 @@
-# lcms
+# <img src="https://raw.githubusercontent.com/imazen/lcms/main/assets/icon.svg" width="32" height="32" align="absmiddle" alt=""> lcms
 
 <!-- crates.io:skip-start -->
 [![CI](https://img.shields.io/github/actions/workflow/status/imazen/lcms/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/imazen/lcms/actions/workflows/ci.yml)
