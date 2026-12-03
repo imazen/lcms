@@ -176,6 +176,12 @@ On that Linux host, `math-rust` matched C with system libm across all
 portable shared-math baseline. All transform cells matched both references
 in that manifest.
 
+The default provider is now `math-zen`, which ports Arm Optimized
+Routines `pow`, `exp`, `exp2`, `ln`, and `log2` (plus 4-lane SIMD
+`pow_x4` for exact float matrix-shaper and Lab/XYZ stage chains) to the
+Full-FMA canonical oracle in safe Rust, with opt-in `precise-portable`
+for bit-exact software FMA on non-FMA ISAs.
+
 The timing comparison also measures different numerical contracts.
 moxcms uses table-driven curves in its default float matrix-shaper path.
 Stock Little CMS evaluates the linked parametric curves directly, including
@@ -326,6 +332,36 @@ The rounding comparison describes the float result. Integer LCMS
 transforms use their own exact shapers and packing. The test suite
 also checks exact extended-input fallback and alpha preservation on
 strided rows with a non-vector-width tail.
+
+### 8-lane SIMD log-spaced float LUT and HDR mode (`FloatCurveMode`)
+
+The December 2, 2026 measurements replace the scalar sampled curve path with
+an 8-lane safe-Rust SIMD log-spaced `f32::to_bits()` lookup table
+(`float_lut.rs`, 512 intervals per octave, packed `[lo, delta]` pairs) and
+add `FloatCurveMode::SampledHdr` alongside `SampledSdr`. Measurements ran
+on an AMD Ryzen 9 7950X (x86-64 AVX2+FMA3) and an Apple M6 (macOS arm64
+NEON) at 4K (`3840 × 2160`, `8.29M` pixels) using zenbench 0.1.11 against
+stock C Little CMS 2.20 and `moxcms 0.9.2`.
+
+| Route at 4K (8.29M px) | Host | Exact Rust (`math-zen`) | Sampled Rust (`SampledSdr`/`Hdr`) | C Little CMS 2.20 | moxcms 0.9.2 (def / ext) |
+|---|---|---:|---:|---:|---:|
+| Display P3 `RGBF32` → sRGB | x86-64 | 242.7 ms | **30.9 ms** (268 Mpx/s) | 1,049.3 ms | 28.7 / 352.1 ms |
+| Display P3 `RGBAF32` → sRGB | x86-64 | 253.6 ms | **34.4 ms** (241 Mpx/s) | 1,076.1 ms | 32.2 / 358.8 ms |
+| Display P3 noise `RGBF32` → sRGB | x86-64 | 249.6 ms | **29.9 ms** (277 Mpx/s) | 1,122.6 ms | 24.8 / 380.2 ms |
+| Adobe RGB `RGBF32` → sRGB | x86-64 | 240.0 ms | **29.2 ms** (284 Mpx/s) | 1,072.8 ms | 28.3 / 406.3 ms |
+| Display P3 `RGBF32` → sRGB | Apple M6 | 213.3 ms | **27.6 ms** (301 Mpx/s) | 562.8 ms | 13.0 / 140.6 ms |
+| Display P3 `RGBAF32` → sRGB | Apple M6 | 215.0 ms | **30.3 ms** (273 Mpx/s) | 568.8 ms | 14.3 / 140.4 ms |
+| Display P3 noise `RGBF32` → sRGB | Apple M6 | 212.7 ms | **27.8 ms** (298 Mpx/s) | 607.6 ms | 12.7 / 191.4 ms |
+| Adobe RGB `RGBF32` → sRGB | Apple M6 | 203.5 ms | **27.6 ms** (301 Mpx/s) | 547.2 ms | 12.8 / 206.6 ms |
+| ACEScg Linear `[-0.25..100]` → sRGB (`SampledHdr`) | x86-64 | 241.8 ms | **19.1 ms** (433 Mpx/s) | — | 21.5 / 126.5 ms |
+| Extended P3 `[-0.15..16]` → sRGB (`SampledHdr`) | x86-64 | 246.2 ms | **32.3 ms** (256 Mpx/s) | — | 21.9 / 333.1 ms |
+| ST 2084 PQ 4096-tab float → P3 (`SampledHdr`) | x86-64 | 826.6 ms | **34.9 ms** (237 Mpx/s) | — | 26.3 / 1,081.8 ms |
+| ACEScg Linear `[-0.25..100]` → sRGB (`SampledHdr`) | Apple M6 | 202.5 ms | **15.0 ms** (551 Mpx/s) | — | 11.7 / 57.8 ms |
+| Extended P3 `[-0.15..16]` → sRGB (`SampledHdr`) | Apple M6 | 213.4 ms | **28.6 ms** (290 Mpx/s) | — | 11.5 / 130.5 ms |
+| ST 2084 PQ 4096-tab float → P3 (`SampledHdr`) | Apple M6 | 309.5 ms | **30.9 ms** (268 Mpx/s) | — | 11.7 / 731.3 ms |
+
+- **Accuracy**: On `p3-noise-rgbf32`, `SampledSdr` measured `1.19e-6` max abs delta vs C (`0.0` clipping distortion on the 2,218 out-of-range samples), whereas `moxcms 0.9.2` default clipped to `[0, 1]` (`2.813` max abs) and `moxcms 0.9.2` extended-range measured `2.50e-4` max abs. On HDR routes, `SampledHdr` measured `max_rel = 2.36e-7` on ACEScg Linear, `1.63e-6` on Extended P3, and `3.10e-5` max abs on ST 2084 PQ (`moxcms 0.9.2` default clipped HDR to `1.0`; extended-range measured `max_rel = 8.81e-5` and `8.75e-5`).
+- **Plan build & RAM**: `FloatMatrixShaper::new` builds in `86.1 µs` (`SampledSdr`, `96 KiB`) and `211.7 µs` (`SampledHdr`, `128–256 KiB`) on x86-64 (`45.4 µs` / `112.2 µs` on Apple M6), vs `2,335 µs` (`371 µs` on Apple M6) for `moxcms 0.9.2` `create_transform`.
 
 ```sh
 LCMS_BENCH_COMPARE_OUTPUTS=1 just bench-cms --group=p3-noise-rgbf32

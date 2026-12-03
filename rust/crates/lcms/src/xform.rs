@@ -1231,25 +1231,45 @@ const RGBA_FLT: u32 = RGB_FLT | 1 << 7;
 #[cfg(all(
     feature = "math-zen",
     not(feature = "math-rust"),
-    not(feature = "math-libm")
+    not(feature = "math-libm"),
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    )
 ))]
 const LAB_FLT: u32 = 1 << 22 | 10 << 16 | 3 << 3 | 4;
 #[cfg(all(
     feature = "math-zen",
     not(feature = "math-rust"),
-    not(feature = "math-libm")
+    not(feature = "math-libm"),
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    )
 ))]
 const LABA_FLT: u32 = LAB_FLT | 1 << 7;
 #[cfg(all(
     feature = "math-zen",
     not(feature = "math-rust"),
-    not(feature = "math-libm")
+    not(feature = "math-libm"),
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    )
 ))]
 const XYZ_FLT: u32 = 1 << 22 | 9 << 16 | 3 << 3 | 4;
 #[cfg(all(
     feature = "math-zen",
     not(feature = "math-rust"),
-    not(feature = "math-libm")
+    not(feature = "math-libm"),
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    )
 ))]
 const XYZA_FLT: u32 = XYZ_FLT | 1 << 7;
 const CMYK_FLT: u32 = 1 << 22 | 6 << 16 | 4 << 3 | 4;
@@ -2801,7 +2821,12 @@ impl TransformPlan {
                     #[cfg(all(
                         feature = "math-zen",
                         not(feature = "math-rust"),
-                        not(feature = "math-libm")
+                        not(feature = "math-libm"),
+                        any(
+                            target_arch = "x86_64",
+                            target_arch = "aarch64",
+                            target_arch = "wasm32"
+                        )
                     ))]
                     if crate::math_zen_simd::try_packed_float_matrix_shaper::<3>(
                         l, input, output, ppl, lines, stride,
@@ -2831,7 +2856,12 @@ impl TransformPlan {
                     #[cfg(all(
                         feature = "math-zen",
                         not(feature = "math-rust"),
-                        not(feature = "math-libm")
+                        not(feature = "math-libm"),
+                        any(
+                            target_arch = "x86_64",
+                            target_arch = "aarch64",
+                            target_arch = "wasm32"
+                        )
                     ))]
                     if crate::math_zen_simd::try_packed_float_matrix_shaper::<4>(
                         l, input, output, ppl, lines, stride,
@@ -2874,7 +2904,12 @@ impl TransformPlan {
         #[cfg(all(
             feature = "math-zen",
             not(feature = "math-rust"),
-            not(feature = "math-libm")
+            not(feature = "math-libm"),
+            any(
+                target_arch = "x86_64",
+                target_arch = "aarch64",
+                target_arch = "wasm32"
+            )
         ))]
         if !gamut
             && self.float_matrix_shaper.is_none()

@@ -1,7 +1,7 @@
 //! Accuracy (ULP vs 106-bit double-double reference) and IEEE-754 special-case
 //! tests for [`crate::math_zen`].
 
-use super::{DOMAIN_NAN, exp, exp2, log, log2, pow};
+use super::{DOMAIN_NAN, exp, exp2, fma_oracle, log, log2, nofma, pow};
 
 // ---------------------------------------------------------------------------
 // Independent pure-Rust double-double (~106-bit) reference evaluator
@@ -379,4 +379,179 @@ fn special_cases_ieee754() {
     assert_eq!(log2(f64::INFINITY).to_bits(), f64::INFINITY.to_bits());
     assert_eq!(log2(-1.0).to_bits(), DOMAIN_NAN.to_bits());
     assert!(log2(qnan).is_nan());
+}
+
+#[test]
+fn hw_fma_matches_soft_fma_bit_exact() {
+    let uses_fma_oracle = cfg!(any(
+        feature = "precise-portable",
+        target_arch = "aarch64",
+        target_feature = "fma"
+    )) || {
+        #[cfg(target_arch = "x86_64")]
+        {
+            use archmage::SimdToken;
+            archmage::X64V3Token::summon().is_some()
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            false
+        }
+    };
+    if !uses_fma_oracle {
+        return;
+    }
+
+    let mut rng = Rng(0x243f_6a88_85a3_08d3);
+
+    // 1. pow: color exponents, wide bases, subnormals, overflow/underflow, near-1 cancellation
+    let special_xs = [
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        0.5,
+        f64::from_bits(1),
+        f64::MIN_POSITIVE,
+        1.0 + 1e-16,
+        1.0 - 1e-16,
+        1e-300,
+        1e300,
+        f64::MAX,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+    ];
+    let special_ys = [
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        2.4,
+        1.0 / 2.4,
+        1.0 / 3.0,
+        -1074.0,
+        1024.0,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+    ];
+    for &x in &special_xs {
+        for &y in &special_ys {
+            let hw = pow(x, y);
+            let sw = fma_oracle::pow_fma_core::<fma_oracle::SoftFma>(x, y);
+            assert_eq!(
+                hw.to_bits(),
+                sw.to_bits(),
+                "pow special hw!=sw for ({x:?}, {y:?})"
+            );
+        }
+    }
+    for &y in &[2.4, 1.0 / 2.4, 2.2, 1.0 / 3.0, -0.75, 17.3] {
+        for _ in 0..4_000 {
+            let x = 1e-8 + rng.unit() * 4.0;
+            assert_eq!(
+                pow(x, y).to_bits(),
+                fma_oracle::pow_fma_core::<fma_oracle::SoftFma>(x, y).to_bits(),
+                "pow hw!=sw for ({:016x}, {:016x})",
+                x.to_bits(),
+                y.to_bits()
+            );
+        }
+    }
+    // Wide + subnormal + near-overflow pow
+    for _ in 0..10_000 {
+        let x = f64::from_bits(rng.next());
+        let y = (rng.unit() - 0.5) * 60.0;
+        let hw = pow(x, y);
+        let sw = fma_oracle::pow_fma_core::<fma_oracle::SoftFma>(x, y);
+        if hw.is_nan() && sw.is_nan() {
+            assert_eq!(hw.to_bits(), sw.to_bits());
+        } else {
+            assert_eq!(
+                hw.to_bits(),
+                sw.to_bits(),
+                "pow wide hw!=sw for ({:016x}, {:016x})",
+                x.to_bits(),
+                y.to_bits()
+            );
+        }
+    }
+
+    // 2. exp, exp2, log, log2: full range + near-1 + subnormals + special cases
+    for _ in 0..20_000 {
+        let xe = (rng.unit() - 0.5) * 1500.0;
+        assert_eq!(
+            exp(xe).to_bits(),
+            fma_oracle::exp_fma_core::<fma_oracle::SoftFma>(xe).to_bits(),
+            "exp hw!=sw for {:016x}",
+            xe.to_bits()
+        );
+
+        let x2 = (rng.unit() - 0.5) * 2200.0;
+        assert_eq!(
+            exp2(x2).to_bits(),
+            fma_oracle::exp2_fma_core::<fma_oracle::SoftFma>(x2).to_bits(),
+            "exp2 hw!=sw for {:016x}",
+            x2.to_bits()
+        );
+
+        let xl = match rng.next() & 3 {
+            0 => 1.0 + (rng.unit() - 0.5) * 0.2,
+            1 => f64::from_bits(1 + (rng.next() % (1u64 << 52))), // subnormals
+            _ => f64::from_bits(0x0010_0000_0000_0000 + (rng.next() % 0x7fe0_0000_0000_0000)),
+        };
+        assert_eq!(
+            log(xl).to_bits(),
+            fma_oracle::log_fma_core::<fma_oracle::SoftFma>(xl).to_bits(),
+            "log hw!=sw for {:016x}",
+            xl.to_bits()
+        );
+        assert_eq!(
+            log2(xl).to_bits(),
+            fma_oracle::log2_fma_core::<fma_oracle::SoftFma>(xl).to_bits(),
+            "log2 hw!=sw for {:016x}",
+            xl.to_bits()
+        );
+    }
+}
+
+#[test]
+fn nofma_fallback_accuracy_double_double() {
+    let mut rng = Rng(0x1319_8a2e_0370_7344);
+    let mut max_pow = 0.0_f64;
+    let mut max_exp = 0.0_f64;
+    let mut max_exp2 = 0.0_f64;
+    let mut max_log = 0.0_f64;
+    let mut max_log2 = 0.0_f64;
+
+    for &y in &[2.4, 1.0 / 2.4, 2.2, 1.0 / 3.0] {
+        for _ in 0..3_000 {
+            let x = 1e-6 + rng.unit() * 4.0;
+            max_pow = max_pow.max(ulp_err(nofma::pow_nofma(x, y), dd_pow(x, y)));
+        }
+    }
+    for _ in 0..10_000 {
+        let xe = (rng.unit() - 0.5) * 1400.0;
+        max_exp = max_exp.max(ulp_err(nofma::exp_nofma(xe), dd_exp(Dd::from_f64(xe))));
+
+        let x2 = (rng.unit() - 0.5) * 2000.0;
+        max_exp2 = max_exp2.max(ulp_err(nofma::exp2_nofma(x2), dd_exp2(x2)));
+
+        let xl = if rng.next() & 3 == 0 {
+            1.0 + (rng.unit() - 0.5) * 0.2
+        } else {
+            f64::from_bits(0x0010_0000_0000_0000 + (rng.next() % 0x7fe0_0000_0000_0000))
+        };
+        if xl != 1.0 {
+            max_log = max_log.max(ulp_err(nofma::log_nofma(xl), dd_log(xl)));
+            max_log2 = max_log2.max(ulp_err(nofma::log2_nofma(xl), dd_log2(xl)));
+        }
+    }
+
+    assert!(max_pow <= 0.55, "nofma pow max ULP {max_pow:.6} > 0.55");
+    assert!(max_exp <= 0.52, "nofma exp max ULP {max_exp:.6} > 0.52");
+    assert!(max_exp2 <= 0.52, "nofma exp2 max ULP {max_exp2:.6} > 0.52");
+    assert!(max_log <= 0.54, "nofma log max ULP {max_log:.6} > 0.54");
+    assert!(max_log2 <= 0.56, "nofma log2 max ULP {max_log2:.6} > 0.56");
 }

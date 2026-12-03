@@ -138,11 +138,16 @@ the Annex F.1 inverse. Explicit unbounded math and MPE formulas remain
 available. The [conformance audit](docs/CONFORMANCE.md#specexact-disposition)
 lists the supported ICC rules, refusals and validation scope.
 
-For normalized packed RGB and RGBA float input, callers can opt into
-sampled matrix-shaper curves with
-`PlanOptions::new().approximate_float_curves(true)`. Use exact evaluation
-for code-for-code compatibility, or the sampled option when the reported
-error fits the application. [Supported paths and measurements](docs/TRANSFORM-THROUGHPUT.md#sampled-float-curves-and-packed-byte-output)
+For normalized packed `RGB_FLT` and `RGBA_FLT` matrix-shaper plans,
+callers can opt into 8-lane SIMD log-spaced lookup tables via
+`PlanOptions::new().float_curve_mode(FloatCurveMode::SampledSdr)`
+(`approximate_float_curves(true)` is a shorthand for `SampledSdr`,
+keeping out-of-range pixels exact), or
+`FloatCurveMode::SampledHdr` for HDR and wide-gamut workflows
+(`[-inf..256.0]` decode / `[2^-24..16384.0]` encode, including negative
+out-of-gamut values and smooth 3-segment tabulated float PQ/HLG curves).
+Use `FloatCurveMode::Exact` (the default) for bit-exact Little CMS 2.20
+compatibility. See [supported paths and measurements](docs/TRANSFORM-THROUGHPUT.md#sampled-float-curves-and-packed-byte-output).
 
 ### `lcms::lcms2` — drop-in migration from the `lcms2` crate
 
@@ -219,14 +224,20 @@ whole pixel path is `&self` on shared state — no locks anywhere.
 ## Cargo features
 
 Ordinary Rust consumers can use the default features. Cargo selects
-`math-zen` for the transcendental math backend: ported non-FMA Arm
-Optimized Routines `pow`, `exp`, `exp2`, `ln`, and `log2` in safe Rust,
-plus the pure-Rust `libm` crate for the remaining functions (same bits on
-every host, including `wasm32`). Builds that disable default features
-select one provider explicitly: `math-libm` uses the pure-Rust `libm`
-crate for every function, and `math-rust` uses `f64` methods (host libm).
-When features unify to more than one provider, explicit opt-ins win over
-the default: **`math-rust`**, then **`math-libm`**, then **`math-zen`**.
+`math-zen` for the transcendental math backend: ported Arm Optimized
+Routines `pow`, `exp`, `exp2`, `ln`, and `log2` in safe Rust, plus the
+pure-Rust `libm` crate for the remaining functions. The canonical oracle
+is the Full-FMA formulation, running directly on hardware FMA (`x86_64`
+AVX2+FMA3, `aarch64` NEON, and `wasm32` `+relaxed-simd` when fused). On
+non-FMA ISAs (baseline `x86_64` without FMA, `i686`, non-relaxed
+`wasm128`), `math-zen` falls back to a fast non-FMA path (at most 1 ULP
+difference on ~0.07% of inputs); enable the opt-in **`precise-portable`**
+feature to run IEEE-754 software FMA on non-FMA ISAs for bit-identical
+output on every target. Builds that disable default features select one
+provider explicitly: `math-libm` uses the pure-Rust `libm` crate for
+every function, and `math-rust` uses `f64` methods (host libm). When
+features unify to more than one provider, explicit opt-ins win over the
+default: **`math-rust`**, then **`math-libm`**, then **`math-zen`**.
 
 Use `little-cms-api` for the C-shaped Rust surface and `lcms2-api`
 for the migration facade. ICC behavior modes are runtime API choices.

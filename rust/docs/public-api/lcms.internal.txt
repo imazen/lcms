@@ -14,7 +14,7 @@
 #   free functions                              9
 #   inherent methods                           13
 #   struct fields                               2
-#   trait roster entries (type × trait)        68
+#   trait roster entries (type × trait)        69
 #
 # per-module pub lines:
 #   (root)                            1
@@ -57,11 +57,12 @@ pub types::Context::behavior_mode: api::BehaviorMode
 pub mod __cref_math
 pub static err::GLOBAL_LOG_HOOK: std::sync::poison::mutex::Mutex<core::option::Option<context::LogErrorHandler>>
 
-## trait impls (68 types)
+## trait impls (69 types)
 
 api::BehaviorMode: TrivialClone
 api::ColorSpace: TrivialClone
 api::ErrorKind: TrivialClone
+api::FloatCurveMode: TrivialClone
 api::Format: TrivialClone
 api::InfoType: TrivialClone
 api::Intent: TrivialClone
