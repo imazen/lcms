@@ -176,6 +176,12 @@ On that Linux host, `math-rust` matched C with system libm across all
 portable shared-math baseline. All transform cells matched both references
 in that manifest.
 
+The default provider is now `math-zen`, which ports Arm Optimized
+Routines `pow`, `exp`, `exp2`, `ln`, and `log2` (plus 4-lane SIMD
+`pow_x4` for exact float matrix-shaper and Lab/XYZ stage chains) to the
+Full-FMA canonical oracle in safe Rust, with opt-in `precise-portable`
+for bit-exact software FMA on non-FMA ISAs.
+
 The timing comparison also measures different numerical contracts.
 moxcms uses table-driven curves in its default float matrix-shaper path.
 Stock Little CMS evaluates the linked parametric curves directly, including

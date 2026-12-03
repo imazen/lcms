@@ -186,6 +186,7 @@ fn compact_srgb_v2_magic_and_micro_u16() {
 }
 
 #[test]
+#[ignore = "requires local staged ICC corpus (run `just test-staged-corpus` with LCMS_ICC_CORPUS)"]
 fn stage_camera_sd1_merrill_u16() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let srgb_v4 = std::fs::read(dir.join("sRGB-v4.icc")).unwrap();
@@ -218,6 +219,7 @@ fn stage_camera_sd1_merrill_u16() {
 }
 
 #[test]
+#[ignore = "requires local staged ICC corpus (run `just test-staged-corpus` with LCMS_ICC_CORPUS)"]
 fn stage_xrite_gracol7_saturation_bpc() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let srgb_v4 = std::fs::read(dir.join("sRGB-v4.icc")).unwrap();
@@ -365,5 +367,200 @@ fn synthetic_linear_trc_nonlinear_a2b0_u16() {
         0,
         0,
         &inp,
+    );
+}
+
+#[test]
+fn synthetic_cmyk_v2_saturation_bpc_nonmonotonic_black() {
+    use lcms::lut::{StageLoc, pipeline_alloc, stage_alloc_clut16bit, stage_sample_clut16bit};
+    use lcms::signatures::{colorspace as cs, profileclass as pc, tag as tg};
+    use lcms::tagtypes::TagObject;
+
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let srgb_v4 = std::fs::read(dir.join("sRGB-v4.icc")).unwrap();
+
+    // Build a synthetic v2 CMYK output profile whose Saturation round-trip
+    // (Lab -> B2A2 -> CMYK -> A2B2 -> Lab) dips below out_ramp[0] near black
+    // (out_ramp[1] < out_ramp[0]). This guards detect_destination_black_point's
+    // `(1..255).rev()` loop bound so out_ramp[0] is not overwritten.
+    let mut prof = profile::create_profile_placeholder(None);
+    profile::set_profile_version(&mut prof, 2.4);
+    prof.device_class = pc::SigOutputClass;
+    prof.color_space = cs::SigCmykData;
+    prof.pcs = cs::SigLabData;
+    profile::cms_write_tag(
+        &mut prof,
+        tg::SigMediaWhitePointTag,
+        Some(TagObject::Xyz(lcms::api::D50_XYZ)),
+    );
+
+    // B2A2: Lab (3ch, v2 encoding: L* 0..100 -> 0..0xFF00) -> CMYK (4ch)
+    let mut b2a2 = pipeline_alloc(None, 3, 4).unwrap();
+    let mut b2a2_clut = stage_alloc_clut16bit(None, 5, 3, 4, None).unwrap();
+    let mut b2a2_sampler = |inp: &[u16], out: &mut [u16]| -> i32 {
+        let l = (inp[0] as f64 / 65280.0).clamp(0.0, 1.0);
+        let a = (inp[1] as f64 - 32768.0) / 32768.0;
+        let b = (inp[2] as f64 - 32768.0) / 32768.0;
+        let dark = 1.0 - l;
+        out[0] = ((dark * 0.8 - a * 0.2).clamp(0.0, 1.0) * 65535.0).round() as u16;
+        out[1] = ((dark * 0.7 + a * 0.2).clamp(0.0, 1.0) * 65535.0).round() as u16;
+        out[2] = ((dark * 0.6 + b * 0.2).clamp(0.0, 1.0) * 65535.0).round() as u16;
+        out[3] = (dark.clamp(0.0, 1.0) * 65535.0).round() as u16;
+        1
+    };
+    assert!(stage_sample_clut16bit(&mut b2a2_clut, &mut b2a2_sampler, 0));
+    b2a2.insert_stage(StageLoc::AtEnd, b2a2_clut);
+    profile::cms_write_tag(&mut prof, tg::SigBToA2Tag, Some(TagObject::Lut16(b2a2)));
+
+    // A2B2: CMYK (4ch) -> Lab (3ch) with a deliberate dip at K=0.75 (L*=10)
+    // below K=1.0 (L*=18), then monotonic rise to K=0.0 (L*=98).
+    let mut a2b2 = pipeline_alloc(None, 4, 3).unwrap();
+    let mut a2b2_clut = stage_alloc_clut16bit(None, 5, 4, 3, None).unwrap();
+    let mut a2b2_sampler = |inp: &[u16], out: &mut [u16]| -> i32 {
+        let c_ink = inp[0] as f64 / 65535.0;
+        let m_ink = inp[1] as f64 / 65535.0;
+        let y_ink = inp[2] as f64 / 65535.0;
+        let k_ink = inp[3] as f64 / 65535.0;
+        let l_star: f64 = if k_ink >= 0.99 {
+            18.0
+        } else if k_ink >= 0.74 {
+            10.0
+        } else if k_ink >= 0.49 {
+            35.0
+        } else if k_ink >= 0.24 {
+            65.0
+        } else {
+            98.0
+        };
+        let a_off = ((m_ink - c_ink) * 4000.0).round() as i32;
+        let b_off = ((y_ink - c_ink) * 4000.0).round() as i32;
+        out[0] = ((l_star / 100.0) * 65280.0).round() as u16;
+        out[1] = (32768 + a_off).clamp(0, 65535) as u16;
+        out[2] = (32768 + b_off).clamp(0, 65535) as u16;
+        1
+    };
+    assert!(stage_sample_clut16bit(&mut a2b2_clut, &mut a2b2_sampler, 0));
+    a2b2.insert_stage(StageLoc::AtEnd, a2b2_clut);
+    // create_roundtrip_xform uses `intent` (B2A2) for Lab->CMYK and
+    // RelativeColorimetric (A2B1/A2B0) for the CMYK->Lab return leg.
+    profile::cms_write_tag(&mut prof, tg::SigAToB0Tag, Some(TagObject::Lut16(a2b2)));
+
+    let cmyk = profile::save_profile_to_mem(&mut prof).unwrap();
+    let flags = FLAGS_BLACKPOINTCOMPENSATION;
+    let intent = 2; // Saturation
+
+    // Verify destination black point itself matches C bit-for-bit.
+    let mut rp_bp = profile::open_profile_from_mem(None, &cmyk).unwrap();
+    let r_bp = lcms::sm::detect_destination_black_point(&mut rp_bp, intent, flags)
+        .expect("Rust destination BP should succeed");
+    let mut c_bp = c::CieXyz {
+        X: 0.0,
+        Y: 0.0,
+        Z: 0.0,
+    };
+    unsafe {
+        let h = c::cmsOpenProfileFromMem(cmyk.as_ptr() as _, cmyk.len() as u32);
+        assert!(!h.is_null());
+        assert_ne!(
+            c::cmsDetectDestinationBlackPoint(&mut c_bp as *mut _ as _, h, intent, flags),
+            0
+        );
+        c::cmsCloseProfile(h);
+    }
+    assert_eq!(r_bp.X.to_bits(), c_bp.X.to_bits(), "destination BP X");
+    assert_eq!(r_bp.Y.to_bits(), c_bp.Y.to_bits(), "destination BP Y");
+    assert_eq!(r_bp.Z.to_bits(), c_bp.Z.to_bits(), "destination BP Z");
+
+    // u16
+    let inp16 = test_pixels_u16();
+    assert_c_parity_u16(
+        "sRGB-v4 -> synthetic CMYK v2 saturation+BPC u16",
+        &srgb_v4,
+        &cmyk,
+        TYPE_RGB_16,
+        TYPE_CMYK_16,
+        4,
+        intent,
+        flags,
+        &inp16,
+    );
+
+    // u8
+    let inp8 = test_pixels_u8();
+    let n = inp8.len() / 3;
+    let mut c_out8 = vec![0u8; n * 4];
+    unsafe {
+        let h1 = c::cmsOpenProfileFromMem(srgb_v4.as_ptr() as _, srgb_v4.len() as u32);
+        let h2 = c::cmsOpenProfileFromMem(cmyk.as_ptr() as _, cmyk.len() as u32);
+        let t = c::cmsCreateTransform(h1, TYPE_RGB_8, h2, TYPE_CMYK_8, intent, flags);
+        c::cmsCloseProfile(h1);
+        c::cmsCloseProfile(h2);
+        c::cmsDoTransform(t, inp8.as_ptr() as _, c_out8.as_mut_ptr() as _, n as u32);
+        c::cmsDeleteTransform(t);
+    }
+    let rp1 = profile::open_profile_from_mem(None, &srgb_v4).unwrap();
+    let rp2 = profile::open_profile_from_mem(None, &cmyk).unwrap();
+    let mut profs = vec![rp1, rp2];
+    let mut bpc = [true; 2];
+    let mut rt = xform::create_extended_transform(
+        None,
+        &mut profs,
+        &mut bpc,
+        &[intent; 2],
+        &[1.0; 2],
+        None,
+        0,
+        TYPE_RGB_8,
+        TYPE_CMYK_8,
+        flags,
+    )
+    .unwrap();
+    let mut r_out8 = vec![0u8; n * 4];
+    rt.do_transform(&inp8, &mut r_out8, n as u32);
+    assert_eq!(
+        r_out8, c_out8,
+        "sRGB-v4 -> synthetic CMYK v2 saturation+BPC u8"
+    );
+
+    // f32
+    let inpf = test_pixels_f32();
+    let mut c_outf = vec![0f32; n * 4];
+    unsafe {
+        let h1 = c::cmsOpenProfileFromMem(srgb_v4.as_ptr() as _, srgb_v4.len() as u32);
+        let h2 = c::cmsOpenProfileFromMem(cmyk.as_ptr() as _, cmyk.len() as u32);
+        let t = c::cmsCreateTransform(h1, TYPE_RGB_FLT, h2, TYPE_CMYK_FLT, intent, flags);
+        c::cmsCloseProfile(h1);
+        c::cmsCloseProfile(h2);
+        c::cmsDoTransform(t, inpf.as_ptr() as _, c_outf.as_mut_ptr() as _, n as u32);
+        c::cmsDeleteTransform(t);
+    }
+    let rp1 = profile::open_profile_from_mem(None, &srgb_v4).unwrap();
+    let rp2 = profile::open_profile_from_mem(None, &cmyk).unwrap();
+    let mut profs = vec![rp1, rp2];
+    let mut bpc = [true; 2];
+    let mut rt = xform::create_extended_transform(
+        None,
+        &mut profs,
+        &mut bpc,
+        &[intent; 2],
+        &[1.0; 2],
+        None,
+        0,
+        TYPE_RGB_FLT,
+        TYPE_CMYK_FLT,
+        flags,
+    )
+    .unwrap();
+    let mut r_outf = vec![0f32; n * 4];
+    rt.do_transform(
+        bytemuck::cast_slice(&inpf),
+        bytemuck::cast_slice_mut(&mut r_outf),
+        n as u32,
+    );
+    let c_bits: Vec<u32> = c_outf.iter().map(|f| f.to_bits()).collect();
+    let r_bits: Vec<u32> = r_outf.iter().map(|f| f.to_bits()).collect();
+    assert_eq!(
+        r_bits, c_bits,
+        "sRGB-v4 -> synthetic CMYK v2 saturation+BPC f32"
     );
 }

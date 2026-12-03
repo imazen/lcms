@@ -23,6 +23,10 @@ test-math-rust:
 test-default:
     cargo test --workspace --no-default-features --features math-zen
 
+# Private/staged corpus parity regressions (set LCMS_ICC_CORPUS to the staged corpus dir).
+test-staged-corpus:
+    cargo test -p lcms --features "little-cms-api" --test c_parity_opt_u16 -- --ignored
+
 # Cancellation latency of plan building and transforms in an optimized
 # build: the longest stretch without a pulse check must stay under 20 ms.
 pulse-latency:

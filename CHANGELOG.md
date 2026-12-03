@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in `precise-portable` Cargo feature: forces IEEE-754 software FMA (`libm::fma` on scalar targets, vectorized `wasm128` fused FMA on non-relaxed WebAssembly) so `math-zen` reproduces the exact Full-FMA oracle bits on non-FMA ISAs (`x86_64` without FMA3, `i686`, non-relaxed `wasm128`).
+- Self-contained synthetic v2 CMYK Saturation+BPC regression test (`synthetic_cmyk_v2_saturation_bpc_nonmonotonic_black`) in `c_parity_opt_u16` guarding `detect_destination_black_point`'s `(1..255).rev()` loop bound in CI, plus `just test-staged-corpus` for the two local staged-corpus parity regressions.
+
+### Changed
+
+- Standardize default `math-zen` (`pow`, `exp`, `exp2`, `log`, `log2`, and 4-lane SIMD `pow_x4`) on the Arm Optimized Routines Full-FMA (`HAVE_FAST_FMA = 1`) canonical oracle, executing hardware FMA directly on `x86_64` AVX2+FMA3, `aarch64` NEON (`fmla.2d`), and fused `wasm32` `+relaxed-simd`. Non-FMA ISAs use the fast non-FMA fallback (`<= 1 ULP` on `~0.07%` of inputs) unless `precise-portable` is enabled.
+
 ### QUEUED BREAKING CHANGES
 
 ## [0.1.0] - 2026-12-02
