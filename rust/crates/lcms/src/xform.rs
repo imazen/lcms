@@ -877,74 +877,79 @@ fn xform16_run<E: Fn(&[u16], &mut [u16])>(
     eval: E,
 ) {
     use crate::pack as pk;
-    if std::ptr::fn_addr_eq(unroll, pk::unroll3_bytes as pk::Unpack16Fn)
-        && std::ptr::fn_addr_eq(pack, pk::pack3_bytes as pk::Pack16Fn)
+    #[cfg(not(target_arch = "wasm32"))]
     {
-        return xform16_eval_loop(
-            pk::unroll3_bytes,
-            pk::pack3_bytes,
-            info,
-            input,
-            output,
-            ppl,
-            lines,
-            stride,
-            cache,
-            ci,
-            co,
-            eval,
-        );
+        if std::ptr::fn_addr_eq(unroll, pk::unroll3_bytes as pk::Unpack16Fn)
+            && std::ptr::fn_addr_eq(pack, pk::pack3_bytes as pk::Pack16Fn)
+        {
+            return xform16_eval_loop(
+                pk::unroll3_bytes,
+                pk::pack3_bytes,
+                info,
+                input,
+                output,
+                ppl,
+                lines,
+                stride,
+                cache,
+                ci,
+                co,
+                eval,
+            );
+        }
+        let rgba_shape = |format| {
+            pk::t_channels(format) == 3
+                && pk::t_extra(format) == 1
+                && pk::t_bytes(format) == 1
+                && pk::t_doswap(format) == 0
+                && pk::t_flavor(format) == 0
+                && pk::t_swapfirst(format) == 0
+                && pk::t_endian16(format) == 0
+                && pk::t_premul(format) == 0
+                && pk::t_planar(format) == 0
+        };
+        if std::ptr::fn_addr_eq(unroll, pk::unroll_chunky_bytes as pk::Unpack16Fn)
+            && rgba_shape(info.input_format)
+            && (std::ptr::fn_addr_eq(pack, pk::pack3_bytes_and_skip1 as pk::Pack16Fn)
+                || (std::ptr::fn_addr_eq(pack, pk::pack_chunky_bytes as pk::Pack16Fn)
+                    && rgba_shape(info.output_format)))
+        {
+            return xform16_eval_loop(
+                pk::unroll3_bytes_skip1,
+                pk::pack3_bytes_and_skip1,
+                info,
+                input,
+                output,
+                ppl,
+                lines,
+                stride,
+                cache,
+                ci,
+                co,
+                eval,
+            );
+        }
+        if std::ptr::fn_addr_eq(unroll, pk::unroll4_bytes as pk::Unpack16Fn)
+            && std::ptr::fn_addr_eq(pack, pk::pack3_bytes as pk::Pack16Fn)
+        {
+            return xform16_eval_loop(
+                pk::unroll4_bytes,
+                pk::pack3_bytes,
+                info,
+                input,
+                output,
+                ppl,
+                lines,
+                stride,
+                cache,
+                ci,
+                co,
+                eval,
+            );
+        }
     }
-    let rgba_shape = |format| {
-        pk::t_channels(format) == 3
-            && pk::t_extra(format) == 1
-            && pk::t_bytes(format) == 1
-            && pk::t_doswap(format) == 0
-            && pk::t_flavor(format) == 0
-            && pk::t_swapfirst(format) == 0
-            && pk::t_endian16(format) == 0
-            && pk::t_premul(format) == 0
-            && pk::t_planar(format) == 0
-    };
-    if std::ptr::fn_addr_eq(unroll, pk::unroll_chunky_bytes as pk::Unpack16Fn)
-        && rgba_shape(info.input_format)
-        && (std::ptr::fn_addr_eq(pack, pk::pack3_bytes_and_skip1 as pk::Pack16Fn)
-            || (std::ptr::fn_addr_eq(pack, pk::pack_chunky_bytes as pk::Pack16Fn)
-                && rgba_shape(info.output_format)))
-    {
-        return xform16_eval_loop(
-            pk::unroll3_bytes_skip1,
-            pk::pack3_bytes_and_skip1,
-            info,
-            input,
-            output,
-            ppl,
-            lines,
-            stride,
-            cache,
-            ci,
-            co,
-            eval,
-        );
-    }
-    if std::ptr::fn_addr_eq(unroll, pk::unroll4_bytes as pk::Unpack16Fn)
-        && std::ptr::fn_addr_eq(pack, pk::pack3_bytes as pk::Pack16Fn)
-    {
-        return xform16_eval_loop(
-            pk::unroll4_bytes,
-            pk::pack3_bytes,
-            info,
-            input,
-            output,
-            ppl,
-            lines,
-            stride,
-            cache,
-            ci,
-            co,
-            eval,
-        );
-    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = pk::t_channels;
     xform16_eval_loop(
         unroll, pack, info, input, output, ppl, lines, stride, cache, ci, co, eval,
     )
@@ -952,7 +957,7 @@ fn xform16_run<E: Fn(&[u16], &mut [u16])>(
 
 /// Float twin of `xform16_eval_loop` — `OptData` arm evals monomorphized.
 #[allow(clippy::too_many_arguments)]
-#[archmage::autoversion]
+#[cfg_attr(not(target_arch = "wasm32"), archmage::autoversion)]
 fn xform_f32_eval_loop<E, U, P>(
     unroll: U,
     pack: P,
@@ -1004,38 +1009,43 @@ fn xform_f32_run<E: Fn(&[f32], &mut [f32])>(
     stride: &Stride,
     eval: E,
 ) {
-    use crate::pack as pk;
-    type UF = crate::pack::UnpackF32Fn;
-    type PF = crate::pack::PackF32Fn;
-    macro_rules! go {
-        ($u:expr, $p:expr) => {
-            return xform_f32_eval_loop($u, $p, info, input, output, ppl, lines, stride, eval)
-        };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use crate::pack as pk;
+        type UF = crate::pack::UnpackF32Fn;
+        type PF = crate::pack::PackF32Fn;
+        macro_rules! go {
+            ($u:expr, $p:expr) => {
+                return xform_f32_eval_loop($u, $p, info, input, output, ppl, lines, stride, eval)
+            };
+        }
+        macro_rules! with_pack {
+            ($u:expr) => {{
+                if std::ptr::fn_addr_eq(pack, pk::pack_floats_from_float as PF) {
+                    go!($u, pk::pack_floats_from_float);
+                }
+                if std::ptr::fn_addr_eq(pack, pk::pack_words_from_float as PF) {
+                    go!($u, pk::pack_words_from_float);
+                }
+                if std::ptr::fn_addr_eq(pack, pk::pack_bytes_from_float as PF) {
+                    go!($u, pk::pack_bytes_from_float);
+                }
+                go!($u, pack);
+            }};
+        }
+        if std::ptr::fn_addr_eq(unroll, pk::unroll_floats_to_float as UF) {
+            with_pack!(pk::unroll_floats_to_float);
+        }
+        if std::ptr::fn_addr_eq(unroll, pk::unroll16_to_float as UF) {
+            with_pack!(pk::unroll16_to_float);
+        }
+        if std::ptr::fn_addr_eq(unroll, pk::unroll8_to_float as UF) {
+            with_pack!(pk::unroll8_to_float);
+        }
+        with_pack!(unroll);
     }
-    macro_rules! with_pack {
-        ($u:expr) => {{
-            if std::ptr::fn_addr_eq(pack, pk::pack_floats_from_float as PF) {
-                go!($u, pk::pack_floats_from_float);
-            }
-            if std::ptr::fn_addr_eq(pack, pk::pack_words_from_float as PF) {
-                go!($u, pk::pack_words_from_float);
-            }
-            if std::ptr::fn_addr_eq(pack, pk::pack_bytes_from_float as PF) {
-                go!($u, pk::pack_bytes_from_float);
-            }
-            go!($u, pack);
-        }};
-    }
-    if std::ptr::fn_addr_eq(unroll, pk::unroll_floats_to_float as UF) {
-        with_pack!(pk::unroll_floats_to_float);
-    }
-    if std::ptr::fn_addr_eq(unroll, pk::unroll16_to_float as UF) {
-        with_pack!(pk::unroll16_to_float);
-    }
-    if std::ptr::fn_addr_eq(unroll, pk::unroll8_to_float as UF) {
-        with_pack!(pk::unroll8_to_float);
-    }
-    with_pack!(unroll);
+    #[cfg(target_arch = "wasm32")]
+    xform_f32_eval_loop(unroll, pack, info, input, output, ppl, lines, stride, eval)
 }
 
 /// Packed float I/O with the original pipeline evaluator and ink scaling.

@@ -1244,7 +1244,20 @@ fn type_measurement_write(_s: &TagTypeHandler, io: &mut IoHandler, p: &TagObject
 // The type-handler table (`SupportedTagTypes` — plugin list prepends)
 // ---------------------------------------------------------------------------
 
-macro_rules! handler {
+fn noop_read(
+    _s: &TagTypeHandler,
+    _io: &mut IoHandler,
+    _n: &mut u32,
+    _sz: u32,
+) -> Option<TagObject> {
+    None
+}
+
+fn noop_write(_s: &TagTypeHandler, _io: &mut IoHandler, _p: &TagObject, _n: u32) -> bool {
+    false
+}
+
+macro_rules! handler_full {
     ($sig:expr, $read:ident, $write:ident) => {
         TagTypeHandler {
             signature: $sig,
@@ -1257,125 +1270,145 @@ macro_rules! handler {
     };
 }
 
+macro_rules! handler_read {
+    ($sig:expr, $read:ident, $write:ident) => {
+        ($sig, $read as TagReadFn)
+    };
+}
+
+macro_rules! handler_write {
+    ($sig:expr, $read:ident, $write:ident) => {
+        ($sig, $write as TagWriteFn)
+    };
+}
+
+macro_rules! tag_type_entries {
+    ($kind:ident) => {
+        &[
+            $kind!(
+                tsig::SigChromaticityType,
+                type_chromaticity_read,
+                type_chromaticity_write
+            ),
+            $kind!(
+                tsig::SigColorantOrderType,
+                type_colorant_order_read,
+                type_colorant_order_write
+            ),
+            $kind!(
+                tsig::SigS15Fixed16ArrayType,
+                type_s15_fixed16_read,
+                type_s15_fixed16_write
+            ),
+            $kind!(
+                tsig::SigU16Fixed16ArrayType,
+                type_u16_fixed16_read,
+                type_u16_fixed16_write
+            ),
+            $kind!(tsig::SigTextType, type_text_read, type_text_write),
+            $kind!(
+                tsig::SigTextDescriptionType,
+                type_text_description_read,
+                type_text_description_write
+            ),
+            $kind!(tsig::SigCurveType, type_curve_read, type_curve_write),
+            $kind!(
+                tsig::SigParametricCurveType,
+                type_parametric_curve_read,
+                type_parametric_curve_write
+            ),
+            $kind!(
+                tsig::SigDateTimeType,
+                type_datetime_read,
+                type_datetime_write
+            ),
+            $kind!(tsig::SigLut8Type, type_lut8_read, type_lut8_write),
+            $kind!(tsig::SigLut16Type, type_lut16_read, type_lut16_write),
+            $kind!(
+                tsig::SigColorantTableType,
+                type_colorant_table_read,
+                type_colorant_table_write
+            ),
+            $kind!(
+                tsig::SigNamedColor2Type,
+                type_named_color_read,
+                type_named_color_write
+            ),
+            $kind!(
+                tsig::SigMultiLocalizedUnicodeType,
+                type_mlu_read,
+                type_mlu_write
+            ),
+            $kind!(
+                tsig::SigProfileSequenceDescType,
+                type_profile_seq_desc_read,
+                type_profile_seq_desc_write
+            ),
+            $kind!(
+                tsig::SigSignatureType,
+                type_signature_read,
+                type_signature_write
+            ),
+            $kind!(
+                tsig::SigMeasurementType,
+                type_measurement_read,
+                type_measurement_write
+            ),
+            $kind!(tsig::SigDataType, type_data_read, type_data_write),
+            $kind!(tsig::SigLutAtoBType, type_lut_a2b_read, type_lut_a2b_write),
+            $kind!(tsig::SigLutBtoAType, type_lut_b2a_read, type_lut_b2a_write),
+            $kind!(
+                tsig::SigCrdInfoType,
+                type_crd_info_read,
+                type_crd_info_write
+            ),
+            $kind!(
+                tsig::SigMultiProcessElementType,
+                type_mpe_read,
+                type_mpe_write
+            ),
+            $kind!(
+                tsig::SigScreeningType,
+                type_screening_read,
+                type_screening_write
+            ),
+            $kind!(
+                tsig::SigViewingConditionsType,
+                type_viewing_conditions_read,
+                type_viewing_conditions_write
+            ),
+            $kind!(tsig::SigXYZType, type_xyz_read, type_xyz_write),
+            $kind!(0x17A505B8, type_xyz_read, type_xyz_write), // cmsCorbisBrokenXYZtype
+            $kind!(0x9478ee00, type_curve_read, type_curve_write), // cmsMonacoBrokenCurveType
+            $kind!(
+                tsig::SigProfileSequenceIdType,
+                type_profile_seq_id_read,
+                type_profile_seq_id_write
+            ),
+            $kind!(tsig::SigUcrBgType, type_ucr_bg_read, type_ucr_bg_write),
+            $kind!(tsig::SigVcgtType, type_vcgt_read, type_vcgt_write),
+            $kind!(
+                tsig::SigcicpType,
+                type_video_signal_read,
+                type_video_signal_write
+            ),
+            $kind!(tsig::SigMHC2Type, type_mhc2_read, type_mhc2_write),
+            $kind!(
+                tsig::SigDictType,
+                type_dictionary_read,
+                type_dictionary_write
+            ),
+            $kind!(tsig::SigUInt8ArrayType, type_u8_read, type_u8_write),
+            $kind!(tsig::SigUInt32ArrayType, type_u32_read, type_u32_write),
+            $kind!(tsig::SigUInt64ArrayType, type_u64_read, type_u64_write),
+        ]
+    };
+}
+
 /// `SupportedTagTypes` — the built-in list, in C's exact order.
-pub static SUPPORTED_TAG_TYPES: &[TagTypeHandler] = &[
-    handler!(
-        tsig::SigChromaticityType,
-        type_chromaticity_read,
-        type_chromaticity_write
-    ),
-    handler!(
-        tsig::SigColorantOrderType,
-        type_colorant_order_read,
-        type_colorant_order_write
-    ),
-    handler!(
-        tsig::SigS15Fixed16ArrayType,
-        type_s15_fixed16_read,
-        type_s15_fixed16_write
-    ),
-    handler!(
-        tsig::SigU16Fixed16ArrayType,
-        type_u16_fixed16_read,
-        type_u16_fixed16_write
-    ),
-    handler!(tsig::SigTextType, type_text_read, type_text_write),
-    handler!(
-        tsig::SigTextDescriptionType,
-        type_text_description_read,
-        type_text_description_write
-    ),
-    handler!(tsig::SigCurveType, type_curve_read, type_curve_write),
-    handler!(
-        tsig::SigParametricCurveType,
-        type_parametric_curve_read,
-        type_parametric_curve_write
-    ),
-    handler!(
-        tsig::SigDateTimeType,
-        type_datetime_read,
-        type_datetime_write
-    ),
-    handler!(tsig::SigLut8Type, type_lut8_read, type_lut8_write),
-    handler!(tsig::SigLut16Type, type_lut16_read, type_lut16_write),
-    handler!(
-        tsig::SigColorantTableType,
-        type_colorant_table_read,
-        type_colorant_table_write
-    ),
-    handler!(
-        tsig::SigNamedColor2Type,
-        type_named_color_read,
-        type_named_color_write
-    ),
-    handler!(
-        tsig::SigMultiLocalizedUnicodeType,
-        type_mlu_read,
-        type_mlu_write
-    ),
-    handler!(
-        tsig::SigProfileSequenceDescType,
-        type_profile_seq_desc_read,
-        type_profile_seq_desc_write
-    ),
-    handler!(
-        tsig::SigSignatureType,
-        type_signature_read,
-        type_signature_write
-    ),
-    handler!(
-        tsig::SigMeasurementType,
-        type_measurement_read,
-        type_measurement_write
-    ),
-    handler!(tsig::SigDataType, type_data_read, type_data_write),
-    handler!(tsig::SigLutAtoBType, type_lut_a2b_read, type_lut_a2b_write),
-    handler!(tsig::SigLutBtoAType, type_lut_b2a_read, type_lut_b2a_write),
-    handler!(
-        tsig::SigCrdInfoType,
-        type_crd_info_read,
-        type_crd_info_write
-    ),
-    handler!(
-        tsig::SigMultiProcessElementType,
-        type_mpe_read,
-        type_mpe_write
-    ),
-    handler!(
-        tsig::SigScreeningType,
-        type_screening_read,
-        type_screening_write
-    ),
-    handler!(
-        tsig::SigViewingConditionsType,
-        type_viewing_conditions_read,
-        type_viewing_conditions_write
-    ),
-    handler!(tsig::SigXYZType, type_xyz_read, type_xyz_write),
-    handler!(0x17A505B8, type_xyz_read, type_xyz_write), // cmsCorbisBrokenXYZtype
-    handler!(0x9478ee00, type_curve_read, type_curve_write), // cmsMonacoBrokenCurveType
-    handler!(
-        tsig::SigProfileSequenceIdType,
-        type_profile_seq_id_read,
-        type_profile_seq_id_write
-    ),
-    handler!(tsig::SigUcrBgType, type_ucr_bg_read, type_ucr_bg_write),
-    handler!(tsig::SigVcgtType, type_vcgt_read, type_vcgt_write),
-    handler!(
-        tsig::SigcicpType,
-        type_video_signal_read,
-        type_video_signal_write
-    ),
-    handler!(tsig::SigMHC2Type, type_mhc2_read, type_mhc2_write),
-    handler!(
-        tsig::SigDictType,
-        type_dictionary_read,
-        type_dictionary_write
-    ),
-    handler!(tsig::SigUInt8ArrayType, type_u8_read, type_u8_write),
-    handler!(tsig::SigUInt32ArrayType, type_u32_read, type_u32_write),
-    handler!(tsig::SigUInt64ArrayType, type_u64_read, type_u64_write),
-];
+pub static SUPPORTED_TAG_TYPES: &[TagTypeHandler] = tag_type_entries!(handler_full);
+static SUPPORTED_TAG_READERS: &[(u32, TagReadFn)] = tag_type_entries!(handler_read);
+static SUPPORTED_TAG_WRITERS: &[(u32, TagWriteFn)] = tag_type_entries!(handler_write);
 
 /// `_cmsGetTagTypeHandler` — `GetHandler`: plugin list first, then defaults.
 /// Owned copy (handler is `Copy`; equivalent to C's returned pointer for
@@ -1390,6 +1423,46 @@ pub fn get_tag_type_handler(ctx: Option<&Context>, sig: u32) -> Option<TagTypeHa
         .iter()
         .find(|h| h.signature == sig)
         .copied()
+}
+
+/// Read-only tag-type lookup so read/transform callers don't retain writer fns.
+pub(crate) fn get_tag_type_reader(ctx: Option<&Context>, sig: u32) -> Option<TagTypeHandler> {
+    if let Some(c) = ctx
+        && let Some(h) = c.tag_type_handlers.iter().find(|h| h.signature == sig)
+    {
+        return Some(*h);
+    }
+    SUPPORTED_TAG_READERS
+        .iter()
+        .find(|&&(s, _)| s == sig)
+        .map(|&(signature, read)| TagTypeHandler {
+            signature,
+            read,
+            write: noop_write,
+            icc_version: 0,
+            foreign: 0,
+            ctx: 0,
+        })
+}
+
+/// Write-only tag-type lookup for serialization (`save_profile_to_io`).
+pub(crate) fn get_tag_type_writer(ctx: Option<&Context>, sig: u32) -> Option<TagTypeHandler> {
+    if let Some(c) = ctx
+        && let Some(h) = c.tag_type_handlers.iter().find(|h| h.signature == sig)
+    {
+        return Some(*h);
+    }
+    SUPPORTED_TAG_WRITERS
+        .iter()
+        .find(|&&(s, _)| s == sig)
+        .map(|&(signature, write)| TagTypeHandler {
+            signature,
+            read: noop_read,
+            write,
+            icc_version: 0,
+            foreign: 0,
+            ctx: 0,
+        })
 }
 
 // ---------------------------------------------------------------------------
@@ -3681,6 +3754,41 @@ pub fn foreign_mpe_elem_handler(signature: u32, cbox: usize) -> MpeElemHandler {
     }
 }
 
+static SUPPORTED_MPE_READERS: &[(u32, Option<TagReadFn>)] = &[
+    (0x62414373, None), // 'bACS'
+    (0x65414373, None), // 'eACS'
+    (
+        crate::signatures::stage::SigCurveSetElemType,
+        Some(type_mpe_curve_read),
+    ),
+    (
+        crate::signatures::stage::SigMatrixElemType,
+        Some(type_mpe_matrix_read),
+    ),
+    (
+        crate::signatures::stage::SigCLutElemType,
+        Some(type_mpe_clut_read),
+    ),
+];
+
+fn mpe_read_handler(sig: u32, ctx_token: usize) -> Option<MpeElemHandler> {
+    if ctx_token != 0
+        && let Some(lk) = *crate::context::MPE_LOOKUP.read().unwrap()
+        && let Some(h) = lk(ctx_token, sig)
+    {
+        return Some(h);
+    }
+    SUPPORTED_MPE_READERS
+        .iter()
+        .find(|&&(s, _)| s == sig)
+        .map(|&(signature, read)| MpeElemHandler {
+            signature,
+            read,
+            write: None,
+            foreign: 0,
+        })
+}
+
 fn mpe_handler(sig: u32, ctx_token: usize) -> Option<MpeElemHandler> {
     // plugin handlers precede built-ins — the FFI resolves the ctx token
     if ctx_token != 0
@@ -3710,7 +3818,7 @@ fn read_mpe_elem(
         return false;
     }
     // `self->ContextID` — stamped on the handler copy by the caller
-    let Some(h) = mpe_handler(elem_sig, s.ctx) else {
+    let Some(h) = mpe_read_handler(elem_sig, s.ctx) else {
         err::signal_error(None, ERROR_UNKNOWN_EXTENSION, "Unknown MPE type found");
         return false;
     };

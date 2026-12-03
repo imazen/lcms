@@ -824,6 +824,36 @@ impl FloatMatrixShaper {
 
 #[cold]
 #[inline(never)]
+fn run_scalar<const CH: usize>(
+    shaper: &FloatMatrixShaper,
+    decode_raw: &[ToneCurve; 3],
+    encode_raw: &[ToneCurve; 3],
+    pipeline: &Pipeline,
+    input: &[u8],
+    output: &mut [u8],
+    ppl: u32,
+    lines: u32,
+    stride: &Stride,
+) {
+    let row_bytes = ppl as usize * CH * 4;
+    let mut i = 0usize;
+    let mut o = 0usize;
+    for _ in 0..lines {
+        eval_chunk_fallback::<CH>(
+            shaper,
+            decode_raw,
+            encode_raw,
+            pipeline,
+            &input[i..i + row_bytes],
+            &mut output[o..o + row_bytes],
+        );
+        i += stride.bytes_per_line_in as usize;
+        o += stride.bytes_per_line_out as usize;
+    }
+}
+
+#[cold]
+#[inline(never)]
 fn eval_chunk_fallback<const CH: usize>(
     shaper: &FloatMatrixShaper,
     decode_raw: &[ToneCurve; 3],
@@ -938,6 +968,11 @@ fn eval_fast_strict_kernel<T: F32x8Convert, const CH: usize, const ENC_ALLOW_NEG
     lines: u32,
     stride: &Stride,
 ) {
+    if std::any::TypeId::of::<T>() == std::any::TypeId::of::<archmage::ScalarToken>() {
+        return run_scalar::<CH>(
+            shaper, decode_raw, encode_raw, pipeline, input, output, ppl, lines, stride,
+        );
+    }
     let dec = FastTableState::new(token, dec_curve);
     let enc = FastTableState::new(token, enc_curve);
     let row_bytes = ppl as usize * CH * 4;
@@ -1042,6 +1077,11 @@ fn eval_fast_hdr_kernel<
     lines: u32,
     stride: &Stride,
 ) {
+    if std::any::TypeId::of::<T>() == std::any::TypeId::of::<archmage::ScalarToken>() {
+        return run_scalar::<CH>(
+            shaper, decode_raw, encode_raw, pipeline, input, output, ppl, lines, stride,
+        );
+    }
     let dec = FastTableState::new(token, dec_curve);
     let enc = FastTableState::new(token, enc_curve);
     let row_bytes = ppl as usize * CH * 4;
@@ -1232,6 +1272,11 @@ fn eval_table_to_lin_kernel<T: F32x8Convert, const CH: usize>(
     lines: u32,
     stride: &Stride,
 ) {
+    if std::any::TypeId::of::<T>() == std::any::TypeId::of::<archmage::ScalarToken>() {
+        return run_scalar::<CH>(
+            shaper, decode_raw, encode_raw, pipeline, input, output, ppl, lines, stride,
+        );
+    }
     let dec = FastTableState::new(token, dec_curve);
     let row_bytes = ppl as usize * CH * 4;
     let m = shaper.matrix;
@@ -1680,6 +1725,11 @@ fn eval_general_dispatch<T: F32x8Convert, const CH: usize>(
     lines: u32,
     stride: &Stride,
 ) {
+    if std::any::TypeId::of::<T>() == std::any::TypeId::of::<archmage::ScalarToken>() {
+        return run_scalar::<CH>(
+            shaper, decode_raw, encode_raw, pipeline, input, output, ppl, lines, stride,
+        );
+    }
     if shaper.offset.is_none() {
         match (&shaper.decode, &shaper.encode) {
             (

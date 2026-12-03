@@ -8,7 +8,8 @@ use crate::context::Context;
 use crate::err;
 use crate::io::{self, IoHandler};
 use crate::tagtypes::{
-    TagDescriptor, TagObject, avoid_type_check_on_tags, get_tag_descriptor, get_tag_type_handler,
+    TagDescriptor, TagObject, avoid_type_check_on_tags, get_tag_descriptor, get_tag_type_reader,
+    get_tag_type_writer,
 };
 use crate::types::{DateTimeNumber, ProfileId};
 
@@ -548,7 +549,7 @@ pub fn cms_read_tag(icc: &mut IccProfile, sig: u32) -> Option<&TagObject> {
     }
     tag_size -= 8;
 
-    let handler = get_tag_type_handler(ctx, base_type)?;
+    let handler = get_tag_type_reader(ctx, base_type)?;
     icc.tag_type_sigs[n] = handler.signature;
     let mut local = handler;
     local.icc_version = icc.version;
@@ -644,10 +645,20 @@ pub fn cms_write_tag(icc: &mut IccProfile, sig: u32, data: Option<TagObject>) ->
 
     // Decide the type from descriptor + object
     let ver = {
-        let n = icc.version >> 16;
-        // BaseToBase(n, 16, 10)/100 — BCD digit decode
-        let s = format!("{n:x}");
-        s.parse::<f64>().unwrap_or(0.0) / 100.0
+        let mut n = icc.version >> 16;
+        let mut bcd = 0u32;
+        let mut mul = 1u32;
+        while n != 0 {
+            let d = n & 0xf;
+            if d > 9 {
+                bcd = 0;
+                break;
+            }
+            bcd += d * mul;
+            mul *= 10;
+            n >>= 4;
+        }
+        bcd as f64 / 100.0
     };
     let typ = match desc.decide_type {
         Some(d) => d(ver, &obj),
@@ -657,7 +668,7 @@ pub fn cms_write_tag(icc: &mut IccProfile, sig: u32, data: Option<TagObject>) ->
         err::signal_error(None, ERROR_UNKNOWN_EXTENSION, "Unsupported type for tag");
         return false;
     }
-    let Some(handler) = get_tag_type_handler(ctx, typ) else {
+    let Some(handler) = get_tag_type_reader(ctx, typ) else {
         err::signal_error(None, ERROR_UNKNOWN_EXTENSION, "Unsupported type for tag");
         return false;
     };
@@ -884,7 +895,7 @@ pub fn cms_read_raw_tag(icc: &mut IccProfile, sig: u32, data: Option<&mut [u8]>)
         if type_sig == 0 {
             return 0;
         }
-        let Some(handler) = get_tag_type_handler(ctx, type_sig) else {
+        let Some(handler) = get_tag_type_writer(ctx, type_sig) else {
             return 0;
         };
         let mut local = handler;
@@ -1038,7 +1049,7 @@ fn save_tags(
                     _ => {}
                 }
             }
-            let Some(handler) = get_tag_type_handler(ctx, typ) else {
+            let Some(handler) = get_tag_type_writer(ctx, typ) else {
                 err::signal_error(None, ERROR_INTERNAL, "(Internal) no handler for tag");
                 continue;
             };
