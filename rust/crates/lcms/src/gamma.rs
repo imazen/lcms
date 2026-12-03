@@ -395,37 +395,60 @@ fn eval_segmented_fn(g: &ToneCurve, r: f64) -> f64 {
                 let r1 = ((r - seg.x0 as f64) as f32) / (seg.x1 - seg.x0);
                 let pts = seg.sampled_points.as_deref().unwrap_or(&[]);
                 if let Some(kernel) = g.seg_interp[i as usize] {
-                    let p = InterpParams {
-                        dw_flags: LERP_FLAGS_FLOAT,
-                        n_inputs: 1,
-                        n_outputs: 1,
-                        n_samples: [seg.n_grid_points, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-                        domain: [
-                            seg.n_grid_points - 1,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                        ],
-                        opta: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-                        table: InterpTable::F32(pts),
-                        interpolation: Interpolation::LerpFloat(kernel),
-                        kernel: kernel_kind(Interpolation::LerpFloat(kernel)),
-                        foreign: None,
-                    };
-                    let mut out32 = [0.0f32; 1];
-                    kernel(&[r1], &mut out32, &p);
-                    out32[0] as f64
+                    if std::ptr::fn_addr_eq(
+                        kernel,
+                        crate::intrp::lin_lerp_1d_float as crate::intrp::InterpFnFloat,
+                    ) {
+                        crate::intrp::lin_lerp_1d_float_slice(r1, seg.n_grid_points - 1, pts) as f64
+                    } else {
+                        let p = InterpParams {
+                            dw_flags: LERP_FLAGS_FLOAT,
+                            n_inputs: 1,
+                            n_outputs: 1,
+                            n_samples: [
+                                seg.n_grid_points,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                            ],
+                            domain: [
+                                seg.n_grid_points - 1,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                            ],
+                            opta: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                            table: InterpTable::F32(pts),
+                            interpolation: Interpolation::LerpFloat(kernel),
+                            kernel: kernel_kind(Interpolation::LerpFloat(kernel)),
+                            foreign: None,
+                        };
+                        let mut out32 = [0.0f32; 1];
+                        kernel(&[r1], &mut out32, &p);
+                        out32[0] as f64
+                    }
                 } else {
                     0.0
                 }

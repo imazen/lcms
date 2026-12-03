@@ -20,7 +20,7 @@ use magetypes::simd::backends::I64x4Bitcast;
 use magetypes::simd::generic::{f64x4, i64x4};
 
 use crate::gamma::{MATRIX_DET_TOLERANCE, MINUS_INF, PLUS_INF, ToneCurve};
-use crate::lut::{FloatStageRef, MAX_ENCODEABLE_XYZ, Pipeline, StageData};
+use crate::lut::{FloatStageRef, MAX_ENCODEABLE_XYZ, Pipeline, Stage, StageData};
 use crate::math_zen::{POW_LOG_OFF, pow, top12};
 use crate::math_zen_tables::{
     EXP_INVLN2N, EXP_NEGLN2HIN, EXP_NEGLN2LON, EXP_POLY, EXP_SHIFT, EXP_TAB, POW_LOG_LN2HI,
@@ -1065,6 +1065,7 @@ pub(crate) enum FloatUnpack {
     Laba4,
     Xyz3,
     Xyza4,
+    Cmyk4,
 }
 
 impl FloatUnpack {
@@ -1072,12 +1073,12 @@ impl FloatUnpack {
     const fn channels(self) -> usize {
         match self {
             Self::Rgb3 | Self::Lab3 | Self::Xyz3 => 3,
-            Self::Rgba4 | Self::Laba4 | Self::Xyza4 => 4,
+            Self::Rgba4 | Self::Laba4 | Self::Xyza4 | Self::Cmyk4 => 4,
         }
     }
 
     #[inline(always)]
-    fn unpack_4(self, src_chunk: &[u8]) -> ([f32; 4], [f32; 4], [f32; 4]) {
+    fn unpack_4(self, src_chunk: &[u8]) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
         let ch = self.channels();
         let (in_f, _) = src_chunk.as_chunks::<4>();
         let mut c0 = [
@@ -1098,6 +1099,7 @@ impl FloatUnpack {
             f32::from_le_bytes(in_f[2 * ch + 2]),
             f32::from_le_bytes(in_f[3 * ch + 2]),
         ];
+        let mut c3 = [0.0f32; 4];
         match self {
             Self::Rgb3 | Self::Rgba4 => {}
             Self::Lab3 | Self::Laba4 => {
@@ -1114,8 +1116,22 @@ impl FloatUnpack {
                     c2[lane] /= MAX_XYZ_F32;
                 }
             }
+            Self::Cmyk4 => {
+                c3 = [
+                    f32::from_le_bytes(in_f[3]),
+                    f32::from_le_bytes(in_f[ch + 3]),
+                    f32::from_le_bytes(in_f[2 * ch + 3]),
+                    f32::from_le_bytes(in_f[3 * ch + 3]),
+                ];
+                for lane in 0..4 {
+                    c0[lane] = (f64::from(c0[lane]) / 100.0) as f32;
+                    c1[lane] = (f64::from(c1[lane]) / 100.0) as f32;
+                    c2[lane] = (f64::from(c2[lane]) / 100.0) as f32;
+                    c3[lane] = (f64::from(c3[lane]) / 100.0) as f32;
+                }
+            }
         }
-        (c0, c1, c2)
+        (c0, c1, c2, c3)
     }
 
     #[inline(always)]
@@ -1130,6 +1146,15 @@ impl FloatUnpack {
                 [v0 / 100.0, (v1 + 128.0) / 255.0, (v2 + 128.0) / 255.0, 0.0]
             }
             Self::Xyz3 | Self::Xyza4 => [v0 / MAX_XYZ_F32, v1 / MAX_XYZ_F32, v2 / MAX_XYZ_F32, 0.0],
+            Self::Cmyk4 => {
+                let v3 = f32::from_le_bytes(s[3]);
+                [
+                    (f64::from(v0) / 100.0) as f32,
+                    (f64::from(v1) / 100.0) as f32,
+                    (f64::from(v2) / 100.0) as f32,
+                    (f64::from(v3) / 100.0) as f32,
+                ]
+            }
         }
     }
 }
@@ -1229,6 +1254,7 @@ enum FastStage<'a> {
         curves: [FastCurve; 3],
         raw: &'a [ToneCurve; 3],
     },
+    TabCurves(&'a [ToneCurve; 3]),
     Matrix {
         matrix: [[f64; 3]; 3],
         offset: Option<[f64; 3]>,
@@ -1236,10 +1262,13 @@ enum FastStage<'a> {
     Xyz2Lab,
     Lab2Xyz,
     ClipNegatives,
+    Raw3(&'a Stage),
+    Raw4(&'a Stage),
+    Raw4To3(&'a Stage),
 }
 
 struct ExactStageChain<'a> {
-    stages: [FastStage<'a>; 8],
+    stages: [FastStage<'a>; 12],
     len: usize,
     cbrt_exp: PowExp,
 }
@@ -1247,19 +1276,23 @@ struct ExactStageChain<'a> {
 impl<'a> ExactStageChain<'a> {
     fn from_pipeline(pipeline: &'a Pipeline) -> Option<Self> {
         let (refs, len) = pipeline.float_stage_chain()?;
-        let mut stages = [FastStage::ClipNegatives; 8];
+        let mut stages = [FastStage::ClipNegatives; 12];
         let mut has_pow_or_lab = false;
         for i in 0..len {
             stages[i] = match refs[i] {
                 FloatStageRef::Curves(raw) => {
-                    has_pow_or_lab = true;
-                    FastStage::Curves {
-                        curves: [
-                            FastCurve::from_tone_curve(&raw[0])?,
-                            FastCurve::from_tone_curve(&raw[1])?,
-                            FastCurve::from_tone_curve(&raw[2])?,
-                        ],
-                        raw,
+                    if let (Some(c0), Some(c1), Some(c2)) = (
+                        FastCurve::from_tone_curve(&raw[0]),
+                        FastCurve::from_tone_curve(&raw[1]),
+                        FastCurve::from_tone_curve(&raw[2]),
+                    ) {
+                        has_pow_or_lab = true;
+                        FastStage::Curves {
+                            curves: [c0, c1, c2],
+                            raw,
+                        }
+                    } else {
+                        FastStage::TabCurves(raw)
                     }
                 }
                 FloatStageRef::Matrix { matrix, offset } => FastStage::Matrix { matrix, offset },
@@ -1272,6 +1305,9 @@ impl<'a> ExactStageChain<'a> {
                     FastStage::Lab2Xyz
                 }
                 FloatStageRef::ClipNegatives => FastStage::ClipNegatives,
+                FloatStageRef::Raw3(stage) => FastStage::Raw3(stage),
+                FloatStageRef::Raw4(stage) => FastStage::Raw4(stage),
+                FloatStageRef::Raw4To3(stage) => FastStage::Raw4To3(stage),
             };
         }
         if !has_pow_or_lab {
@@ -1284,6 +1320,145 @@ impl<'a> ExactStageChain<'a> {
             cbrt_exp,
         })
     }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[archmage::attune(v3)]
+fn eval_rgb16_float_x4_v3(
+    token: archmage::X64V3Token,
+    cluts: FloatStageCluts<'_>,
+    st: &Stage,
+    c0: &mut [f32; 4],
+    c1: &mut [f32; 4],
+    c2: &mut [f32; 4],
+) -> bool {
+    let Some(clut) = cluts.rgb else {
+        return false;
+    };
+    if !Pipeline::is_clut16_in_float(st) {
+        return false;
+    }
+    let tab = clut.table();
+    let padded = tab.len();
+    if padded == 0 || !padded.is_power_of_two() {
+        return false;
+    }
+    let mask = padded - 1;
+    for lane in 0..4 {
+        let in16 = [
+            crate::fixed::quick_saturate_word(f64::from(c0[lane]) * 65535.0),
+            crate::fixed::quick_saturate_word(f64::from(c1[lane]) * 65535.0),
+            crate::fixed::quick_saturate_word(f64::from(c2[lane]) * 65535.0),
+        ];
+        let out = clut.eval16_vec(token, tab, mask, in16).to_array();
+        c0[lane] = (out[0] as u16) as f32 / 65535.0;
+        c1[lane] = (out[1] as u16) as f32 / 65535.0;
+        c2[lane] = (out[2] as u16) as f32 / 65535.0;
+    }
+    true
+}
+
+#[cfg(target_arch = "aarch64")]
+#[archmage::attune(neon)]
+fn eval_rgb16_float_x4_neon(
+    _token: archmage::NeonToken,
+    _cluts: FloatStageCluts<'_>,
+    _st: &Stage,
+    _c0: &mut [f32; 4],
+    _c1: &mut [f32; 4],
+    _c2: &mut [f32; 4],
+) -> bool {
+    false
+}
+
+#[cfg(target_arch = "wasm32")]
+#[archmage::attune(wasm128)]
+fn eval_rgb16_float_x4_wasm128(
+    _token: archmage::Wasm128Token,
+    _cluts: FloatStageCluts<'_>,
+    _st: &Stage,
+    _c0: &mut [f32; 4],
+    _c1: &mut [f32; 4],
+    _c2: &mut [f32; 4],
+) -> bool {
+    false
+}
+
+#[cfg(target_arch = "x86_64")]
+#[archmage::attune(v3)]
+fn eval_cmyk16_float_x4_v3(
+    token: archmage::X64V3Token,
+    cluts: FloatStageCluts<'_>,
+    st: &Stage,
+    c0: &mut [f32; 4],
+    c1: &mut [f32; 4],
+    c2: &mut [f32; 4],
+    c3: &[f32; 4],
+) -> bool {
+    let Some(clut) = cluts.cmyk else {
+        return false;
+    };
+    if !Pipeline::is_clut16_in_float(st) {
+        return false;
+    }
+    let (tab, padded) = clut.table_and_padded();
+    if padded == 0 || !padded.is_power_of_two() || tab.len() <= padded {
+        return false;
+    }
+    let tab0 = &tab[..padded];
+    let tab1 = &tab[1..=padded];
+    let mask = padded - 1;
+    for lane in 0..4 {
+        let in16 = [
+            crate::fixed::quick_saturate_word(f64::from(c0[lane]) * 65535.0),
+            crate::fixed::quick_saturate_word(f64::from(c1[lane]) * 65535.0),
+            crate::fixed::quick_saturate_word(f64::from(c2[lane]) * 65535.0),
+            crate::fixed::quick_saturate_word(f64::from(c3[lane]) * 65535.0),
+        ];
+        let out = clut.eval16_vec(token, tab0, tab1, mask, in16).to_array();
+        c0[lane] = (out[0] as u16) as f32 / 65535.0;
+        c1[lane] = (out[1] as u16) as f32 / 65535.0;
+        c2[lane] = (out[2] as u16) as f32 / 65535.0;
+    }
+    true
+}
+
+#[cfg(target_arch = "aarch64")]
+#[archmage::attune(neon)]
+fn eval_cmyk16_float_x4_neon(
+    _token: archmage::NeonToken,
+    _cluts: FloatStageCluts<'_>,
+    _st: &Stage,
+    _c0: &mut [f32; 4],
+    _c1: &mut [f32; 4],
+    _c2: &mut [f32; 4],
+    _c3: &[f32; 4],
+) -> bool {
+    false
+}
+
+#[cfg(target_arch = "wasm32")]
+#[archmage::attune(wasm128)]
+fn eval_cmyk16_float_x4_wasm128(
+    _token: archmage::Wasm128Token,
+    _cluts: FloatStageCluts<'_>,
+    _st: &Stage,
+    _c0: &mut [f32; 4],
+    _c1: &mut [f32; 4],
+    _c2: &mut [f32; 4],
+    _c3: &[f32; 4],
+) -> bool {
+    false
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FloatStageCluts<'a> {
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) rgb: Option<&'a crate::packed_rgb_clut::PackedRgbClut>,
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) cmyk: Option<&'a crate::packed_rgb_clut::PackedCmykClut>,
+    #[cfg(not(target_arch = "x86_64"))]
+    pub(crate) _marker: core::marker::PhantomData<&'a ()>,
 }
 
 #[inline(always)]
@@ -1417,6 +1592,8 @@ fn eval_stage_chain_rows<T: I64x4Bitcast>(
     lines: u32,
     stride: &Stride,
     pow_fn: impl Fn(f64x4<T>, PowExp) -> f64x4<T>,
+    clut3_fn: impl Fn(&Stage, &mut [f32; 4], &mut [f32; 4], &mut [f32; 4]) -> bool,
+    clut4_fn: impl Fn(&Stage, &mut [f32; 4], &mut [f32; 4], &mut [f32; 4], &[f32; 4]) -> bool,
 ) {
     let in_ch = unpack.channels();
     let out_ch = pack.channels();
@@ -1434,13 +1611,20 @@ fn eval_stage_chain_rows<T: I64x4Bitcast>(
         let mut dst_chunks = dst_row.chunks_exact_mut(out_ch * 16);
 
         for (src_c, dst_c) in src_chunks.by_ref().zip(dst_chunks.by_ref()) {
-            let (mut c0, mut c1, mut c2) = unpack.unpack_4(src_c);
+            let (mut c0, mut c1, mut c2, mut c3) = unpack.unpack_4(src_c);
             for stage in stages {
                 match *stage {
                     FastStage::Curves { curves, raw } => {
                         c0 = eval_curve_x4(token, curves[0], &raw[0], c0, &pow_fn);
                         c1 = eval_curve_x4(token, curves[1], &raw[1], c1, &pow_fn);
                         c2 = eval_curve_x4(token, curves[2], &raw[2], c2, &pow_fn);
+                    }
+                    FastStage::TabCurves(raw) => {
+                        for lane in 0..4 {
+                            c0[lane] = raw[0].eval_float(c0[lane]);
+                            c1[lane] = raw[1].eval_float(c1[lane]);
+                            c2[lane] = raw[2].eval_float(c2[lane]);
+                        }
                     }
                     FastStage::Matrix { matrix, offset } => {
                         eval_matrix_x4(token, matrix, offset, &mut c0, &mut c1, &mut c2);
@@ -1468,6 +1652,43 @@ fn eval_stage_chain_rows<T: I64x4Bitcast>(
                             }
                         }
                     }
+                    FastStage::Raw3(st) => {
+                        if clut3_fn(st, &mut c0, &mut c1, &mut c2) {
+                            continue;
+                        }
+                        let mut out_px = [0.0f32; 3];
+                        for lane in 0..4 {
+                            let in_px = [c0[lane], c1[lane], c2[lane]];
+                            (st.eval_ptr)(&in_px, &mut out_px, st);
+                            c0[lane] = out_px[0];
+                            c1[lane] = out_px[1];
+                            c2[lane] = out_px[2];
+                        }
+                    }
+                    FastStage::Raw4(st) => {
+                        let mut out_px = [0.0f32; 4];
+                        for lane in 0..4 {
+                            let in_px = [c0[lane], c1[lane], c2[lane], c3[lane]];
+                            (st.eval_ptr)(&in_px, &mut out_px, st);
+                            c0[lane] = out_px[0];
+                            c1[lane] = out_px[1];
+                            c2[lane] = out_px[2];
+                            c3[lane] = out_px[3];
+                        }
+                    }
+                    FastStage::Raw4To3(st) => {
+                        if clut4_fn(st, &mut c0, &mut c1, &mut c2, &c3) {
+                            continue;
+                        }
+                        let mut out_px = [0.0f32; 3];
+                        for lane in 0..4 {
+                            let in_px = [c0[lane], c1[lane], c2[lane], c3[lane]];
+                            (st.eval_ptr)(&in_px, &mut out_px, st);
+                            c0[lane] = out_px[0];
+                            c1[lane] = out_px[1];
+                            c2[lane] = out_px[2];
+                        }
+                    }
                 }
             }
             pack.pack_4(token, c0, c1, c2, dst_c);
@@ -1491,6 +1712,7 @@ fn run_stage_chain(
     token: Token,
     chain: &ExactStageChain<'_>,
     pipeline: &Pipeline,
+    cluts: FloatStageCluts<'_>,
     unpack: FloatUnpack,
     pack: FloatPack,
     input: &[u8],
@@ -1511,6 +1733,18 @@ fn run_stage_chain(
         lines,
         stride,
         |x, e| attuned!(pow_x4(Token, x, e), [_v3, _neon, _wasm128]),
+        |st, c0, c1, c2| {
+            attuned!(
+                eval_rgb16_float_x4(Token, cluts, st, c0, c1, c2),
+                [_v3, _neon, _wasm128]
+            )
+        },
+        |st, c0, c1, c2, c3| {
+            attuned!(
+                eval_cmyk16_float_x4(Token, cluts, st, c0, c1, c2, c3),
+                [_v3, _neon, _wasm128]
+            )
+        },
     );
     true
 }
@@ -1520,6 +1754,7 @@ fn run_stage_chain_scalar_t(
     _token: ScalarToken,
     _chain: &ExactStageChain<'_>,
     _pipeline: &Pipeline,
+    _cluts: FloatStageCluts<'_>,
     _unpack: FloatUnpack,
     _pack: FloatPack,
     _input: &[u8],
@@ -1531,12 +1766,13 @@ fn run_stage_chain_scalar_t(
     false
 }
 
-/// Evaluate an exact 3-channel float stage chain (RGB/XYZ/Lab with parametric
-/// curves, matrices, `XYZ2Lab`, `Lab2XYZ`, and negative clipping) using 4-lane
-/// SIMD `pow`, returning `true` if handled.
+/// Evaluate an exact 3- or 4-to-3-channel float stage chain (RGB/CMYK/XYZ/Lab
+/// with CLUTs, parametric/tabulated curves, matrices, `XYZ2Lab`, `Lab2XYZ`,
+/// and negative clipping) using 4-lane SIMD `pow`, returning `true` if handled.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn try_packed_float_stage_chain(
     pipeline: &Pipeline,
+    cluts: FloatStageCluts<'_>,
     unpack: FloatUnpack,
     pack: FloatPack,
     input: &[u8],
@@ -1549,7 +1785,7 @@ pub(crate) fn try_packed_float_stage_chain(
         return false;
     };
     attuned!(run_stage_chain(
-        &chain, pipeline, unpack, pack, input, output, ppl, lines, stride
+        &chain, pipeline, cluts, unpack, pack, input, output, ppl, lines, stride
     ))
 }
 
@@ -2016,6 +2252,7 @@ mod tests {
 
             if try_packed_float_stage_chain(
                 pipe,
+                FloatStageCluts::default(),
                 unpack,
                 pack,
                 &input,

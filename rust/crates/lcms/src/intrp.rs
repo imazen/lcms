@@ -530,29 +530,24 @@ fn fclamp(v: f32) -> f32 {
 
 /// `LinLerp1Dfloat` — floating-point version of 1D interpolation.
 #[inline]
-fn lin_lerp_1d_float(input: &[f32], output: &mut [f32], p: &InterpParams) {
-    let lut_table = p.table_f32();
-
-    let mut val2 = fclamp(input[0]);
-
-    // if last value...
-    if val2 == 1.0 || p.domain[0] == 0 {
-        output[0] = lut_table[p.domain[0] as usize];
+pub(crate) fn lin_lerp_1d_float_slice(r1: f32, domain: u32, lut_table: &[f32]) -> f32 {
+    let mut val2 = fclamp(r1);
+    if val2 == 1.0 || domain == 0 {
+        lut_table[domain as usize]
     } else {
-        val2 *= p.domain[0] as f32;
-
+        val2 *= domain as f32;
         let cell0 = val2.floor() as i32;
         let cell1 = val2.ceil() as i32;
-
-        // Rest is 16 LSB bits
         let rest = val2 - cell0 as f32;
-
         let m = lut_table.len();
         let y0 = lut_table[(cell0 as usize).min(m - 1)];
         let y1 = lut_table[(cell1 as usize).min(m - 1)];
-
-        output[0] = y0 + (y1 - y0) * rest;
+        y0 + (y1 - y0) * rest
     }
+}
+
+pub(crate) fn lin_lerp_1d_float(input: &[f32], output: &mut [f32], p: &InterpParams) {
+    output[0] = lin_lerp_1d_float_slice(input[0], p.domain[0], p.table_f32());
 }
 
 /// `Eval1Input` — gray LUT, one input channel (fixed point).

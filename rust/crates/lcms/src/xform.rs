@@ -621,6 +621,220 @@ fn encode_rgb8(rgb: [u16; 3]) -> ([u16; 3], [u8; 3]) {
     (rgb, rgb.map(crate::pack::f16to8))
 }
 
+#[cfg(target_arch = "x86_64")]
+#[archmage::attune(v3)]
+#[allow(clippy::too_many_arguments)]
+fn packed_rgb8_loop<const IN_STRIDE: usize, const OUT_STRIDE: usize, const OUT_CH: usize>(
+    token: archmage::X64V3Token,
+    clut: &crate::packed_rgb_clut::PackedRgbClut,
+    input: &[u8],
+    output: &mut [u8],
+    ppl: u32,
+    lines: u32,
+    stride: &Stride,
+    copy_alpha: bool,
+    cache: Option<&mut TransformScratch>,
+) {
+    use magetypes::simd::generic::i32x4;
+    let tab = clut.table();
+    let padded = tab.len();
+    if padded == 0 || !padded.is_power_of_two() {
+        return;
+    }
+    let mask = padded - 1;
+    let mul_v = i32x4::splat_t(token, 65281);
+    let bias_v = i32x4::splat_t(token, 8388608);
+    let in_row = ppl as usize * IN_STRIDE;
+    let out_row = ppl as usize * OUT_STRIDE;
+
+    let Some(scratch) = cache else {
+        for row in 0..lines as usize {
+            let i = row * stride.bytes_per_line_in as usize;
+            let o = row * stride.bytes_per_line_out as usize;
+            let (src, _) = input[i..i + in_row].as_chunks::<IN_STRIDE>();
+            let (dst, _) = output[o..o + out_row].as_chunks_mut::<OUT_STRIDE>();
+            for (src_px, dst_px) in src.iter().zip(dst) {
+                let words = clut.eval8_vec(token, tab, mask, [src_px[0], src_px[1], src_px[2]]);
+                let bytes = (words * mul_v + bias_v).shr_logical::<24>().to_array();
+                dst_px[0] = bytes[0] as u8;
+                dst_px[1] = bytes[1] as u8;
+                dst_px[2] = bytes[2] as u8;
+                if OUT_CH == 4 {
+                    dst_px[3] = bytes[3] as u8;
+                } else if IN_STRIDE == 4 && OUT_STRIDE == 4 && copy_alpha {
+                    dst_px[3] = src_px[3];
+                }
+            }
+        }
+        return;
+    };
+
+    // Sentinel u32::MAX means "no previous key" (keys are 24-bit RGB).
+    let mut prev_key = u32::MAX;
+    let mut last_words = i32x4::zero_t(token);
+    let mut last_from_eval = false;
+    let mut result = [0u16; 4];
+    let mut packed = [0u8; 4];
+    if scratch.cache_in[3..].iter().all(|&x| x == 0) {
+        let [r, g, b, ..] = scratch.cache_in;
+        let words = [r, g, b];
+        let bytes = words.map(|w| w as u8);
+        if bytes.map(crate::pack::f8to16) == words {
+            prev_key =
+                u32::from(bytes[0]) | (u32::from(bytes[1]) << 8) | (u32::from(bytes[2]) << 16);
+            result.copy_from_slice(&scratch.cache_out[..4]);
+            packed = result.map(crate::pack::f16to8);
+        }
+    }
+    for row in 0..lines as usize {
+        let i = row * stride.bytes_per_line_in as usize;
+        let o = row * stride.bytes_per_line_out as usize;
+        let (src, _) = input[i..i + in_row].as_chunks::<IN_STRIDE>();
+        let (dst, _) = output[o..o + out_row].as_chunks_mut::<OUT_STRIDE>();
+        for (src_px, dst_px) in src.iter().zip(dst) {
+            let rgb = [src_px[0], src_px[1], src_px[2]];
+            let key = u32::from(rgb[0]) | (u32::from(rgb[1]) << 8) | (u32::from(rgb[2]) << 16);
+            if key != prev_key {
+                let words = clut.eval8_vec(token, tab, mask, rgb);
+                last_words = words;
+                last_from_eval = true;
+                let ba = (words * mul_v + bias_v).shr_logical::<24>().to_array();
+                packed = [ba[0] as u8, ba[1] as u8, ba[2] as u8, ba[3] as u8];
+                prev_key = key;
+            }
+            dst_px[0] = packed[0];
+            dst_px[1] = packed[1];
+            dst_px[2] = packed[2];
+            if OUT_CH == 4 {
+                dst_px[3] = packed[3];
+            } else if IN_STRIDE == 4 && OUT_STRIDE == 4 && copy_alpha {
+                dst_px[3] = src_px[3];
+            }
+        }
+    }
+    if prev_key != u32::MAX {
+        if last_from_eval {
+            let wa = last_words.to_array();
+            result = [wa[0] as u16, wa[1] as u16, wa[2] as u16, wa[3] as u16];
+        }
+        let rgb = [
+            prev_key as u8,
+            (prev_key >> 8) as u8,
+            (prev_key >> 16) as u8,
+        ];
+        scratch.cache_in[..3].copy_from_slice(&rgb.map(crate::pack::f8to16));
+        scratch.cache_in[3..].fill(0);
+        scratch.cache_out[..OUT_CH].copy_from_slice(&result[..OUT_CH]);
+        scratch.cache_out[OUT_CH..].fill(0);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[archmage::attune(v3)]
+#[allow(clippy::too_many_arguments)]
+fn packed_rgb16_loop<const IN_STRIDE_B: usize, const OUT_STRIDE_B: usize, const OUT_CH: usize>(
+    token: archmage::X64V3Token,
+    clut: &crate::packed_rgb_clut::PackedRgbClut,
+    input: &[u8],
+    output: &mut [u8],
+    ppl: u32,
+    lines: u32,
+    stride: &Stride,
+    copy_alpha: bool,
+    cache: Option<&mut TransformScratch>,
+) {
+    let tab = clut.table();
+    let padded = tab.len();
+    if padded == 0 || !padded.is_power_of_two() {
+        return;
+    }
+    let mask = padded - 1;
+    let in_row = ppl as usize * IN_STRIDE_B;
+    let out_row = ppl as usize * OUT_STRIDE_B;
+
+    let Some(scratch) = cache else {
+        for row in 0..lines as usize {
+            let i = row * stride.bytes_per_line_in as usize;
+            let o = row * stride.bytes_per_line_out as usize;
+            let (src, _) = input[i..i + in_row].as_chunks::<IN_STRIDE_B>();
+            let (dst, _) = output[o..o + out_row].as_chunks_mut::<OUT_STRIDE_B>();
+            for (src_px, dst_px) in src.iter().zip(dst) {
+                let words = [
+                    u16::from_le_bytes([src_px[0], src_px[1]]),
+                    u16::from_le_bytes([src_px[2], src_px[3]]),
+                    u16::from_le_bytes([src_px[4], src_px[5]]),
+                ];
+                let out = clut.eval16_vec(token, tab, mask, words);
+                let packed_u16 = out.narrow_saturating_u16(out).to_array();
+                let bytes: [u8; 8] =
+                    bytemuck::cast([packed_u16[0], packed_u16[1], packed_u16[2], packed_u16[3]]);
+                if OUT_CH == 4 {
+                    dst_px[..8].copy_from_slice(&bytes);
+                } else {
+                    dst_px[..6].copy_from_slice(&bytes[..6]);
+                    if IN_STRIDE_B == 8 && OUT_STRIDE_B == 8 && copy_alpha {
+                        dst_px[6] = src_px[6];
+                        dst_px[7] = src_px[7];
+                    }
+                }
+            }
+        }
+        return;
+    };
+
+    // Sentinel u64::MAX means "no previous key" (keys are 48-bit RGB16).
+    let mut prev_key = u64::MAX;
+    let mut packed_bytes = [0u8; 8];
+    if scratch.cache_in[3..].iter().all(|&x| x == 0) {
+        let [r, g, b, ..] = scratch.cache_in;
+        prev_key = u64::from(r) | (u64::from(g) << 16) | (u64::from(b) << 32);
+        let out_w = [
+            scratch.cache_out[0],
+            scratch.cache_out[1],
+            scratch.cache_out[2],
+            scratch.cache_out[3],
+        ];
+        packed_bytes = bytemuck::cast(out_w);
+    }
+    for row in 0..lines as usize {
+        let i = row * stride.bytes_per_line_in as usize;
+        let o = row * stride.bytes_per_line_out as usize;
+        let (src, _) = input[i..i + in_row].as_chunks::<IN_STRIDE_B>();
+        let (dst, _) = output[o..o + out_row].as_chunks_mut::<OUT_STRIDE_B>();
+        for (src_px, dst_px) in src.iter().zip(dst) {
+            let r = u16::from_le_bytes([src_px[0], src_px[1]]);
+            let g = u16::from_le_bytes([src_px[2], src_px[3]]);
+            let b = u16::from_le_bytes([src_px[4], src_px[5]]);
+            let key = u64::from(r) | (u64::from(g) << 16) | (u64::from(b) << 32);
+            if key != prev_key {
+                let out = clut.eval16_vec(token, tab, mask, [r, g, b]);
+                let packed_u16 = out.narrow_saturating_u16(out).to_array();
+                packed_bytes =
+                    bytemuck::cast([packed_u16[0], packed_u16[1], packed_u16[2], packed_u16[3]]);
+                prev_key = key;
+            }
+            if OUT_CH == 4 {
+                dst_px[..8].copy_from_slice(&packed_bytes);
+            } else {
+                dst_px[..6].copy_from_slice(&packed_bytes[..6]);
+                if IN_STRIDE_B == 8 && OUT_STRIDE_B == 8 && copy_alpha {
+                    dst_px[6] = src_px[6];
+                    dst_px[7] = src_px[7];
+                }
+            }
+        }
+    }
+    if prev_key != u64::MAX {
+        let result: [u16; 4] = bytemuck::cast(packed_bytes);
+        scratch.cache_in[0] = prev_key as u16;
+        scratch.cache_in[1] = (prev_key >> 16) as u16;
+        scratch.cache_in[2] = (prev_key >> 32) as u16;
+        scratch.cache_in[3..].fill(0);
+        scratch.cache_out[..OUT_CH].copy_from_slice(&result[..OUT_CH]);
+        scratch.cache_out[OUT_CH..].fill(0);
+    }
+}
+
 #[archmage::attune(wrap)]
 #[allow(clippy::too_many_arguments)]
 fn apply_packed_rgb_clut_v3(
@@ -632,34 +846,50 @@ fn apply_packed_rgb_clut_v3(
     lines: u32,
     stride: &Stride,
     byte_input: bool,
+    samples_in: usize,
+    samples_out: usize,
+    channels_out: usize,
+    copy_alpha: bool,
     cache: Option<&mut TransformScratch>,
 ) {
-    if byte_input {
-        return packed_rgb8_eval_loop(input, output, ppl, lines, stride, cache, |rgb| {
-            clut.eval8(token, rgb)
-        });
-    }
-    let pack = |words: [u16; 3]| bytemuck::cast(words.map(u16::to_le_bytes));
-    let rgb = |words: &[u16; MAX_CHANNELS]| [words[0], words[1], words[2]];
-    let (mut previous, mut packed) = cache
-        .as_ref()
-        .map(|s| (pack(rgb(&s.cache_in)), pack(rgb(&s.cache_out))))
-        .unwrap_or(([0; 6], [0; 6]));
-    let row_bytes = ppl as usize * 6;
-    for row in 0..lines as usize {
-        let i = row * stride.bytes_per_line_in as usize;
-        let o = row * stride.bytes_per_line_out as usize;
-        let (src, _) = input[i..i + row_bytes].as_chunks::<6>();
-        let (dst, _) = output[o..o + row_bytes].as_chunks_mut::<6>();
-        for (&rgb, dst) in src.iter().zip(dst) {
-            if cache.is_none() || rgb != previous {
-                let [r0, r1, g0, g1, b0, b1] = rgb;
-                let words = [[r0, r1], [g0, g1], [b0, b1]].map(u16::from_le_bytes);
-                packed = pack(clut.eval16(token, words));
-                previous = rgb;
-            }
-            *dst = packed;
-        }
+    match (byte_input, samples_in, samples_out, channels_out) {
+        (true, 3, 3, 3) => packed_rgb8_loop::<3, 3, 3>(
+            token, clut, input, output, ppl, lines, stride, copy_alpha, cache,
+        ),
+        (true, 3, 4, 3) => packed_rgb8_loop::<3, 4, 3>(
+            token, clut, input, output, ppl, lines, stride, copy_alpha, cache,
+        ),
+        (true, 3, 4, 4) => packed_rgb8_loop::<3, 4, 4>(
+            token, clut, input, output, ppl, lines, stride, copy_alpha, cache,
+        ),
+        (true, 4, 3, 3) => packed_rgb8_loop::<4, 3, 3>(
+            token, clut, input, output, ppl, lines, stride, copy_alpha, cache,
+        ),
+        (true, 4, 4, 3) => packed_rgb8_loop::<4, 4, 3>(
+            token, clut, input, output, ppl, lines, stride, copy_alpha, cache,
+        ),
+        (true, 4, 4, 4) => packed_rgb8_loop::<4, 4, 4>(
+            token, clut, input, output, ppl, lines, stride, copy_alpha, cache,
+        ),
+        (false, 3, 3, 3) => packed_rgb16_loop::<6, 6, 3>(
+            token, clut, input, output, ppl, lines, stride, copy_alpha, cache,
+        ),
+        (false, 3, 4, 3) => packed_rgb16_loop::<6, 8, 3>(
+            token, clut, input, output, ppl, lines, stride, copy_alpha, cache,
+        ),
+        (false, 3, 4, 4) => packed_rgb16_loop::<6, 8, 4>(
+            token, clut, input, output, ppl, lines, stride, copy_alpha, cache,
+        ),
+        (false, 4, 3, 3) => packed_rgb16_loop::<8, 6, 3>(
+            token, clut, input, output, ppl, lines, stride, copy_alpha, cache,
+        ),
+        (false, 4, 4, 3) => packed_rgb16_loop::<8, 8, 3>(
+            token, clut, input, output, ppl, lines, stride, copy_alpha, cache,
+        ),
+        (false, 4, 4, 4) => packed_rgb16_loop::<8, 8, 4>(
+            token, clut, input, output, ppl, lines, stride, copy_alpha, cache,
+        ),
+        _ => {}
     }
 }
 
@@ -1524,22 +1754,47 @@ const CMYK_FLT: u32 = 1 << 22 | 6 << 16 | 4 << 3 | 4;
 impl TransformPlan {
     #[cfg(target_arch = "x86_64")]
     pub(crate) fn prepare_packed_rgb_clut(&mut self) {
-        if self.input_format != self.output_format
-            || !matches!(self.input_format, RGB8 | RGB16)
-            || !matches!(self.worker, Worker::Cached | Worker::Precalculated)
+        const CMYK8: u32 = 6 << 16 | 4 << 3 | 1;
+        const CMYK16: u32 = CMYK8 + 1;
+        const RGBA16: u32 = RGBA8 + 1;
+        if crate::intrp::x64v3_cached().is_none() {
+            return;
+        }
+        use crate::packed_rgb_clut::PackedRgbClut;
+        if self.worker == Worker::Float {
+            if matches!(
+                (self.input_format, self.output_format),
+                (RGB_FLT | RGBA_FLT, RGB_FLT | RGBA_FLT)
+            ) && self.dw_flags & FLAGS_GAMUTCHECK == 0
+                && let Some(clut) = self
+                    .lut
+                    .as_ref()
+                    .and_then(|p| p.single_clut16_float_stage(3, 3))
+            {
+                self.packed_rgb_clut = PackedRgbClut::from_stage_clut(clut).map(Box::new);
+            }
+            return;
+        }
+        if !matches!(
+            (self.input_format, self.output_format),
+            (RGB8 | RGBA8, RGB8 | RGBA8 | CMYK8) | (RGB16 | RGBA16, RGB16 | RGBA16 | CMYK16)
+        ) || !matches!(self.worker, Worker::Cached | Worker::Precalculated)
             || !self.uses_stock_16_formatters()
-            || crate::intrp::x64v3_cached().is_none()
         {
             return;
         }
-        let byte_input = self.input_format == RGB8;
+        let byte_input = matches!(self.input_format, RGB8 | RGBA8);
+        let channels_out = crate::pack::t_channels(self.output_format);
         let Some(opt) = self.lut.as_mut().and_then(|p| p.opt_data.as_mut()) else {
             return;
         };
-        use crate::packed_rgb_clut::PackedRgbClut;
         self.packed_rgb_clut = match opt {
-            crate::opt::OptData::ClutOnly(c) => PackedRgbClut::direct(c, byte_input),
-            crate::opt::OptData::Prelin8(p) if byte_input => PackedRgbClut::prelinearized(p),
+            crate::opt::OptData::ClutOnly(c) if c.params16.n_outputs == channels_out => {
+                PackedRgbClut::direct(c, byte_input)
+            }
+            crate::opt::OptData::Prelin8(p) if byte_input && p.clut.n_outputs == channels_out => {
+                PackedRgbClut::prelinearized(p)
+            }
             _ => None,
         }
         .map(Box::new);
@@ -1550,12 +1805,29 @@ impl TransformPlan {
         const CMYK8: u32 = 6 << 16 | 4 << 3 | 1;
         const CMYK16: u32 = CMYK8 + 1;
         const RGBA16: u32 = RGBA8 + 1;
+        if crate::intrp::x64v3_cached().is_none() {
+            return;
+        }
+        if self.worker == Worker::Float {
+            if matches!(
+                (self.input_format, self.output_format),
+                (CMYK_FLT, RGB_FLT | RGBA_FLT)
+            ) && self.dw_flags & FLAGS_GAMUTCHECK == 0
+                && let Some(clut) = self
+                    .lut
+                    .as_ref()
+                    .and_then(|p| p.single_clut16_float_stage(4, 3))
+            {
+                self.packed_cmyk_clut =
+                    crate::packed_rgb_clut::PackedCmykClut::from_stage_clut(clut).map(Box::new);
+            }
+            return;
+        }
         if !matches!(
             (self.input_format, self.output_format),
             (CMYK8, RGB8 | RGBA8 | CMYK8) | (CMYK16, RGB16 | RGBA16 | CMYK16)
         ) || !matches!(self.worker, Worker::Cached | Worker::Precalculated)
             || !self.uses_stock_16_formatters()
-            || crate::intrp::x64v3_cached().is_none()
         {
             return;
         }
@@ -1786,9 +2058,16 @@ impl TransformPlan {
         stride: &Stride,
     ) {
         #[cfg(target_arch = "x86_64")]
-        if let Some(clut) = &self.packed_rgb_clut
+        if matches!(self.worker, Worker::Cached | Worker::Precalculated)
+            && let Some(clut) = &self.packed_rgb_clut
             && let Some(token) = crate::intrp::x64v3_cached()
         {
+            let byte_input = matches!(self.input_format, RGB8 | RGBA8);
+            let samples_in = (crate::pack::t_channels(self.input_format)
+                + crate::pack::t_extra(self.input_format)) as usize;
+            let channels_out = crate::pack::t_channels(self.output_format) as usize;
+            let samples_out = channels_out + crate::pack::t_extra(self.output_format) as usize;
+            let copy_alpha = self.dw_flags & FLAGS_COPY_ALPHA != 0;
             return apply_packed_rgb_clut_v3(
                 token,
                 clut,
@@ -1797,7 +2076,11 @@ impl TransformPlan {
                 ppl,
                 lines,
                 stride,
-                self.input_format == RGB8,
+                byte_input,
+                samples_in,
+                samples_out,
+                channels_out,
+                copy_alpha,
                 (self.worker == Worker::Cached).then_some(scratch),
             );
         }
@@ -3128,6 +3411,14 @@ impl TransformPlan {
                         l, input, output, ppl, lines, stride,
                     ) || crate::math_zen_simd::try_packed_float_stage_chain(
                         l,
+                        crate::math_zen_simd::FloatStageCluts {
+                            #[cfg(target_arch = "x86_64")]
+                            rgb: self.packed_rgb_clut.as_deref(),
+                            #[cfg(target_arch = "x86_64")]
+                            cmyk: None,
+                            #[cfg(not(target_arch = "x86_64"))]
+                            _marker: core::marker::PhantomData,
+                        },
                         crate::math_zen_simd::FloatUnpack::Rgb3,
                         crate::math_zen_simd::FloatPack::Rgb3,
                         input,
@@ -3163,6 +3454,14 @@ impl TransformPlan {
                         l, input, output, ppl, lines, stride,
                     ) || crate::math_zen_simd::try_packed_float_stage_chain(
                         l,
+                        crate::math_zen_simd::FloatStageCluts {
+                            #[cfg(target_arch = "x86_64")]
+                            rgb: self.packed_rgb_clut.as_deref(),
+                            #[cfg(target_arch = "x86_64")]
+                            cmyk: None,
+                            #[cfg(not(target_arch = "x86_64"))]
+                            _marker: core::marker::PhantomData,
+                        },
                         crate::math_zen_simd::FloatUnpack::Rgba4,
                         crate::math_zen_simd::FloatPack::Rgba4,
                         input,
@@ -3184,6 +3483,36 @@ impl TransformPlan {
                     );
                 }
                 (CMYK_FLT, RGB_FLT) => {
+                    #[cfg(all(
+                        feature = "math-zen",
+                        not(feature = "math-rust"),
+                        not(feature = "math-libm"),
+                        any(
+                            target_arch = "x86_64",
+                            target_arch = "aarch64",
+                            target_arch = "wasm32"
+                        )
+                    ))]
+                    if crate::math_zen_simd::try_packed_float_stage_chain(
+                        l,
+                        crate::math_zen_simd::FloatStageCluts {
+                            #[cfg(target_arch = "x86_64")]
+                            rgb: None,
+                            #[cfg(target_arch = "x86_64")]
+                            cmyk: self.packed_cmyk_clut.as_deref(),
+                            #[cfg(not(target_arch = "x86_64"))]
+                            _marker: core::marker::PhantomData,
+                        },
+                        crate::math_zen_simd::FloatUnpack::Cmyk4,
+                        crate::math_zen_simd::FloatPack::Rgb3,
+                        input,
+                        output,
+                        ppl,
+                        lines,
+                        stride,
+                    ) {
+                        return;
+                    }
                     return packed_float_to_rgb::<4, 3>(
                         l,
                         input,
@@ -3193,6 +3522,39 @@ impl TransformPlan {
                         stride,
                         eval_compact_float,
                     );
+                }
+                (CMYK_FLT, RGBA_FLT) => {
+                    #[cfg(all(
+                        feature = "math-zen",
+                        not(feature = "math-rust"),
+                        not(feature = "math-libm"),
+                        any(
+                            target_arch = "x86_64",
+                            target_arch = "aarch64",
+                            target_arch = "wasm32"
+                        )
+                    ))]
+                    #[allow(clippy::collapsible_match)]
+                    if crate::math_zen_simd::try_packed_float_stage_chain(
+                        l,
+                        crate::math_zen_simd::FloatStageCluts {
+                            #[cfg(target_arch = "x86_64")]
+                            rgb: None,
+                            #[cfg(target_arch = "x86_64")]
+                            cmyk: self.packed_cmyk_clut.as_deref(),
+                            #[cfg(not(target_arch = "x86_64"))]
+                            _marker: core::marker::PhantomData,
+                        },
+                        crate::math_zen_simd::FloatUnpack::Cmyk4,
+                        crate::math_zen_simd::FloatPack::Rgba4,
+                        input,
+                        output,
+                        ppl,
+                        lines,
+                        stride,
+                    ) {
+                        return;
+                    }
                 }
                 _ => {}
             }
@@ -3319,7 +3681,15 @@ impl TransformPlan {
             };
             if let (Some(u), Some(p)) = (unpack_kind, pack_kind)
                 && crate::math_zen_simd::try_packed_float_stage_chain(
-                    l, u, p, input, output, ppl, lines, stride,
+                    l,
+                    crate::math_zen_simd::FloatStageCluts::default(),
+                    u,
+                    p,
+                    input,
+                    output,
+                    ppl,
+                    lines,
+                    stride,
                 )
             {
                 return;
