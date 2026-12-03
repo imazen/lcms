@@ -2776,17 +2776,14 @@ impl TransformPlan {
             && l.uses_compact_float_eval()
         {
             if let Some(sampled) = &self.float_matrix_shaper {
-                let eval = |pipeline: &Pipeline, pixel| sampled.eval(pixel, pipeline);
                 match (self.input_format, self.output_format) {
                     (RGB_FLT, RGB_FLT) => {
-                        return packed_float_to_rgb::<3, 3>(
-                            l, input, output, ppl, lines, stride, eval,
-                        );
+                        sampled.eval_rows::<3>(l, input, output, ppl, lines, stride);
+                        return;
                     }
                     (RGBA_FLT, RGBA_FLT) => {
-                        return packed_float_to_rgb::<4, 4>(
-                            l, input, output, ppl, lines, stride, eval,
-                        );
+                        sampled.eval_rows::<4>(l, input, output, ppl, lines, stride);
+                        return;
                     }
                     _ => {}
                 }
