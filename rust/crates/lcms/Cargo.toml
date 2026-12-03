@@ -1,6 +1,6 @@
 [package]
 name = "lcms"
-version = "0.1.0"
+version = "0.1.1"
 description = "Color management in safe Rust: ICC profiles and pixel transforms, a bit-exact port of Little CMS 2.20"
 readme = "README.crates.md"
 homepage = "https://github.com/imazen/lcms"

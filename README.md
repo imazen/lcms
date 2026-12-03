@@ -87,6 +87,10 @@ The `reference/lcms2` submodule keeps its upstream MIT license. The Rust
 port is a derivative work of that MIT-licensed C source; its copyright
 notice ships with the crate as
 [LICENSE-LCMS2-MIT](https://github.com/imazen/lcms/blob/main/LICENSE-LCMS2-MIT).
+The default `math-zen` transcendental implementations (`pow`, `exp`,
+`exp2`, `log`, `log2`) are safe-Rust ports of Arm Optimized Routines
+(MIT); their notice ships as
+[LICENSE-ARM-MIT](https://github.com/imazen/lcms/blob/main/LICENSE-ARM-MIT).
 
 ## AI-Generated Code Notice
 
@@ -97,3 +101,6 @@ line-reviewed; review critical paths before production use.
 
 - [Little CMS](https://github.com/mm2/Little-CMS) (Martí Maria Saguer): the
   C library this port is built on.
+- [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines):
+  reference double-precision `pow`/`exp`/`log` algorithms ported into
+  `math-zen`.

@@ -1314,7 +1314,12 @@ impl Pipeline {
         ))
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(
+        target_arch = "x86_64",
+        feature = "math-zen",
+        not(feature = "math-rust"),
+        not(feature = "math-libm")
+    ))]
     pub(crate) fn is_clut16_in_float(stage: &Stage) -> bool {
         std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_clut_float_in16 as StageEvalFn)
     }

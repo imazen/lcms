@@ -2,17 +2,36 @@
 
 ## [Unreleased]
 
+### QUEUED BREAKING CHANGES
+
+## [0.1.1] - 2026-12-03
+
+Security, correctness, throughput, and Wasm size release. `0.1.0` should be
+yanked in favor of `0.1.1` due to the untrusted-ICC allocation bounds fixes.
+
+### Security & Fixed
+
+- **Bound tag-reader allocations against malformed ICC profiles (`#7`):** validate record counts, directory sizes, tag sizes, and CLUT dimensions against remaining tag and stream bytes before allocating in `type_mlu_read`, `type_dictionary_read`, `read_clut`, `type_mpe_clut_read`, `read_segmented_curve`, `type_lut8_read`, `type_text_read`, `type_data_read`, and array readers; switch reservations to fallible `try_reserve_exact` and `bytemuck::try_zeroed_vec`. Eliminates OOM aborts from adversarial `mluc` / `mAB ` / `mft1` tags (verified over 600s ASan fuzzing, 399k runs, 0 crashes/OOMs).
+- **100% C Little CMS 2.20 optimizer & BPC parity (`#7`):** match `cmsDetectRGBProfileGamma` (RGB→XYZ transform at relative intent), `AllCurvesAreLinear` (`<= 0x0f`), and `detect_destination_black_point` `(1..255).rev()` loop bounds. Brings full 219-profile corpus parity against C 2.20 to 2,744,320 / 2,744,320 exact pixels at every depth (`u8`, `u16`, `f32`).
+- **Lock safety & reentrancy (`#11`, `#13`):** recover from `PoisonError` via `into_inner` on all internal `Mutex`/`RwLock` locks, and release the global log-hook mutex before invoking user callbacks so callbacks can re-enter or replace the hook without deadlocking.
+
+### Performance
+
+- **Transposed AVX2 4D CMYK integer CLUTs (`#14`, closes `#6`):** transpose the outer K axis innermost with one duplicated tail slice (`stride_k = dk + 2`) in a power-of-two padded table for single-instruction `vpmovzxwd` corner loads, zero inner-loop bounds checks, dual-K-plane `i32x8` tetrahedral evaluation, and vectorized `i32x4` `CMYK_16` scaling (`CMYK_8 → RGB_8/RGBA_8/CMYK_8` and `CMYK_16 → RGB_16/RGBA_16/CMYK_16`, 100% C 2.20 bit-exact). On `cms_shootout` (17⁴ CLUT): `lut-cmyk8-rgb8` `38.7 → 253 Mops/s` default / `298 Mops/s` no-cache (6.5–7.5× faster, 1.26–1.48× `moxcms 0.9.2`); `lut-cmyk16-rgb16` `44.6 → 183–188 Mops/s` (4.1× faster).
+- **Vectorized 3D CLUTs, `RGB → CMYK`, and float CLUT stage chains (`#15`):** upgrade `PackedRgbClut` to power-of-two `[[u16; 4]]` with `vpmovzxwd` loads, zero bounds checks, general `i32x4` 16-bit scaling, and 3D→4D output support (`RGB/RGBA → RGB/RGBA/CMYK`, 8- and 16-bit): `lut-rgb8` `135–160 → 266 / 340 Mops/s`, `p3-rgb16` `125 → 186 / 213 Mops/s`, `lut-rgb16` `125 → 189 / 217 Mops/s`. Extend `ExactStageChain` to 3D/4D float CLUT pipelines (`lut-rgbf32` `6.66 → 16.3 Mops/s`, `lut-cmykf32-rgbf32` `6.38 → 14.3–14.6 Mops/s`, 3.0× C 2.20) and inline 1D float lerp inside `eval_segmented_fn`.
+- **Deterministic fast `math-zen` default + 4-lane SIMD exact float `pow` (`#8`, `#9`, closes `#5`):** replace default `math-libm` with safe-Rust Arm Optimized Routines `pow`/`exp`/`exp2`/`log`/`log2` standardized on the Full-FMA canonical oracle (`x86_64` AVX2+FMA3, `aarch64` NEON, fused `wasm32` `+relaxed-simd`), plus 4-lane SIMD `pow_x4` for exact float matrix-shaper and Lab/XYZ chains (`p3-rgbf32` `4.37 → 28.8 Mpx/s`, 3.9× C 2.20).
+- **8-lane SIMD log-spaced float curve LUT & HDR mode (`#10`):** replace scalar sampled float curves with safe 8-lane SIMD log-spaced LUTs (`FloatCurveMode::SampledSdr` / `SampledHdr`, `~3e-6` relative error; 4K `p3-rgbf32` `88.6 → 30.9 ms`, HDR/PQ 6–31× faster than `moxcms` extended range).
+- **58% smaller Wasm bundles (`#12`):** cut `minimal-transform` `wasm32-unknown-unknown` (`opt-level="z"`, LTO) size from `1,018 KB` (`273 KB` gz) to `428 KB` (`165 KB` gz) by skipping unused `std::io::Read/Write` monomorphizations, lazy-initializing formatter dispatch, and dropping dead `x86_64`/unused tables on Wasm.
+
 ### Added
 
-- `FloatCurveMode` (`Exact`, `SampledSdr`, `SampledHdr`) and `PlanOptions::float_curve_mode`: opt-in 8-lane safe-Rust SIMD log-spaced tone-curve lookup tables (`float_lut.rs`, `#![forbid(unsafe_code)]`, 512 intervals/octave, `<= ~3e-6` per-curve relative error) for packed `RGB_FLT`/`RGBA_FLT` matrix-shaper plans. `SampledSdr` (~96 KiB/plan) covers `[0.0, 1.0]` with bit-exact exact fallback outside `[0, 1]`; `SampledHdr` (~128–192 KiB/plan) extends coverage to `[2^-24, 256.0]` decode / `[2^-24, 16384.0]` encode, handles negative out-of-gamut values branchlessly, and supports smooth 3-segment tabulated float PQ/HLG curves. `approximate_float_curves(true)` remains as a shorthand for `SampledSdr`.
-- Opt-in `precise-portable` Cargo feature: forces IEEE-754 software FMA (`libm::fma` on scalar targets, vectorized `wasm128` fused FMA on non-relaxed WebAssembly) so `math-zen` reproduces the exact Full-FMA oracle bits on non-FMA ISAs (`x86_64` without FMA3, `i686`, non-relaxed `wasm128`).
-- Self-contained synthetic v2 CMYK Saturation+BPC regression test (`synthetic_cmyk_v2_saturation_bpc_nonmonotonic_black`) in `c_parity_opt_u16` guarding `detect_destination_black_point`'s `(1..255).rev()` loop bound in CI, plus `just test-staged-corpus` for the two local staged-corpus parity regressions.
+- `FloatCurveMode` (`Exact`, `SampledSdr`, `SampledHdr`) and `PlanOptions::float_curve_mode` (`#10`; `approximate_float_curves(true)` remains as a shorthand for `SampledSdr`).
+- Opt-in `precise-portable` Cargo feature (`#9`): forces software FMA on non-FMA ISAs (`x86_64` without FMA3, `i686`, non-relaxed `wasm128`) to reproduce exact Full-FMA oracle bits everywhere.
+- Self-contained synthetic v2 CMYK Saturation+BPC regression test in `c_parity_opt_u16` and `just test-staged-corpus`.
 
 ### Changed
 
-- Standardize default `math-zen` (`pow`, `exp`, `exp2`, `log`, `log2`, and 4-lane SIMD `pow_x4`) on the Arm Optimized Routines Full-FMA (`HAVE_FAST_FMA = 1`) canonical oracle, executing hardware FMA directly on `x86_64` AVX2+FMA3, `aarch64` NEON (`fmla.2d`), and fused `wasm32` `+relaxed-simd`. Non-FMA ISAs use the fast non-FMA fallback (`<= 1 ULP` on `~0.07%` of inputs) unless `precise-portable` is enabled.
-
-### QUEUED BREAKING CHANGES
+- Default math provider changed from `math-libm` to `math-zen` (`#8`, `#9`). `math-libm` remains available as an explicit feature (`default-features = false, features = ["math-libm"]`).
 
 ## [0.1.0] - 2026-12-02
 
