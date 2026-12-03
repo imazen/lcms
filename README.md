@@ -1,4 +1,22 @@
-# lcms [![CI](https://img.shields.io/github/actions/workflow/status/imazen/lcms/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/lcms/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/lcms?style=flat-square)](https://crates.io/crates/lcms) [![lib.rs](https://img.shields.io/crates/v/lcms?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/lcms) [![docs.rs](https://img.shields.io/docsrs/lcms?style=flat-square)](https://docs.rs/lcms) [![license](https://img.shields.io/crates/l/lcms?style=flat-square)](https://github.com/imazen/lcms#license)
+# lcms
+
+<!-- crates.io:skip-start -->
+[![CI](https://img.shields.io/github/actions/workflow/status/imazen/lcms/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/imazen/lcms/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/lcms?style=flat-square)](https://crates.io/crates/lcms)
+[![docs.rs](https://img.shields.io/docsrs/lcms/latest?style=flat-square)](https://docs.rs/lcms/latest/lcms/)
+[![deps.rs](https://deps.rs/crate/lcms/latest/status.svg?style=flat-square)](https://deps.rs/crate/lcms)
+[![MSRV](https://img.shields.io/badge/MSRV-1.89-52525b?style=flat-square)](https://github.com/imazen/lcms/blob/main/rust/crates/lcms/Cargo.toml)
+[![codecov](https://img.shields.io/codecov/c/github/imazen/lcms/main?style=flat-square)](https://codecov.io/gh/imazen/lcms)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/imazen/lcms/badge?style=flat-square)](https://scorecard.dev/viewer/?uri=github.com/imazen/lcms)
+<!-- crates.io:skip-end -->
+
+<a href="#license--support">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://www.imazen.io/badges/lcms-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://www.imazen.io/badges/lcms-light.svg">
+    <img alt="Imazen-Supported Tier 1 | 100% Safe Rust · no_std | API Semver Evolving | Linux/Mac/Win · x86/ARM/WASM | MIT OR Apache-2.0" src="https://www.imazen.io/badges/lcms.svg">
+  </picture>
+</a>
 
 Color management in safe Rust: read, build and write ICC profiles, and
 convert pixels between color spaces. `lcms` is a port of
@@ -76,7 +94,7 @@ linking, black-point and gamut operations, and colorimetry.
 - [Developing](https://github.com/imazen/lcms/blob/main/rust/docs/DEVELOPMENT.md):
   building, the test gates, benchmarks and coverage.
 
-## License
+## License & Support
 
 Licensed under either of
 [MIT](https://github.com/imazen/lcms/blob/main/LICENSE-MIT) or
@@ -86,7 +104,26 @@ your option.
 The `reference/lcms2` submodule keeps its upstream MIT license. The Rust
 port is a derivative work of that MIT-licensed C source; its copyright
 notice ships with the crate as
-[LICENSE-LCMS2-MIT](https://github.com/imazen/lcms/blob/main/LICENSE-LCMS2-MIT).
+[LICENSE-LCMS2-MIT](https://github.com/imazen/lcms/blob/main/LICENSE-LCMS2-MIT)
+(and [LICENSE-ARM-MIT](https://github.com/imazen/lcms/blob/main/LICENSE-ARM-MIT)
+for the Arm Optimized Routines math polynomials).
+
+**Imazen-Supported:** Tier 1 — Core Production · **API (Semver):** Evolving
+
+**Engineering & QA:** Tested on Linux (`x86_64`, `aarch64`, `i686`), macOS (`aarch64`), Windows (`x86_64`, `aarch64`), and `wasm32` · differentially tested bit-for-bit against Little CMS 2.20 · 100% safe Rust (`#![forbid(unsafe_code)]`) · versioned `public-api` snapshots (`just api-doc-check`) · feature-powerset gated (`cargo-hack`).
+
+Sustainably maintained by [Imazen](https://www.imazen.io). Our business, for the last 15 years, has been entirely focused on providing reliable OSS libraries, tools, and imaging servers to developers. Need our dual-licensed `zen*` codecs or imaging servers in closed-source or SaaS projects? One [All Products Pack](https://www.imazen.io/pricing) commercial-permissive license covers all of them (starting at $1 for qualifying startups/OSS).
+
+### Production Supply Chain
+
+Non-dev (`[dependencies]`) graph: **15 crates** (6 direct, 9 transitive) — dev, test, C-oracle (`lcms-cref`), and benchmark dependencies excluded.
+
+- **Imazen-maintained (7):** `archmage`, `how-far`, `magetypes`, `whereat` (transitive: `archmage-macros`, `enough`, `winarm-cpufeatures`) — maintained in-house under the same security, semver, and `#![forbid(unsafe_code)]` standards.
+- **Audited external runtime (3):**
+  - `bytemuck`: widely audited POD/zeroable casts & fallible allocations (`no_std`, Lokathor).
+  - `libm`: rust-lang maintained pure-Rust `no_std` math library.
+  - `safe_unaligned_simd`: minimal safe wrapper over `core::arch` unaligned SIMD loads/stores (`no_std`).
+- **Compile-time proc-macro only (5):** `syn`, `quote`, `proc-macro2`, `unicode-ident`, `rustversion` (dtolnay ecosystem; zero runtime code).
 
 ## AI-Generated Code Notice
 
@@ -97,3 +134,80 @@ line-reviewed; review critical paths before production use.
 
 - [Little CMS](https://github.com/mm2/Little-CMS) (Martí Maria Saguer): the
   C library this port is built on.
+
+## Part of the Imazen Ecosystem
+
+| | |
+|:--|:--|
+| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenjxl-decoder] · [jxl-encoder] · [zenbitmaps] · [zentiff] · [ultrahdr] |
+| Internals & compression | [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] · [zenav1-svt] · [zenflate] · [zenzstd] · [zenhash] |
+| Processing & color | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] · [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] · [zenyuv] · **lcms** |
+| Pipeline, metrics & ML | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zensim] · [zensim-regress] · [fast-ssim2] · [butteraugli] · [zenanalyze] · [zenpredict] · [zenpicker] · [zenanalyze-api] · [imazen-26] |
+| Rust foundations | [archmage] · [magetypes] · [magemath] · [enough] · [how-far] · [how-far-really] · [whereat] · [zenbench] · [winarm-cpufeatures] · [cargo-copter] · [cargo-read] |
+| Products & catalog | [Imageflow] ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) · [All 80+ crates & support tiers](https://www.imazen.io/open-source) · [All Products Pack](https://www.imazen.io/pricing) |
+
+<sub>¹ 100% safe, pure-Rust codecs</sub>
+
+[Imazen Open Source](https://www.imazen.io/open-source) · [All Products Pack ($1+)](https://www.imazen.io/pricing) · [@imazen](https://github.com/imazen) · [@lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith)
+
+[zenjpeg]: https://github.com/imazen/zenjpeg
+[zenpng]: https://github.com/imazen/zenpng
+[zenwebp]: https://github.com/imazen/zenwebp
+[zengif]: https://github.com/imazen/zengif
+[zenavif]: https://github.com/imazen/zenavif
+[zenjxl]: https://github.com/imazen/zenjxl
+[zenjxl-decoder]: https://github.com/imazen/zenjxl-decoder
+[jxl-encoder]: https://github.com/imazen/jxl-encoder
+[zenbitmaps]: https://github.com/imazen/zenbitmaps
+[zentiff]: https://github.com/imazen/zenextras
+[ultrahdr]: https://github.com/imazen/ultrahdr
+[rav1d-safe]: https://github.com/imazen/rav1d-safe
+[zenavif-parse]: https://github.com/imazen/zenavif
+[zenavif-serialize]: https://github.com/imazen/zenavif
+[zenav1-svt]: https://github.com/imazen/zenav1-svt
+[zenflate]: https://github.com/imazen/zenflate
+[zenzstd]: https://github.com/imazen/zenzstd
+[zenhash]: https://github.com/imazen/zenhash
+[zenresize]: https://github.com/imazen/zenresize
+[zenquant]: https://github.com/imazen/zenquant
+[zenblend]: https://github.com/imazen/zenblend
+[zenfilters]: https://github.com/imazen/zenpipe
+[zensally]: https://github.com/imazen/zensally
+[zentone]: https://github.com/imazen/zentone
+[zenpixels]: https://github.com/imazen/zenpixels
+[zenpixels-convert]: https://github.com/imazen/zenpixels
+[linear-srgb]: https://github.com/imazen/linear-srgb
+[garb]: https://github.com/imazen/garb
+[zenyuv]: https://github.com/imazen/zenjpeg
+[zenpipe]: https://github.com/imazen/zenpipe
+[zencodec]: https://github.com/imazen/zencodec
+[zencodecs]: https://github.com/imazen/zenpipe
+[zenlayout]: https://github.com/imazen/zenpipe
+[zennode]: https://github.com/imazen/zennode
+[zenwasm]: https://github.com/imazen/zenwasm
+[zensim]: https://github.com/imazen/zensim
+[zensim-regress]: https://github.com/imazen/zensim
+[fast-ssim2]: https://github.com/imazen/fast-ssim2
+[butteraugli]: https://github.com/imazen/butteraugli
+[zenanalyze]: https://github.com/imazen/zenanalyze
+[zenpredict]: https://github.com/imazen/zenanalyze
+[zenpicker]: https://github.com/imazen/zenanalyze
+[zenanalyze-api]: https://github.com/imazen/zenanalyze
+[imazen-26]: https://github.com/imazen/imazen-26
+[archmage]: https://github.com/imazen/archmage
+[magetypes]: https://github.com/imazen/archmage
+[magemath]: https://github.com/imazen/archmage
+[enough]: https://github.com/imazen/enough
+[how-far]: https://github.com/imazen/how-far
+[how-far-really]: https://github.com/imazen/how-far
+[whereat]: https://github.com/lilith/whereat
+[zenbench]: https://github.com/imazen/zenbench
+[winarm-cpufeatures]: https://github.com/imazen/winarm-cpufeatures
+[cargo-copter]: https://github.com/imazen/cargo-copter
+[cargo-read]: https://github.com/imazen/cargo-read
+[Imageflow]: https://github.com/imazen/imageflow
+[Imageflow Server]: https://github.com/imazen/imageflow-dotnet-server
+[ImageResizer]: https://github.com/imazen/resizer
+[imageflow-dotnet]: https://github.com/imazen/imageflow-dotnet
+[imageflow-node]: https://github.com/imazen/imageflow-node
+[imageflow-go]: https://github.com/imazen/imageflow-go

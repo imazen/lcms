@@ -1,0 +1,35 @@
+# Codecov configuration for imazen/lcms
+# PR comments are disabled (zero PR noise); coverage reports to Codecov dashboard & README badge.
+
+codecov:
+  require_ci_to_pass: true
+  notify:
+    wait_for_ci: true
+
+comment: false
+
+coverage:
+  precision: 2
+  round: down
+  range: "60...95"
+  status:
+    project:
+      default:
+        target: auto
+        threshold: 2%
+        informational: true
+    patch:
+      default:
+        target: auto
+        threshold: 5%
+        informational: true
+
+ignore:
+  - "benchmarks/**"
+  - "reference/**"
+  - "rust/benches/**"
+  - "rust/examples/**"
+  - "rust/fuzz/**"
+  - "rust/tests/**"
+  - "rust/crates/lcms-cref/**"
+  - "rust/crates/lcms2-ffi/**"
