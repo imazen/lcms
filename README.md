@@ -6,8 +6,6 @@
 [![docs.rs](https://img.shields.io/docsrs/lcms/latest?style=flat-square)](https://docs.rs/lcms/latest/lcms/)
 [![deps.rs](https://deps.rs/crate/lcms/latest/status.svg?style=flat-square)](https://deps.rs/crate/lcms)
 [![MSRV](https://img.shields.io/badge/MSRV-1.89-52525b?style=flat-square)](https://github.com/imazen/lcms/blob/main/rust/crates/lcms/Cargo.toml)
-[![codecov](https://img.shields.io/codecov/c/github/imazen/lcms/main?style=flat-square)](https://codecov.io/gh/imazen/lcms)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/imazen/lcms/badge?style=flat-square)](https://scorecard.dev/viewer/?uri=github.com/imazen/lcms)
 <!-- crates.io:skip-end -->
 
 <a href="#license--support">
