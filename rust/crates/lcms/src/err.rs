@@ -14,11 +14,11 @@ use crate::types::LCMS_VERSION;
 fn default_log_error_handler(_ctx: &Context, _code: i32, text: &str) {
     // FFI hook: `cmsSetLogErrorHandler` on the NULL context registers here
     // (Context0's chunk holds the handler in C).
-    if let Some(f) = *GLOBAL_LOG_HOOK
+    let handler = *GLOBAL_LOG_HOOK
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-    {
-        f(_ctx, _code, text);
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(handler) = handler {
+        handler(_ctx, _code, text);
     }
 }
 
