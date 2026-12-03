@@ -70,7 +70,7 @@ use crate::{profile as prof, types, virt, xform};
 use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Deref;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 pub use std::ffi::c_char;
 
@@ -2088,7 +2088,7 @@ impl<I, O, C, F> Transform<I, O, C, F> {
         PixelFormat(
             self.inner
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(PoisonError::into_inner)
                 .input_format,
         )
     }
@@ -2097,7 +2097,7 @@ impl<I, O, C, F> Transform<I, O, C, F> {
         PixelFormat(
             self.inner
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(PoisonError::into_inner)
                 .output_format,
         )
     }
@@ -2147,7 +2147,7 @@ impl<I: Copy + bytemuck::Pod, O: Copy + bytemuck::Pod, C, F> Transform<I, O, C, 
         let n = src.len().min(dst.len()) as u32;
         let ib: &[u8] = bytemuck::cast_slice(src);
         let ob: &mut [u8] = bytemuck::cast_slice_mut(dst);
-        let mut xf = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut xf = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         xf.do_transform(ib, ob, n);
     }
 
@@ -2160,7 +2160,7 @@ impl<I: Copy + bytemuck::Pod, O: Copy + bytemuck::Pod, C, F> Transform<I, O, C, 
     pub fn transform_in_place(&self, buf: &mut [I]) {
         let tmp: Vec<I> = buf.to_vec();
         let n = buf.len() as u32;
-        let mut xf = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut xf = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         xf.do_transform(bytemuck::cast_slice(&tmp), bytemuck::cast_slice_mut(buf), n);
     }
 }
@@ -2618,7 +2618,10 @@ impl Profile<GlobalContext> {
         version: f64,
         flags: Flags,
     ) -> LCMSResult<Self> {
-        let mut xf = transform.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut xf = transform
+            .inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         virt::transform2_device_link(&mut xf, version, flags.0)
             .map(|icc| Profile {
                 icc,
@@ -2740,11 +2743,19 @@ impl ThreadContext {
     }
     /// `cmsGetAlarmCodes` — the out-of-gamut alarm codes.
     pub fn alarm_codes(&self) -> [u16; 16] {
-        *self.0.alarm_codes.lock().unwrap_or_else(|e| e.into_inner())
+        *self
+            .0
+            .alarm_codes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
     /// `cmsSetAlarmCodes` — set the alarm codes.
     pub fn set_alarm_codes(&mut self, codes: [u16; 16]) {
-        *self.0.alarm_codes.lock().unwrap_or_else(|e| e.into_inner()) = codes;
+        *self
+            .0
+            .alarm_codes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = codes;
     }
     /// `cmsPluginTHR` — install a plugin (context-scoped; a no-op registry
     /// marker here — plugin registries live on the global context).

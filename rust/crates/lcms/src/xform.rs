@@ -1577,7 +1577,10 @@ impl TransformPlan {
             Worker::Float => self.xform_f32(input, output, ppl, lines, stride, false),
             Worker::Noop => {}
             Worker::Foreign => {
-                if let Some(invoke) = *crate::context::XFORM_HOOKS.read().unwrap() {
+                if let Some(invoke) = *crate::context::XFORM_HOOKS
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                {
                     invoke(
                         self as *const TransformPlan as usize,
                         input.as_ptr(),
@@ -3146,12 +3149,18 @@ pub fn get_adaptation_state(ctx: Option<&Context>) -> f64 {
 
 /// `cmsSetAlarmCodes`/`cmsGetAlarmCodes` — per-context alarm values
 pub fn set_alarm_codes(ctx: Option<&Context>, codes: &[u16; MAX_CHANNELS]) {
-    *crate::context::or_global(ctx).alarm_codes.lock().unwrap() = *codes;
+    *crate::context::or_global(ctx)
+        .alarm_codes
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = *codes;
 }
 
 /// `cmsGetAlarmCodes`
 pub fn get_alarm_codes(ctx: Option<&Context>) -> [u16; MAX_CHANNELS] {
-    *crate::context::or_global(ctx).alarm_codes.lock().unwrap()
+    *crate::context::or_global(ctx)
+        .alarm_codes
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// `AllocEmptyTransform` — bind lut + formatters, pick the worker

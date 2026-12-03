@@ -188,7 +188,10 @@ fn invoke_header_raw(
     io: &mut IoHandler,
     is_read: bool,
 ) -> bool {
-    let Some(invoke) = *crate::context::HEADER_INVOKE.read().unwrap() else {
+    let Some(invoke) = *crate::context::HEADER_INVOKE
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    else {
         return true;
     };
     let pos = io.tell();
@@ -686,7 +689,9 @@ pub fn cms_write_tag(icc: &mut IccProfile, sig: u32, data: Option<TagObject>) ->
     // stamp the cbox and dup through the C callback.
     if let crate::tagtypes::TagObject::Foreign(f) = &mut obj
         && handler.foreign != 0
-        && let Some(hooks) = *crate::context::TAGTYPE_HOOKS.read().unwrap()
+        && let Some(hooks) = *crate::context::TAGTYPE_HOOKS
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     {
         f.cbox = handler.foreign;
         f.ptr = (hooks.dup)(handler.foreign, f.ptr, desc.elem_count as usize);

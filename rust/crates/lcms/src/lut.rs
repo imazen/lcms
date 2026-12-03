@@ -140,7 +140,10 @@ impl Stage {
     }
     /// `EvalPtr(In, Out, mpe)` — foreign (C-placeholder) eval via STAGE_HOOKS
     pub fn foreign_stage_eval(input: &[f32], output: &mut [f32], stage: &Stage) {
-        if let Some(h) = *crate::context::STAGE_HOOKS.read().unwrap() {
+        if let Some(h) = *crate::context::STAGE_HOOKS
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
             (h.eval)(
                 stage as *const Stage as usize,
                 input.as_ptr(),
@@ -157,7 +160,9 @@ impl Drop for Stage {
         // stages; `next`'s own Drop handles the chain afterwards.
         if let StageData::ForeignEval { free, .. } = &self.data
             && *free != 0
-            && let Some(h) = *crate::context::STAGE_HOOKS.read().unwrap()
+            && let Some(h) = *crate::context::STAGE_HOOKS
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
         {
             (h.free)(self as *const Stage as usize);
         }
