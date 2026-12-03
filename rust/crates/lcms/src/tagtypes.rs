@@ -166,7 +166,10 @@ pub struct ForeignTag {
 impl Clone for ForeignTag {
     fn clone(&self) -> Self {
         // `DupPtr(self, Ptr, n)` — a fresh owned copy, like C
-        if let Some(h) = *crate::context::TAGTYPE_HOOKS.read().unwrap() {
+        if let Some(h) = *crate::context::TAGTYPE_HOOKS
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
             let dup = (h.dup)(self.cbox, self.ptr, 1);
             if dup != 0 {
                 return ForeignTag {
@@ -186,7 +189,9 @@ impl Drop for ForeignTag {
     fn drop(&mut self) {
         // `FreePtr(self, Ptr)`
         if self.ptr != 0
-            && let Some(h) = *crate::context::TAGTYPE_HOOKS.read().unwrap()
+            && let Some(h) = *crate::context::TAGTYPE_HOOKS
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
         {
             (h.free)(self.cbox, self.ptr);
         }
@@ -235,7 +240,9 @@ fn foreign_read(
     n_items: &mut u32,
     size: u32,
 ) -> Option<TagObject> {
-    let hooks = (*crate::context::TAGTYPE_HOOKS.read().unwrap())?;
+    let hooks = (*crate::context::TAGTYPE_HOOKS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner))?;
     let ptr = (hooks.read)(
         h.foreign,
         h.icc_version,
@@ -256,7 +263,10 @@ fn foreign_read(
 /// Foreign `WritePtr` — pass the `Foreign` payload's raw pointer to the C
 /// callback.
 fn foreign_write(h: &TagTypeHandler, io: &mut IoHandler, obj: &TagObject, n: u32) -> bool {
-    let Some(hooks) = *crate::context::TAGTYPE_HOOKS.read().unwrap() else {
+    let Some(hooks) = *crate::context::TAGTYPE_HOOKS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    else {
         return false;
     };
     let TagObject::Foreign(f) = obj else {
@@ -3674,7 +3684,9 @@ pub fn foreign_mpe_elem_handler(signature: u32, cbox: usize) -> MpeElemHandler {
 fn mpe_handler(sig: u32, ctx_token: usize) -> Option<MpeElemHandler> {
     // plugin handlers precede built-ins — the FFI resolves the ctx token
     if ctx_token != 0
-        && let Some(lk) = *crate::context::MPE_LOOKUP.read().unwrap()
+        && let Some(lk) = *crate::context::MPE_LOOKUP
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
         && let Some(h) = lk(ctx_token, sig)
     {
         return Some(h);
@@ -3705,10 +3717,16 @@ fn read_mpe_elem(
     // Foreign (C-registered) element — `ReadPtr` returns `cmsStage*` = our
     // boxed `Stage` produced by `_cmsStageAllocPlaceholder`.
     if h.foreign != 0 {
-        let Some(hooks) = *crate::context::TAGTYPE_HOOKS.read().unwrap() else {
+        let Some(hooks) = *crate::context::TAGTYPE_HOOKS
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        else {
             return false;
         };
-        let Some(box_stage) = *crate::context::STAGE_BOX.read().unwrap() else {
+        let Some(box_stage) = *crate::context::STAGE_BOX
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        else {
             return false;
         };
         let mut n = 0u32;
@@ -3827,7 +3845,10 @@ fn type_mpe_write(s: &TagTypeHandler, io: &mut IoHandler, p: &TagObject, _n: u32
             // Foreign element — `WritePtr(self, io, Ptr, n)`; the C `Ptr` is
             // the `cmsStage*`, and plugins read `mpe->Data` — hand them the
             // ForeignEval `data` pointer.
-            let Some(hooks) = *crate::context::TAGTYPE_HOOKS.read().unwrap() else {
+            let Some(hooks) = *crate::context::TAGTYPE_HOOKS
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+            else {
                 return false;
             };
             let ptr = match &st.data {

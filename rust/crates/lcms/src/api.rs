@@ -1271,7 +1271,7 @@ impl BehaviorMode {
                 alarm_codes: crate::context::global()
                     .alarm_codes
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .to_owned()
                     .into(),
                 ..Default::default()

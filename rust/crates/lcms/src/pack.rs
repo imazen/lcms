@@ -125,11 +125,17 @@ pub fn foreign_formatter_fn(
 
 /// Bind a foreign formatter ptr under `(dir, ty)` — the trampolines resolve it.
 pub fn register_foreign_format(dir: u32, ty: u32, cfn: usize) {
-    FOREIGN_FMT.lock().unwrap().insert((dir as u8, ty), cfn);
+    FOREIGN_FMT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert((dir as u8, ty), cfn);
 }
 
 fn foreign16(dir: u8, fmt: u32) -> Option<(usize, &'static ForeignFmtHooks)> {
-    let cf = *FOREIGN_FMT.lock().unwrap().get(&(dir, fmt))?;
+    let cf = *FOREIGN_FMT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&(dir, fmt))?;
     Some((cf, FMT_HOOKS.get()?))
 }
 

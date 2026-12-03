@@ -8,9 +8,9 @@
 //!
 //! Slots are added as the modules that consume them are ported.
 
-use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 /// `cmsLogErrorHandlerFunction` — receives the error code and the formatted text.
 pub type LogErrorHandler = fn(&Context, code: i32, text: &str);
@@ -224,7 +224,12 @@ impl Clone for Context {
             c_xform_factories: self.c_xform_factories.clone(),
             tag_type_handlers: self.tag_type_handlers.clone(),
             tag_descriptors: self.tag_descriptors.clone(),
-            alarm_codes: Mutex::new(*self.alarm_codes.lock().unwrap()),
+            alarm_codes: Mutex::new(
+                *self
+                    .alarm_codes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner),
+            ),
             adaptation_state: AtomicU64::new(self.adaptation_state.load(Ordering::Relaxed)),
             user_data: AtomicUsize::new(self.user_data.load(Ordering::Relaxed)),
             mem_fns: self.mem_fns,
@@ -334,4 +339,40 @@ pub fn dup_context(src: &Context, plugins: Option<&[Plugin]>, new_user_data: usi
         ctx.plugin(p);
     }
     ctx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alarm_codes_recover_from_poisoned_mutex() {
+        let ctx = std::sync::Arc::new(Context::default());
+        let ctx_t = std::sync::Arc::clone(&ctx);
+        let _ = std::thread::spawn(move || {
+            let mut guard = ctx_t
+                .alarm_codes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            guard[0] = 0x1234;
+            panic!("intentional poison");
+        })
+        .join();
+        assert!(ctx.alarm_codes.is_poisoned());
+
+        let cloned = (*ctx).clone();
+        assert_eq!(
+            *cloned
+                .alarm_codes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+            crate::xform::get_alarm_codes(Some(&ctx))
+        );
+        assert_eq!(crate::xform::get_alarm_codes(Some(&ctx))[0], 0x1234);
+
+        let mut updated = DEFAULT_ALARM_CODES;
+        updated[0] = 0x5678;
+        crate::xform::set_alarm_codes(Some(&ctx), &updated);
+        assert_eq!(crate::xform::get_alarm_codes(Some(&ctx))[0], 0x5678);
+    }
 }

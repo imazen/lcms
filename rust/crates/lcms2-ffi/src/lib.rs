@@ -4072,20 +4072,33 @@ fn ensure_foreign_hooks() {
             kernelf32: fmt_kernelf32,
         });
         lcms::cnvrt::set_intent_link_hook(intent_link_hook);
-        *lcms::context::HEADER_INVOKE.write().unwrap() = Some(header_invoke);
-        *lcms::context::TAGTYPE_HOOKS.write().unwrap() = Some(lcms::context::TagTypeHooks {
-            read: tagtype_read,
-            write: tagtype_write,
-            dup: tagtype_dup,
-            free: tagtype_free,
-        });
-        *lcms::context::STAGE_HOOKS.write().unwrap() = Some(lcms::context::StageHooks {
+        *lcms::context::HEADER_INVOKE
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(header_invoke);
+        *lcms::context::TAGTYPE_HOOKS
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some(lcms::context::TagTypeHooks {
+                read: tagtype_read,
+                write: tagtype_write,
+                dup: tagtype_dup,
+                free: tagtype_free,
+            });
+        *lcms::context::STAGE_HOOKS
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(lcms::context::StageHooks {
             eval: stage_eval_invoke,
             free: stage_free_invoke,
         });
-        *lcms::context::MPE_LOOKUP.write().unwrap() = Some(mpe_lookup);
-        *lcms::context::STAGE_BOX.write().unwrap() = Some(stage_box);
-        *lcms::context::XFORM_HOOKS.write().unwrap() = Some(foreign_xform_invoke);
+        *lcms::context::MPE_LOOKUP
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(mpe_lookup);
+        *lcms::context::STAGE_BOX
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(stage_box);
+        *lcms::context::XFORM_HOOKS
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(foreign_xform_invoke);
     });
 }
 
@@ -4292,9 +4305,15 @@ fn with_cio<R>(io: usize, ctx_handle: usize, f: impl FnOnce(&mut CIohandler) -> 
         write: cio_write as *const () as usize,
     };
     let key = &mut shim as *mut CIohandler as usize;
-    CIO_LIVE.lock().unwrap().insert(key);
+    CIO_LIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(key);
     let r = f(&mut shim);
-    CIO_LIVE.lock().unwrap().remove(&key);
+    CIO_LIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&key);
     r
 }
 
@@ -4846,7 +4865,11 @@ fn io_ref<'a>(h: Handle) -> Option<&'a mut lcms::io::IoHandler> {
     if h.is_null() {
         return None;
     }
-    if CIO_LIVE.lock().unwrap().contains(&(h as usize)) {
+    if CIO_LIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(&(h as usize))
+    {
         let c = h as *mut CIohandler;
         return Some(unsafe { &mut *((*c).stream as *mut lcms::io::IoHandler) });
     }
@@ -5800,13 +5823,23 @@ pub unsafe extern "C" fn _cmsDefaultICCintents(
 /// them — `ctx_ref`/`cctx`/`mem_fns_of` mirror that.
 static CTX_POOL: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 fn pool_register(h: Handle) {
-    CTX_POOL.lock().unwrap().push(h as usize);
+    CTX_POOL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(h as usize);
 }
 fn pool_unregister(h: Handle) {
-    CTX_POOL.lock().unwrap().retain(|&x| x != h as usize);
+    CTX_POOL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .retain(|&x| x != h as usize);
 }
 fn pool_contains(h: Handle) -> bool {
-    !h.is_null() && CTX_POOL.lock().unwrap().contains(&(h as usize))
+    !h.is_null()
+        && CTX_POOL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&(h as usize))
 }
 
 fn ctx_ref<'a>(h: Handle) -> Option<&'a mut lcms::context::Context> {
@@ -5898,7 +5931,9 @@ pub unsafe extern "C" fn cmsxyY2XYZ(out: *mut CieXyz, xyy: *const lcms::types::C
 type CLogFn = unsafe extern "C" fn(Handle, c_uint, *const c_char);
 static C_LOG_FN: std::sync::Mutex<Option<CLogFn>> = std::sync::Mutex::new(None);
 fn c_log_trampoline(ctx: &lcms::context::Context, code: i32, text: &str) {
-    let f = *C_LOG_FN.lock().unwrap();
+    let f = *C_LOG_FN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(f) = f {
         let cs = std::ffi::CString::new(text).unwrap_or_default();
         unsafe {
@@ -5913,8 +5948,12 @@ fn c_log_trampoline(ctx: &lcms::context::Context, code: i32, text: &str) {
 /// `cmsSetLogErrorHandler` — NULL-context handler → lcms global hook
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmsSetLogErrorHandlerFn(f: Option<CLogFn>) {
-    *C_LOG_FN.lock().unwrap() = f;
-    *lcms::err::GLOBAL_LOG_HOOK.lock().unwrap() =
+    *C_LOG_FN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = f;
+    *lcms::err::GLOBAL_LOG_HOOK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
         f.map(|_| c_log_trampoline as lcms::context::LogErrorHandler);
 }
 /// `cmsSetLogErrorHandlerTHR` — handler on the given boxed context
@@ -5924,7 +5963,9 @@ pub unsafe extern "C" fn cmsSetLogErrorHandlerTHR(ctx: Handle, f: Option<CLogFn>
         unsafe { cmsSetLogErrorHandlerFn(f) };
         return;
     }
-    *C_LOG_FN.lock().unwrap() = f;
+    *C_LOG_FN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = f;
     if let Some(c) = ctx_ref(ctx) {
         c.log_error_handler = f.map(|_| c_log_trampoline as lcms::context::LogErrorHandler);
     }
