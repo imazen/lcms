@@ -138,11 +138,16 @@ the Annex F.1 inverse. Explicit unbounded math and MPE formulas remain
 available. The [conformance audit](docs/CONFORMANCE.md#specexact-disposition)
 lists the supported ICC rules, refusals and validation scope.
 
-For normalized packed RGB and RGBA float input, callers can opt into
-sampled matrix-shaper curves with
-`PlanOptions::new().approximate_float_curves(true)`. Use exact evaluation
-for code-for-code compatibility, or the sampled option when the reported
-error fits the application. [Supported paths and measurements](docs/TRANSFORM-THROUGHPUT.md#sampled-float-curves-and-packed-byte-output)
+For normalized packed `RGB_FLT` and `RGBA_FLT` matrix-shaper plans,
+callers can opt into 8-lane SIMD log-spaced lookup tables via
+`PlanOptions::new().float_curve_mode(FloatCurveMode::SampledSdr)`
+(`approximate_float_curves(true)` is a shorthand for `SampledSdr`,
+keeping out-of-range pixels exact), or
+`FloatCurveMode::SampledHdr` for HDR and wide-gamut workflows
+(`[-inf..256.0]` decode / `[2^-24..16384.0]` encode, including negative
+out-of-gamut values and smooth 3-segment tabulated float PQ/HLG curves).
+Use `FloatCurveMode::Exact` (the default) for bit-exact Little CMS 2.20
+compatibility. See [supported paths and measurements](docs/TRANSFORM-THROUGHPUT.md#sampled-float-curves-and-packed-byte-output).
 
 ### `lcms::lcms2` — drop-in migration from the `lcms2` crate
 

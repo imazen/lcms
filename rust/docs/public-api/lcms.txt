@@ -6,29 +6,29 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: lcms.txt 1080 lines (supported surface) | lcms.features.txt 2249 added (features: lcms2-api,little-cms-api,math-zen,precise-portable) | lcms.internal.txt 94 lines (94 hidden + 0 excluded-feature)
+# files: lcms.txt 1086 lines (supported surface) | lcms.features.txt 2249 added (features: lcms2-api,little-cms-api,math-zen,precise-portable) | lcms.internal.txt 95 lines (95 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                17
-#   pub types (struct/enum/trait/alias)        69
-#   pub consts/statics                        473
+#   pub types (struct/enum/trait/alias)        70
+#   pub consts/statics                        474
 #   free functions                             30
 #   inherent methods                          218
 #   struct fields                             103
-#   enum variants                             112
+#   enum variants                             115
 #   re-exports                                  8
-#   trait roster entries (type × trait)       233
-#   auto-trait-complete types                  48
+#   trait roster entries (type × trait)       240
+#   auto-trait-complete types                  49
 #   auto-trait exceptions                       1
 #
 # per-module pub lines:
-#   (root)                           35
-#   api                             603
+#   (root)                           36
+#   api                             607
 #   signatures                      249
 #   types                           143
 
-## items (1022 lines)
+## items (1027 lines)
 
 pub mod lcms
 pub mod api
@@ -102,6 +102,10 @@ pub api::ErrorKind::Seek
 pub api::ErrorKind::Undefined
 pub api::ErrorKind::UnknownExtension
 pub api::ErrorKind::Write
+#[non_exhaustive] pub enum api::FloatCurveMode
+pub api::FloatCurveMode::Exact
+pub api::FloatCurveMode::SampledHdr
+pub api::FloatCurveMode::SampledSdr
 pub enum api::InfoType
 pub api::InfoType::Copyright
 pub api::InfoType::Description
@@ -420,6 +424,7 @@ pub const fn api::PlanOptions::adaptation_state(self, f64) -> api::PlanOptions
 pub const fn api::PlanOptions::approximate_float_curves(self, bool) -> api::PlanOptions
 pub const fn api::PlanOptions::black_point_compensation(self, bool) -> api::PlanOptions
 pub const fn api::PlanOptions::flags(self, u32) -> api::PlanOptions
+pub const fn api::PlanOptions::float_curve_mode(self, api::FloatCurveMode) -> api::PlanOptions
 pub const fn api::PlanOptions::intent(self, api::Intent) -> api::PlanOptions
 pub const fn api::PlanOptions::new() -> api::PlanOptions
 pub struct api::Profile
@@ -1053,7 +1058,7 @@ pub type types::Signature = u32
 pub type types::U16Fixed16 = u32
 pub type types::U8Fixed8 = u16
 
-## trait impls (56 types)
+## trait impls (57 types)
 
 &'a api::NamedColorList: IntoIterator
 &'a api::Pipeline: IntoIterator
@@ -1063,6 +1068,7 @@ api::ColorSpace: Clone, Copy, Debug, Display, Eq, From<u32>, Hash, PartialEq
 api::Dict: Clone, Debug, Default
 api::Error: Clone, Debug, Display, Eq, Error, From<enough::reason::StopReason>, PartialEq, enough::reason::AsStopReason
 api::ErrorKind: Clone, Copy, Debug, Eq, Hash, PartialEq
+api::FloatCurveMode: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 api::Format: Clone, Copy, Debug, Display, Eq, From<u32>, Hash, PartialEq
 api::IccData: Clone, Debug
 api::IccViewingConditions: Clone, Debug
@@ -1114,5 +1120,5 @@ u32: From<api::ColorSpace>, From<api::Format>, From<api::Intent>, From<api::Prof
 
 ## auto traits
 
-48 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+49 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 api::Plan: !Freeze !RefUnwindSafe !UnwindSafe

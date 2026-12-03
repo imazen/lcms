@@ -4,6 +4,7 @@
 
 ### Added
 
+- `FloatCurveMode` (`Exact`, `SampledSdr`, `SampledHdr`) and `PlanOptions::float_curve_mode`: opt-in 8-lane safe-Rust SIMD log-spaced tone-curve lookup tables (`float_lut.rs`, `#![forbid(unsafe_code)]`, 512 intervals/octave, `<= ~3e-6` per-curve relative error) for packed `RGB_FLT`/`RGBA_FLT` matrix-shaper plans. `SampledSdr` (~96 KiB/plan) covers `[0.0, 1.0]` with bit-exact exact fallback outside `[0, 1]`; `SampledHdr` (~128–192 KiB/plan) extends coverage to `[2^-24, 256.0]` decode / `[2^-24, 16384.0]` encode, handles negative out-of-gamut values branchlessly, and supports smooth 3-segment tabulated float PQ/HLG curves. `approximate_float_curves(true)` remains as a shorthand for `SampledSdr`.
 - Opt-in `precise-portable` Cargo feature: forces IEEE-754 software FMA (`libm::fma` on scalar targets, vectorized `wasm128` fused FMA on non-relaxed WebAssembly) so `math-zen` reproduces the exact Full-FMA oracle bits on non-FMA ISAs (`x86_64` without FMA3, `i686`, non-relaxed `wasm128`).
 - Self-contained synthetic v2 CMYK Saturation+BPC regression test (`synthetic_cmyk_v2_saturation_bpc_nonmonotonic_black`) in `c_parity_opt_u16` guarding `detect_destination_black_point`'s `(1..255).rev()` loop bound in CI, plus `just test-staged-corpus` for the two local staged-corpus parity regressions.
 
