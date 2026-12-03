@@ -219,14 +219,20 @@ whole pixel path is `&self` on shared state — no locks anywhere.
 ## Cargo features
 
 Ordinary Rust consumers can use the default features. Cargo selects
-`math-zen` for the transcendental math backend: ported non-FMA Arm
-Optimized Routines `pow`, `exp`, `exp2`, `ln`, and `log2` in safe Rust,
-plus the pure-Rust `libm` crate for the remaining functions (same bits on
-every host, including `wasm32`). Builds that disable default features
-select one provider explicitly: `math-libm` uses the pure-Rust `libm`
-crate for every function, and `math-rust` uses `f64` methods (host libm).
-When features unify to more than one provider, explicit opt-ins win over
-the default: **`math-rust`**, then **`math-libm`**, then **`math-zen`**.
+`math-zen` for the transcendental math backend: ported Arm Optimized
+Routines `pow`, `exp`, `exp2`, `ln`, and `log2` in safe Rust, plus the
+pure-Rust `libm` crate for the remaining functions. The canonical oracle
+is the Full-FMA formulation, running directly on hardware FMA (`x86_64`
+AVX2+FMA3, `aarch64` NEON, and `wasm32` `+relaxed-simd` when fused). On
+non-FMA ISAs (baseline `x86_64` without FMA, `i686`, non-relaxed
+`wasm128`), `math-zen` falls back to a fast non-FMA path (at most 1 ULP
+difference on ~0.07% of inputs); enable the opt-in **`precise-portable`**
+feature to run IEEE-754 software FMA on non-FMA ISAs for bit-identical
+output on every target. Builds that disable default features select one
+provider explicitly: `math-libm` uses the pure-Rust `libm` crate for
+every function, and `math-rust` uses `f64` methods (host libm). When
+features unify to more than one provider, explicit opt-ins win over the
+default: **`math-rust`**, then **`math-libm`**, then **`math-zen`**.
 
 Use `little-cms-api` for the C-shaped Rust surface and `lcms2-api`
 for the migration facade. ICC behavior modes are runtime API choices.

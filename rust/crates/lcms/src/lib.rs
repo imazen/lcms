@@ -9,6 +9,18 @@
 //! `PORTING.md` at the repo root maps each file to its parity gate.
 //!
 //! `#![forbid(unsafe_code)]` — including the table-driven half-float code.
+//!
+//! ## Cargo features
+//!
+//! - `math-zen` *(default)*: safe-Rust Arm Optimized Routines Full-FMA oracle
+//!   for `pow`/`exp`/`exp2`/`ln`/`log2` (hardware FMA on `x86_64` AVX2+FMA3,
+//!   `aarch64` NEON, and fused `wasm32` `+relaxed-simd`; fast non-FMA fallback
+//!   on non-FMA ISAs) plus `libm` for the remaining functions.
+//! - `precise-portable`: force IEEE-754 software FMA on non-FMA ISAs so
+//!   `math-zen` produces bit-identical output on every target.
+//! - `math-libm` / `math-rust`: pure-Rust `libm` or host-`std` math backends.
+//! - `lcms2-api`: migration facade matching the `lcms2` crate (`lcms::lcms2`).
+//! - `little-cms-api`: C-shaped 1:1 parity surface (`lcms::*`).
 
 #![forbid(unsafe_code)]
 
@@ -139,7 +151,12 @@ pub(crate) mod math_zen;
 #[cfg(all(
     feature = "math-zen",
     not(feature = "math-rust"),
-    not(feature = "math-libm")
+    not(feature = "math-libm"),
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    )
 ))]
 pub(crate) mod math_zen_simd;
 #[cfg(all(

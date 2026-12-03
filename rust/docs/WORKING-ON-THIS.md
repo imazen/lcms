@@ -878,8 +878,10 @@ NaN-domain patches wrap the provider), `.exp()`->`lcms_sys::exp`
   the same box (glibc/Apple libm/musl/MSVCRT).
 - `math-rust`: pure `f64` methods (compiler_builtins/fdlibm).
   Host-deterministic on a given toolchain; not oracle-exact.
-- `math-zen`: reserved for a correctly-rounded zenmath impl
-  (currently falls back to the pure-Rust surface).
+- `math-zen` (default): safe-Rust Arm Optimized Routines Full-FMA canonical
+  oracle (`pow`, `exp`, `exp2`, `ln`, `log2`, plus 4-lane SIMD `pow_x4`) with
+  fast non-FMA fallback on non-FMA ISAs and opt-in `precise-portable` for
+  bit-exact software FMA on every target; `libm` handles the remaining fns.
 
 Feature forwards through `lcms/Cargo.toml`
 (`--no-default-features --features math-rust`). `build.rs` gates

@@ -1253,7 +1253,12 @@ pub fn pipeline_alloc(
 #[cfg(all(
     feature = "math-zen",
     not(feature = "math-rust"),
-    not(feature = "math-libm")
+    not(feature = "math-libm"),
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    )
 ))]
 #[derive(Clone, Copy)]
 pub(crate) enum FloatStageRef<'a> {
@@ -1301,7 +1306,12 @@ impl Pipeline {
     #[cfg(all(
         feature = "math-zen",
         not(feature = "math-rust"),
-        not(feature = "math-libm")
+        not(feature = "math-libm"),
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "wasm32"
+        )
     ))]
     pub(crate) fn float_stage_chain(&self) -> Option<([FloatStageRef<'_>; 8], usize)> {
         if !self.uses_compact_float_eval() || self.input_channels != 3 || self.output_channels != 3

@@ -2,7 +2,9 @@
 //!
 //! Ported from Arm Optimized Routines (`math/scalar/exp_data.c`,
 //! `math/scalar/ha/pow_log_data.c`, `math/scalar/ha/log_data.c`, and
-//! `math/scalar/ha/log2_data.c`), non-FMA (`HAVE_FAST_FMA = 0`) configuration:
+//! `math/scalar/ha/log2_data.c`). The tables are shared between the Full-FMA
+//! (`HAVE_FAST_FMA = 1`) canonical oracle and the non-FMA (`HAVE_FAST_FMA = 0`)
+//! fallback (`chi`/`clo` are used only by the non-FMA fallback):
 //! `EXP_TABLE_BITS = 7`, `EXP_POLY_ORDER = 5`, `EXP2_POLY_ORDER = 5`,
 //! `POW_LOG_TABLE_BITS = 7`, `POW_LOG_POLY_ORDER = 8`,
 //! `LOG_TABLE_BITS = 7`, `LOG_POLY_ORDER = 6`, `LOG_POLY1_ORDER = 12`,
@@ -1107,7 +1109,9 @@ pub(crate) const LOG_POLY1: [f64; 11] = [
 pub(crate) struct LogEntry {
     pub(crate) invc: f64,
     pub(crate) logc: f64,
+    #[allow(dead_code)] // Used only by the non-FMA fallback (`HAVE_FAST_FMA = 0`).
     pub(crate) chi: f64,
+    #[allow(dead_code)] // Used only by the non-FMA fallback (`HAVE_FAST_FMA = 0`).
     pub(crate) clo: f64,
 }
 pub(crate) const LOG_TAB: [LogEntry; 128] = [
