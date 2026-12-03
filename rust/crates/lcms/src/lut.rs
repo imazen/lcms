@@ -1275,6 +1275,12 @@ pub(crate) enum FloatStageRef<'a> {
     Xyz2Lab,
     Lab2Xyz,
     ClipNegatives,
+    /// Arbitrary 3->3 stage (e.g., 3D CLUT).
+    Raw3(&'a Stage),
+    /// Leading 4->4 stage (e.g., 4-channel CMYK input curves).
+    Raw4(&'a Stage),
+    /// 4->3 transition stage (e.g., 4D CMYK CLUT).
+    Raw4To3(&'a Stage),
 }
 
 impl Pipeline {
@@ -1308,6 +1314,44 @@ impl Pipeline {
         ))
     }
 
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn is_clut16_in_float(stage: &Stage) -> bool {
+        std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_clut_float_in16 as StageEvalFn)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn single_clut16_float_stage(
+        &self,
+        n_inputs: u32,
+        n_outputs: u32,
+    ) -> Option<&CLutData> {
+        if !self.uses_compact_float_eval() {
+            return None;
+        }
+        let mut found: Option<&CLutData> = None;
+        let mut cur = self.elements.as_deref();
+        while let Some(stage) = cur {
+            if std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_clut_float_in16 as StageEvalFn) {
+                if found.is_some() {
+                    return None;
+                }
+                if stage.input_channels == n_inputs && stage.output_channels == n_outputs {
+                    if let StageData::CLut(d) = &stage.data
+                        && !(d.foreign.is_some() && crate::intrp::foreign_hooks().is_some())
+                    {
+                        found = Some(d.as_ref());
+                    } else {
+                        return None;
+                    }
+                } else {
+                    return None;
+                }
+            }
+            cur = stage.next.as_deref();
+        }
+        found
+    }
+
     #[cfg(all(
         feature = "math-zen",
         not(feature = "math-rust"),
@@ -1318,51 +1362,75 @@ impl Pipeline {
             target_arch = "wasm32"
         )
     ))]
-    pub(crate) fn float_stage_chain(&self) -> Option<([FloatStageRef<'_>; 8], usize)> {
-        if !self.uses_compact_float_eval() || self.input_channels != 3 || self.output_channels != 3
+    pub(crate) fn float_stage_chain(&self) -> Option<([FloatStageRef<'_>; 12], usize)> {
+        if !self.uses_compact_float_eval()
+            || !(self.input_channels == 3 || self.input_channels == 4)
+            || self.output_channels != 3
         {
             return None;
         }
-        let mut stages = [FloatStageRef::ClipNegatives; 8];
+        let mut stages = [FloatStageRef::ClipNegatives; 12];
         let mut len = 0usize;
+        let mut cur_ch = self.input_channels;
         let mut cur = self.elements.as_deref();
         while let Some(stage) = cur {
-            if len >= stages.len() || stage.input_channels != 3 || stage.output_channels != 3 {
+            if std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_identity as StageEvalFn)
+                && stage.input_channels == cur_ch
+                && stage.output_channels == cur_ch
+            {
+                cur = stage.next.as_deref();
+                continue;
+            }
+            if len >= stages.len() || stage.input_channels != cur_ch {
                 return None;
             }
-            let kind = if std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_curves as StageEvalFn) {
-                let StageData::ToneCurves(curves) = &stage.data else {
-                    return None;
-                };
-                FloatStageRef::Curves(curves.as_slice().try_into().ok()?)
-            } else if std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_matrix as StageEvalFn) {
-                let StageData::Matrix { double, offset } = &stage.data else {
-                    return None;
-                };
-                let (rows, rem) = double.as_chunks::<3>();
-                let matrix: [[f64; 3]; 3] = rows.try_into().ok()?;
-                if !rem.is_empty() {
+            let kind = if cur_ch == 4 {
+                match stage.output_channels {
+                    4 => FloatStageRef::Raw4(stage),
+                    3 => {
+                        cur_ch = 3;
+                        FloatStageRef::Raw4To3(stage)
+                    }
+                    _ => return None,
+                }
+            } else {
+                if stage.output_channels != 3 {
                     return None;
                 }
-                let offset = match offset {
-                    Some(off) => Some(off.as_slice().try_into().ok()?),
-                    None => None,
-                };
-                FloatStageRef::Matrix { matrix, offset }
-            } else if std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_xyz2lab as StageEvalFn) {
-                FloatStageRef::Xyz2Lab
-            } else if std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_lab2xyz as StageEvalFn) {
-                FloatStageRef::Lab2Xyz
-            } else if std::ptr::fn_addr_eq(stage.eval_ptr, clipper as StageEvalFn) {
-                FloatStageRef::ClipNegatives
-            } else {
-                return None;
+                if std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_curves as StageEvalFn) {
+                    let StageData::ToneCurves(curves) = &stage.data else {
+                        return None;
+                    };
+                    FloatStageRef::Curves(curves.as_slice().try_into().ok()?)
+                } else if std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_matrix as StageEvalFn) {
+                    let StageData::Matrix { double, offset } = &stage.data else {
+                        return None;
+                    };
+                    let (rows, rem) = double.as_chunks::<3>();
+                    let matrix: [[f64; 3]; 3] = rows.try_into().ok()?;
+                    if !rem.is_empty() {
+                        return None;
+                    }
+                    let offset = match offset {
+                        Some(off) => Some(off.as_slice().try_into().ok()?),
+                        None => None,
+                    };
+                    FloatStageRef::Matrix { matrix, offset }
+                } else if std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_xyz2lab as StageEvalFn) {
+                    FloatStageRef::Xyz2Lab
+                } else if std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_lab2xyz as StageEvalFn) {
+                    FloatStageRef::Lab2Xyz
+                } else if std::ptr::fn_addr_eq(stage.eval_ptr, clipper as StageEvalFn) {
+                    FloatStageRef::ClipNegatives
+                } else {
+                    FloatStageRef::Raw3(stage)
+                }
             };
             stages[len] = kind;
             len += 1;
             cur = stage.next.as_deref();
         }
-        if len == 0 {
+        if len == 0 || cur_ch != 3 {
             return None;
         }
         Some((stages, len))
