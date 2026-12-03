@@ -1,0 +1,50 @@
+name: Coverage
+
+# Runs on main pushes, release tags, and manual dispatch (never spams PRs;
+# codecov.yml sets comment: false and informational: true).
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  coverage:
+    name: LLVM coverage -> Codecov
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust + llvm-tools
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: llvm-tools-preview
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Generate lcov.info (pure-Rust lcms targets)
+        working-directory: rust
+        run: >
+          cargo llvm-cov -p lcms
+          --lib --test api --test api_pulse --test lcms2_compat
+          --features lcms2-api
+          --lcov --output-path lcov.info
+
+      - name: Upload to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: rust/lcov.info
+          fail_ci_if_error: false
+          token: ${{ secrets.CODECOV_TOKEN }}

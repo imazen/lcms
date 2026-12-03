@@ -415,7 +415,7 @@ fn root_of_least_squares_fit_quadratic(n: usize, x: &[f64], y: &[f64]) -> f64 {
     }
 }
 
-/// `cmsDesaturateLab` — clip Lab a/b into the [amin,amax]×[bmin,bmax] box
+/// `cmsDesaturateLab` — clip Lab a/b into the `[amin,amax]×[bmin,bmax]` box
 pub fn desaturate_lab(lab: &mut CieLab, amax: f64, amin: f64, bmax: f64, bmin: f64) -> bool {
     if lab.L < 0.0 {
         lab.L = 0.0;
