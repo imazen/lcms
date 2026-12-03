@@ -1278,7 +1278,7 @@ impl TransformPlan {
         .map(Box::new);
     }
 
-    pub(crate) fn prepare_float_matrix_shaper(&mut self) {
+    pub(crate) fn prepare_float_matrix_shaper(&mut self, mode: crate::api::FloatCurveMode) {
         if self.worker == Worker::Float
             && self.dw_flags & (FLAGS_NOOPTIMIZE | FLAGS_GAMUTCHECK) == 0
             && self.input_format == self.output_format
@@ -1286,7 +1286,15 @@ impl TransformPlan {
             && !crate::spec::enabled(self.ctx.as_ref())
             && let Some(pipeline) = &self.lut
         {
-            self.float_matrix_shaper = crate::float_lut::FloatMatrixShaper::new(pipeline);
+            self.float_matrix_shaper = match mode {
+                crate::api::FloatCurveMode::Exact => None,
+                crate::api::FloatCurveMode::SampledSdr => {
+                    crate::float_lut::FloatMatrixShaper::new(pipeline)
+                }
+                crate::api::FloatCurveMode::SampledHdr => {
+                    crate::float_lut::FloatMatrixShaper::new_hdr(pipeline)
+                }
+            };
         }
     }
 

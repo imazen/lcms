@@ -284,6 +284,149 @@ fn sampled_float_matrix_shapers_preserve_alpha_and_extended_input() {
 }
 
 #[test]
+fn sampled_hdr_float_matrix_shapers_handle_hdr_and_fallback_beyond_range() {
+    use lcms::api::{
+        BehaviorMode, FloatCurveMode, Format, Intent, Plan, PlanOptions, Profile, flags,
+    };
+
+    let width = 515; // exercises 8-lane SIMD + scalar tail
+    let height = 3;
+    let stride = (width + 2) * 4;
+    let pad = -99.0f32;
+    let mut input = vec![pad; stride * height];
+    let mut rng = 0x51a7_9231u32;
+    for row in input.chunks_exact_mut(stride) {
+        for (i, pixel) in row[..width * 4]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            for v in &mut *pixel {
+                rng ^= rng << 13;
+                rng ^= rng >> 17;
+                rng ^= rng << 5;
+                let t = (rng >> 8) as f32 / 16_777_216.0;
+                *v = t * t * 16.0; // HDR range [0..16]
+            }
+            match i % 23 {
+                0 => pixel[0] = -0.2,
+                1 => pixel[1] = 300.0, // exceeds 256.0 decode ceiling -> exact fallback
+                2 => pixel[2] = f32::INFINITY,
+                3 => pixel[0] = f32::NEG_INFINITY,
+                4 => pixel[1] = f32::from_bits(0x7fc0_1234), // NaN -> exact fallback
+                _ => {}
+            }
+        }
+    }
+    let run = |src: &Profile, dst: &Profile, mode: FloatCurveMode, extra_flags| {
+        let fmt = Format::RGBA_FLT;
+        let plan = Plan::with_options(
+            src,
+            dst,
+            fmt,
+            fmt,
+            &PlanOptions::new()
+                .intent(Intent::RelativeColorimetric)
+                .flags(flags::COPY_ALPHA | extra_flags)
+                .float_curve_mode(mode),
+        )
+        .unwrap();
+        let mut output = vec![pad; input.len()];
+        plan.apply_strided(
+            &mut plan.scratch(),
+            bytemuck::cast_slice(&input),
+            stride * 4,
+            bytemuck::cast_slice_mut(&mut output),
+            stride * 4,
+            width,
+            height,
+        );
+        output
+    };
+    let dst_bytes = Profile::srgb().save().unwrap();
+    let dst = Profile::open(&dst_bytes).unwrap();
+    for bytes in [
+        throughput_profiles::display_p3(),
+        throughput_profiles::adobe_rgb(),
+    ] {
+        let src = Profile::open(&bytes).unwrap();
+        let exact = run(&src, &dst, FloatCurveMode::Exact, 0);
+        let sampled = run(&src, &dst, FloatCurveMode::SampledHdr, 0);
+        let mut hdr_sampled_diffs = 0usize;
+        for (row_idx, ((src_r, ex_r), sa_r)) in input
+            .chunks_exact(stride)
+            .zip(exact.chunks_exact(stride))
+            .zip(sampled.chunks_exact(stride))
+            .enumerate()
+        {
+            // Stride padding must remain untouched.
+            assert_eq!(
+                bytemuck::cast_slice::<_, u32>(&sa_r[width * 4..]),
+                bytemuck::cast_slice::<_, u32>(&ex_r[width * 4..]),
+                "row {row_idx} stride padding corrupted"
+            );
+            for ((src_px, ex_px), sa_px) in src_r[..width * 4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(ex_r[..width * 4].as_chunks::<4>().0.iter())
+                .zip(sa_r[..width * 4].as_chunks::<4>().0.iter())
+            {
+                assert_eq!(sa_px[3].to_bits(), src_px[3].to_bits());
+                let in_hdr_lut = src_px[..3].iter().all(|&x| x.is_finite() && x <= 256.0);
+                let pixel_scale = ex_px[..3]
+                    .iter()
+                    .map(|v| f64::from(v.abs()))
+                    .fold(1.0f64, f64::max);
+                for (&a, &b) in sa_px[..3].iter().zip(&ex_px[..3]) {
+                    if in_hdr_lut {
+                        // Scale by pixel peak magnitude. Positive outputs get
+                        // gamma compression (<= 1e-5); negative out-of-gamut
+                        // outputs hit sRGB's 12.92 linear slope without
+                        // compression (linear error <= 1e-6 -> <= 5e-5 here).
+                        let rel = (f64::from(a) - f64::from(b)).abs() / pixel_scale;
+                        let limit = if b >= 0.0 { 1e-5 } else { 5e-5 };
+                        assert!(
+                            rel <= limit,
+                            "HDR sampled {a}, exact {b}, scale={pixel_scale}, rel={rel:.3e}"
+                        );
+                        if src_px[..3].iter().any(|&x| x > 1.0) && a.to_bits() != b.to_bits() {
+                            hdr_sampled_diffs += 1;
+                        }
+                    } else if b.is_nan() {
+                        assert!(a.is_nan(), "NaN must remain NaN, got {a}");
+                    } else {
+                        assert_eq!(a.to_bits(), b.to_bits());
+                    }
+                }
+            }
+        }
+        assert!(
+            hdr_sampled_diffs > 0,
+            "HDR values > 1.0 must actually use the SampledHdr LUT path"
+        );
+        let exact = run(&src, &dst, FloatCurveMode::Exact, flags::NO_OPTIMIZE);
+        let sampled = run(&src, &dst, FloatCurveMode::SampledHdr, flags::NO_OPTIMIZE);
+        assert_eq!(
+            bytemuck::cast_slice::<_, u32>(&sampled),
+            bytemuck::cast_slice::<_, u32>(&exact)
+        );
+    }
+    for mode in [BehaviorMode::SpecExact, BehaviorMode::SpecDefault] {
+        let factory = Profile::with_mode(mode);
+        let src = factory.open(&throughput_profiles::display_p3()).unwrap();
+        let dst = factory.open(&dst_bytes).unwrap();
+        let exact = run(&src, &dst, FloatCurveMode::Exact, 0);
+        let sampled = run(&src, &dst, FloatCurveMode::SampledHdr, 0);
+        assert_eq!(
+            bytemuck::cast_slice::<_, u32>(&sampled),
+            bytemuck::cast_slice::<_, u32>(&exact)
+        );
+    }
+}
+
+#[test]
 fn packed_rgb_clut8_matches_c_at_endpoints_and_with_cache() {
     let profile = throughput_profiles::synthetic_rgb_icc();
     let input = packed_witness(3, |i| match i {

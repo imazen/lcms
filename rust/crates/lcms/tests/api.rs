@@ -17,6 +17,10 @@ fn send_sync_audit() {
     assert_sync::<Profile>();
     assert_send::<Plan>();
     assert_sync::<Plan>();
+    assert_send::<PlanOptions>();
+    assert_sync::<PlanOptions>();
+    assert_send::<FloatCurveMode>();
+    assert_sync::<FloatCurveMode>();
     assert_send::<Scratch>();
     assert_sync::<Scratch>();
     assert_send::<ToneCurve>();
@@ -1367,5 +1371,75 @@ fn colorant_table_round_trips() {
             assert_eq!(l.entry(1).map(|e| e.name).as_deref(), Some("green"));
         }
         other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn float_curve_mode_options_and_hdr_roundtrip() {
+    assert_eq!(FloatCurveMode::default(), FloatCurveMode::Exact);
+    assert_eq!(
+        PlanOptions::new().approximate_float_curves(true),
+        PlanOptions::new().float_curve_mode(FloatCurveMode::SampledSdr),
+    );
+    assert_eq!(
+        PlanOptions::new().approximate_float_curves(false),
+        PlanOptions::new().float_curve_mode(FloatCurveMode::Exact),
+    );
+
+    // Build a Linear Display-P3-like RGB profile (gamma = 1.0) and test both
+    // Linear <-> sRGB directions under SampledHdr.
+    let wp = white_point_from_temp(6504.0).unwrap();
+    let primaries = CiexyYTriple {
+        Red: CiexyY {
+            x: 0.680,
+            y: 0.320,
+            Y: 1.0,
+        },
+        Green: CiexyY {
+            x: 0.265,
+            y: 0.690,
+            Y: 1.0,
+        },
+        Blue: CiexyY {
+            x: 0.150,
+            y: 0.060,
+            Y: 1.0,
+        },
+    };
+    let lin_curve = ToneCurve::gamma(1.0).unwrap();
+    let lin_p3 = Profile::rgb(&wp, &primaries, [&lin_curve, &lin_curve, &lin_curve]).unwrap();
+    let srgb = Profile::srgb();
+
+    let n = 259; // tests 8-lane SIMD + scalar tail
+    let mut hdr_lin = vec![0.0f32; n * 3];
+    for px in 0..n {
+        let t = px as f32 / (n - 1) as f32;
+        hdr_lin[px * 3] = if px % 7 == 0 {
+            -0.25 * t
+        } else {
+            t * t * 100.0
+        };
+        hdr_lin[px * 3 + 1] = 10.0_f32.powf(t * 7.0 - 5.0); // 1e-5..100.0
+        hdr_lin[px * 3 + 2] = t * 200.0;
+    }
+
+    for (src, dst, input) in [(&lin_p3, &srgb, &hdr_lin), (&srgb, &lin_p3, &hdr_lin)] {
+        let opts_exact = PlanOptions::new().intent(Intent::RelativeColorimetric);
+        let opts_hdr = opts_exact.float_curve_mode(FloatCurveMode::SampledHdr);
+        let p_exact =
+            Plan::with_options(src, dst, Format::RGB_FLT, Format::RGB_FLT, &opts_exact).unwrap();
+        let p_hdr =
+            Plan::with_options(src, dst, Format::RGB_FLT, Format::RGB_FLT, &opts_hdr).unwrap();
+
+        let mut exact_out = vec![0.0f32; input.len()];
+        let mut hdr_out = vec![0.0f32; input.len()];
+        p_exact.apply_pixels(&mut p_exact.scratch(), input, &mut exact_out);
+        p_hdr.apply_pixels(&mut p_hdr.scratch(), input, &mut hdr_out);
+
+        for (i, (&a, &b)) in hdr_out.iter().zip(&exact_out).enumerate() {
+            let denom = f64::from(b.abs()).max(1.0);
+            let rel = (f64::from(a) - f64::from(b)).abs() / denom;
+            assert!(rel <= 4e-6, "idx={i}: hdr={a} exact={b} rel={rel:.3e}");
+        }
     }
 }

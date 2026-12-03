@@ -18,7 +18,7 @@ use archmage::prelude::*;
 use magetypes::simd::backends::F32x8Convert;
 use magetypes::simd::generic::{f32x8, i32x8};
 
-use crate::gamma::{MATRIX_DET_TOLERANCE, MINUS_INF, ToneCurve};
+use crate::gamma::{MATRIX_DET_TOLERANCE, MINUS_INF, PLUS_INF, ToneCurve};
 use crate::lut::{Pipeline, StageData};
 use crate::types::CpowExt;
 use crate::xform::Stride;
@@ -35,6 +35,7 @@ const LOWEST_DEFAULT: f32 = 1.0 / 16_777_216.0; // 2^-24
 const LOWEST_GAMMA_HIGH: f32 = 1.0 / 16_384.0; // 2^-14 (gamma >= 1.5 => x^gamma <= 4.8e-7)
 const LOWEST_GAMMA_MID: f32 = 1.0 / 262_144.0; // 2^-18 (1.0 < gamma < 1.5)
 const MINUS_INF_F32: f32 = MINUS_INF;
+const PLUS_INF_F32: f32 = PLUS_INF;
 
 /// Unified branchless low-region parameters:
 /// - When `clamp_high == false` (parametric Types `1`/`-1`/`4`/`-4`):
@@ -260,10 +261,10 @@ impl TableCurve {
             return delta.mul_add(frac, lo);
         }
         if self.clamp_high {
-            if x <= 0.0 {
+            if x > MINUS_INF_F32 && x <= 0.0 {
                 return self.low_offset;
             }
-            if x >= self.end_f32 {
+            if x >= self.end_f32 && x <= PLUS_INF_F32 {
                 return self.high_val;
             }
         } else if x > MINUS_INF_F32 && x < self.low_cutoff {
@@ -561,13 +562,16 @@ impl<'a, T: F32x8Convert> GeneralTableState<'a, T> {
     }
 
     /// Fast path for `clamp_high` tabulated curves (e.g. PQ/HLG 4096-point curves):
-    /// branchless clamping to `low_offset` (`<= 0`) and `high_val` (`>= end_f32`).
+    /// branchless clamping to `low_offset` (`(MINUS_INF, 0]`) and `high_val`
+    /// (`[end_f32, PLUS_INF]`), leaving `±Inf` and `NaN` to exact fallback.
     #[inline(always)]
     fn eval_clamp_x8(
         &self,
         token: T,
         x: f32x8<T>,
         zero_v: f32x8<T>,
+        minus_inf: f32x8<T>,
+        plus_inf: f32x8<T>,
         step_mask: i32x8<T>,
         inv_step: f32x8<T>,
     ) -> (f32x8<T>, f32x8<T>) {
@@ -581,8 +585,8 @@ impl<'a, T: F32x8Convert> GeneralTableState<'a, T> {
         let (lo_v, d_v) = gather_pairs_x8(token, f.pairs, f.mask, idx);
         let lut_val = d_v.mul_add_relaxed(frac, lo_v);
 
-        let in_low = x.simd_le(zero_v);
-        let in_high = x.simd_ge(f.end_f);
+        let in_low = x.simd_gt(minus_inf) & x.simd_le(zero_v);
+        let in_high = x.simd_ge(f.end_f) & x.simd_le(plus_inf);
         let clamp_v = f32x8::blend(in_high, self.high_val, self.low_offset);
         (
             f32x8::blend(in_table, lut_val, clamp_v),
@@ -597,6 +601,7 @@ impl<'a, T: F32x8Convert> GeneralTableState<'a, T> {
         x: f32x8<T>,
         zero_v: f32x8<T>,
         minus_inf: f32x8<T>,
+        plus_inf: f32x8<T>,
         step_mask: i32x8<T>,
         inv_step: f32x8<T>,
     ) -> (f32x8<T>, f32x8<T>) {
@@ -611,7 +616,7 @@ impl<'a, T: F32x8Convert> GeneralTableState<'a, T> {
                 self.inclusive_end,
             );
         }
-        self.eval_clamp_x8(token, x, zero_v, step_mask, inv_step)
+        self.eval_clamp_x8(token, x, zero_v, minus_inf, plus_inf, step_mask, inv_step)
     }
 }
 
@@ -636,12 +641,13 @@ impl<'a, T: F32x8Convert> OneCurve<'a, T> {
         x: f32x8<T>,
         zero_v: f32x8<T>,
         minus_inf: f32x8<T>,
+        plus_inf: f32x8<T>,
         step_mask: i32x8<T>,
         inv_step: f32x8<T>,
     ) -> (f32x8<T>, f32x8<T>) {
         match self {
             Self::Identity => (x, i32x8::splat_t(token, -1).bitcast_to_f32()),
-            Self::Table(t) => t.eval_x8(token, x, zero_v, minus_inf, step_mask, inv_step),
+            Self::Table(t) => t.eval_x8(token, x, zero_v, minus_inf, plus_inf, step_mask, inv_step),
         }
     }
 }
@@ -676,7 +682,6 @@ impl FloatMatrixShaper {
     /// `~56.0` after `x^2.4`, plus branchless negatives and exact fallback
     /// beyond the table ceiling). Uses the same power-of-two table size
     /// (`128 KiB` encode / `192 KiB` total for P3 -> sRGB) as `256.0`.
-    #[cfg(test)]
     pub(crate) fn new_hdr(pipeline: &Pipeline) -> Option<Box<Self>> {
         Self::build(pipeline, 256.0, 16384.0, false)
     }
@@ -729,7 +734,14 @@ impl FloatMatrixShaper {
         pipeline: &Pipeline,
     ) -> [f32; 4] {
         let [r, g, b, _] = pixel;
-        if self.strict_unit_input && ![r, g, b].into_iter().all(|x| (0.0..=1.0).contains(&x)) {
+        let use_exact = if self.strict_unit_input {
+            ![r, g, b].into_iter().all(|x| (0.0..=1.0).contains(&x))
+        } else {
+            ![r, g, b]
+                .into_iter()
+                .all(|x| x.is_finite() && x > MINUS_INF_F32 && x <= 256.0)
+        };
+        if use_exact {
             let mut output = [0.0; 4];
             pipeline.eval_float_compact(&pixel, &mut output);
             return output;
@@ -1202,6 +1214,110 @@ fn eval_lin_to_table_kernel<T: F32x8Convert, const CH: usize>(
     }
 }
 
+/// Fast path for shared parametric decode -> Linear (Identity encode, e.g.
+/// sRGB / Display P3 / AdobeRGB -> Linear scRGB/ACEScg working space), no
+/// matrix offset.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn eval_table_to_lin_kernel<T: F32x8Convert, const CH: usize>(
+    token: T,
+    shaper: &FloatMatrixShaper,
+    dec_curve: &TableCurve,
+    decode_raw: &[ToneCurve; 3],
+    encode_raw: &[ToneCurve; 3],
+    pipeline: &Pipeline,
+    input: &[u8],
+    output: &mut [u8],
+    ppl: u32,
+    lines: u32,
+    stride: &Stride,
+) {
+    let dec = FastTableState::new(token, dec_curve);
+    let row_bytes = ppl as usize * CH * 4;
+    let m = shaper.matrix;
+    let m00 = f32x8::splat_t(token, m[0][0]);
+    let m01 = f32x8::splat_t(token, m[0][1]);
+    let m02 = f32x8::splat_t(token, m[0][2]);
+    let m10 = f32x8::splat_t(token, m[1][0]);
+    let m11 = f32x8::splat_t(token, m[1][1]);
+    let m12 = f32x8::splat_t(token, m[1][2]);
+    let m20 = f32x8::splat_t(token, m[2][0]);
+    let m21 = f32x8::splat_t(token, m[2][1]);
+    let m22 = f32x8::splat_t(token, m[2][2]);
+    let zero_v = f32x8::zero_t(token);
+    let one_v = f32x8::splat_t(token, 1.0);
+    let minus_inf = f32x8::splat_t(token, MINUS_INF_F32);
+    let step_mask = i32x8::splat_t(token, STEP_MASK as i32);
+    let inv_step = f32x8::splat_t(token, INV_STEP);
+    let strict_unit = shaper.strict_unit_input;
+    let inclusive_end = dec_curve.inclusive_end;
+
+    for row in 0..lines as usize {
+        let i = row * stride.bytes_per_line_in as usize;
+        let o = row * stride.bytes_per_line_out as usize;
+        let src_row = &input[i..i + row_bytes];
+        let dst_row = &mut output[o..o + row_bytes];
+
+        let mut src_chunks = src_row.chunks_exact(CH * 32);
+        let mut dst_chunks = dst_row.chunks_exact_mut(CH * 32);
+
+        for (src_c, dst_c) in src_chunks.by_ref().zip(dst_chunks.by_ref()) {
+            let (r_in, g_in, b_in) = load_rgb_x8::<T, CH>(token, src_c);
+            let (dr, hr) = dec.eval_x8_dyn(
+                token,
+                r_in,
+                zero_v,
+                minus_inf,
+                step_mask,
+                inv_step,
+                inclusive_end,
+            );
+            let (dg, hg) = dec.eval_x8_dyn(
+                token,
+                g_in,
+                zero_v,
+                minus_inf,
+                step_mask,
+                inv_step,
+                inclusive_end,
+            );
+            let (db, hb) = dec.eval_x8_dyn(
+                token,
+                b_in,
+                zero_v,
+                minus_inf,
+                step_mask,
+                inv_step,
+                inclusive_end,
+            );
+            let mut all_ok = hr & hg & hb;
+            if strict_unit {
+                all_ok = all_ok
+                    & r_in.simd_ge(zero_v)
+                    & r_in.simd_le(one_v)
+                    & g_in.simd_ge(zero_v)
+                    & g_in.simd_le(one_v)
+                    & b_in.simd_ge(zero_v)
+                    & b_in.simd_le(one_v);
+            }
+            if !all_ok.bitcast_to_i32().all_true() {
+                eval_chunk_fallback::<CH>(shaper, decode_raw, encode_raw, pipeline, src_c, dst_c);
+                continue;
+            }
+            let mr = dr.mul_add_relaxed(m00, dg.mul_add_relaxed(m01, db * m02));
+            let mg = dr.mul_add_relaxed(m10, dg.mul_add_relaxed(m11, db * m12));
+            let mb = dr.mul_add_relaxed(m20, dg.mul_add_relaxed(m21, db * m22));
+            store_rgb_x8::<T, CH>(mr, mg, mb, dst_c);
+        }
+
+        let src_rem = src_chunks.remainder();
+        let dst_rem = dst_chunks.into_remainder();
+        if !src_rem.is_empty() {
+            eval_chunk_fallback::<CH>(shaper, decode_raw, encode_raw, pipeline, src_rem, dst_rem);
+        }
+    }
+}
+
 /// Fast path for shared clamped tabulated curves (e.g. PQ/HLG 4096-point ICC profiles).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
@@ -1234,6 +1350,8 @@ fn eval_clamp_tables_kernel<T: F32x8Convert, const CH: usize>(
     let m22 = f32x8::splat_t(token, m[2][2]);
     let zero_v = f32x8::zero_t(token);
     let one_v = f32x8::splat_t(token, 1.0);
+    let minus_inf = f32x8::splat_t(token, MINUS_INF_F32);
+    let plus_inf = f32x8::splat_t(token, PLUS_INF_F32);
     let step_mask = i32x8::splat_t(token, STEP_MASK as i32);
     let inv_step = f32x8::splat_t(token, INV_STEP);
     let strict_unit = shaper.strict_unit_input;
@@ -1260,18 +1378,27 @@ fn eval_clamp_tables_kernel<T: F32x8Convert, const CH: usize>(
                 i32x8::splat_t(token, -1).bitcast_to_f32()
             };
 
-            let (dr, hr) = dec.eval_clamp_x8(token, r_in, zero_v, step_mask, inv_step);
-            let (dg, hg) = dec.eval_clamp_x8(token, g_in, zero_v, step_mask, inv_step);
-            let (db, hb) = dec.eval_clamp_x8(token, b_in, zero_v, step_mask, inv_step);
+            let (dr, hr) = dec.eval_clamp_x8(
+                token, r_in, zero_v, minus_inf, plus_inf, step_mask, inv_step,
+            );
+            let (dg, hg) = dec.eval_clamp_x8(
+                token, g_in, zero_v, minus_inf, plus_inf, step_mask, inv_step,
+            );
+            let (db, hb) = dec.eval_clamp_x8(
+                token, b_in, zero_v, minus_inf, plus_inf, step_mask, inv_step,
+            );
             all_ok = all_ok & hr & hg & hb;
 
             let mr = dr.mul_add_relaxed(m00, dg.mul_add_relaxed(m01, db * m02));
             let mg = dr.mul_add_relaxed(m10, dg.mul_add_relaxed(m11, db * m12));
             let mb = dr.mul_add_relaxed(m20, dg.mul_add_relaxed(m21, db * m22));
 
-            let (er_v, her) = enc.eval_clamp_x8(token, mr, zero_v, step_mask, inv_step);
-            let (eg_v, heg) = enc.eval_clamp_x8(token, mg, zero_v, step_mask, inv_step);
-            let (eb_v, heb) = enc.eval_clamp_x8(token, mb, zero_v, step_mask, inv_step);
+            let (er_v, her) =
+                enc.eval_clamp_x8(token, mr, zero_v, minus_inf, plus_inf, step_mask, inv_step);
+            let (eg_v, heg) =
+                enc.eval_clamp_x8(token, mg, zero_v, minus_inf, plus_inf, step_mask, inv_step);
+            let (eb_v, heb) =
+                enc.eval_clamp_x8(token, mb, zero_v, minus_inf, plus_inf, step_mask, inv_step);
             all_ok = all_ok & her & heg & heb;
 
             if !all_ok.bitcast_to_i32().all_true() {
@@ -1336,6 +1463,7 @@ fn eval_general_kernel<T: F32x8Convert, const CH: usize>(
     let zero_v = f32x8::zero_t(token);
     let one_v = f32x8::splat_t(token, 1.0);
     let minus_inf = f32x8::splat_t(token, MINUS_INF_F32);
+    let plus_inf = f32x8::splat_t(token, PLUS_INF_F32);
     let step_mask = i32x8::splat_t(token, STEP_MASK as i32);
     let inv_step = f32x8::splat_t(token, INV_STEP);
     let strict_unit = shaper.strict_unit_input;
@@ -1352,17 +1480,23 @@ fn eval_general_kernel<T: F32x8Convert, const CH: usize>(
         for (src_c, dst_c) in src_chunks.by_ref().zip(dst_chunks.by_ref()) {
             let (r_in, g_in, b_in) = load_rgb_x8::<T, CH>(token, src_c);
 
-            let (dr, hr) = dec[0].eval_x8(token, r_in, zero_v, minus_inf, step_mask, inv_step);
+            let (dr, hr) = dec[0].eval_x8(
+                token, r_in, zero_v, minus_inf, plus_inf, step_mask, inv_step,
+            );
             let mut all_ok = hr;
             if strict_unit {
                 all_ok = all_ok & r_in.simd_ge(zero_v) & r_in.simd_le(one_v);
             }
-            let (dg, hg) = dec[1].eval_x8(token, g_in, zero_v, minus_inf, step_mask, inv_step);
+            let (dg, hg) = dec[1].eval_x8(
+                token, g_in, zero_v, minus_inf, plus_inf, step_mask, inv_step,
+            );
             all_ok &= hg;
             if strict_unit {
                 all_ok = all_ok & g_in.simd_ge(zero_v) & g_in.simd_le(one_v);
             }
-            let (db, hb) = dec[2].eval_x8(token, b_in, zero_v, minus_inf, step_mask, inv_step);
+            let (db, hb) = dec[2].eval_x8(
+                token, b_in, zero_v, minus_inf, plus_inf, step_mask, inv_step,
+            );
             all_ok &= hb;
             if strict_unit {
                 all_ok = all_ok & b_in.simd_ge(zero_v) & b_in.simd_le(one_v);
@@ -1377,11 +1511,14 @@ fn eval_general_kernel<T: F32x8Convert, const CH: usize>(
                 mb += o2;
             }
 
-            let (er_v, her) = enc[0].eval_x8(token, mr, zero_v, minus_inf, step_mask, inv_step);
+            let (er_v, her) =
+                enc[0].eval_x8(token, mr, zero_v, minus_inf, plus_inf, step_mask, inv_step);
             all_ok &= her;
-            let (eg_v, heg) = enc[1].eval_x8(token, mg, zero_v, minus_inf, step_mask, inv_step);
+            let (eg_v, heg) =
+                enc[1].eval_x8(token, mg, zero_v, minus_inf, plus_inf, step_mask, inv_step);
             all_ok &= heg;
-            let (eb_v, heb) = enc[2].eval_x8(token, mb, zero_v, minus_inf, step_mask, inv_step);
+            let (eb_v, heb) =
+                enc[2].eval_x8(token, mb, zero_v, minus_inf, plus_inf, step_mask, inv_step);
             all_ok &= heb;
 
             if !all_ok.bitcast_to_i32().all_true() {
@@ -1551,6 +1688,16 @@ fn eval_general_dispatch<T: F32x8Convert, const CH: usize>(
             ) if !e.clamp_high => {
                 eval_lin_to_table_kernel::<_, CH>(
                     token, shaper, e, decode_raw, encode_raw, pipeline, input, output, ppl, lines,
+                    stride,
+                );
+                return;
+            }
+            (
+                ChannelCurves::Shared(CurveImpl::Table(d)),
+                ChannelCurves::Shared(CurveImpl::Identity),
+            ) if !d.clamp_high => {
+                eval_table_to_lin_kernel::<_, CH>(
+                    token, shaper, d, decode_raw, encode_raw, pipeline, input, output, ppl, lines,
                     stride,
                 );
                 return;

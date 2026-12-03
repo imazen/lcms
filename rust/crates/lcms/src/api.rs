@@ -2079,9 +2079,54 @@ impl fmt::Debug for Scratch {
     }
 }
 
+/// How floating-point tone curves are evaluated on eligible packed `RGB32F`
+/// and `RGBA32F` matrix-shaper plans.
+///
+/// The default is [`FloatCurveMode::Exact`]. Sampled modes build compact
+/// log-spaced (`f32::to_bits()`) lookup tables with 512 intervals per binary
+/// exponent (`<= ~3e-6` per-curve relative error, uniform down into deep
+/// shadows; `<= 4e-6` end-to-end on normalized `[0, 1]` SDR and non-negative
+/// HDR) and fall back to exact evaluation for unsupported pipelines, ICC
+/// specification modes, or values outside the table domain. Integer transforms
+/// are unaffected.
+///
+/// ```
+/// use lcms::api::*;
+/// let opts = PlanOptions::new()
+///     .intent(Intent::RelativeColorimetric)
+///     .float_curve_mode(FloatCurveMode::SampledHdr);
+/// let plan = Plan::with_options(
+///     &Profile::srgb(), &Profile::srgb(), Format::RGB_FLT, Format::RGB_FLT, &opts,
+/// )?;
+/// let mut out = [0.0f32; 3];
+/// plan.apply_pixels(&mut plan.scratch(), &[2.5f32, 0.5, -0.05], &mut out);
+/// assert!((out[0] - 2.5).abs() < 1e-4);
+/// # Ok::<(), lcms::api::At<lcms::api::Error>>(())
+/// ```
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+#[non_exhaustive]
+pub enum FloatCurveMode {
+    /// Exact per-pixel curve evaluation matching Little CMS 2.20. This is the
+    /// default.
+    #[default]
+    Exact,
+    /// Log-spaced SIMD lookup tables for normalized `[0.0, 1.0]` inputs
+    /// (~96 KiB per plan). Pixels with any channel outside `[0.0, 1.0]`
+    /// (negatives, HDR values `> 1.0`, `±Inf`, `NaN`) fall back to exact
+    /// evaluation bit-for-bit.
+    SampledSdr,
+    /// Log-spaced SIMD lookup tables extended for HDR and wide-gamut inputs
+    /// (~128–192 KiB per plan): covers `[2^-24, 256.0]` on decode,
+    /// `[2^-24, 16384.0]` on encode, and evaluates negative out-of-gamut
+    /// values branchlessly (`<= ~3e-6` per-curve relative error). Inputs
+    /// exceeding the table ceiling, `±Inf`, and `NaN` still fall back to exact
+    /// evaluation bit-for-bit.
+    SampledHdr,
+}
+
 /// How [`Plan::with_options`] links profiles: rendering intent, `cmsFLAGS_*`
-/// (black-point compensation is [`flags::BLACK_POINT_COMPENSATION`]), and
-/// the chromatic adaptation state. The default is
+/// (black-point compensation is [`flags::BLACK_POINT_COMPENSATION`]),
+/// [`FloatCurveMode`], and the chromatic adaptation state. The default is
 /// `cmsCreateTransform(.., INTENT_PERCEPTUAL, 0)`.
 ///
 /// ```
@@ -2101,7 +2146,7 @@ pub struct PlanOptions {
     intent: Intent,
     flags: u32,
     adaptation_state: Option<f64>,
-    approximate_float_curves: bool,
+    float_curve_mode: FloatCurveMode,
 }
 
 impl PlanOptions {
@@ -2111,7 +2156,7 @@ impl PlanOptions {
             intent: Intent::Perceptual,
             flags: 0,
             adaptation_state: None,
-            approximate_float_curves: false,
+            float_curve_mode: FloatCurveMode::Exact,
         }
     }
     /// Set the rendering intent.
@@ -2119,15 +2164,30 @@ impl PlanOptions {
         self.intent = intent;
         self
     }
-    /// Allow sampled tone curves on eligible packed RGB32F and RGBA32F
-    /// matrix-shaper plans. This speeds up normalized float input at the
-    /// cost of small numerical differences from the exact transform.
+    /// Select how tone curves are evaluated on eligible packed `RGB32F` and
+    /// `RGBA32F` matrix-shaper plans ([`FloatCurveMode`]).
+    ///
+    /// Use [`FloatCurveMode::SampledSdr`] for normalized `[0, 1]` imagery
+    /// (keeping out-of-range pixels bit-exact) or [`FloatCurveMode::SampledHdr`]
+    /// for HDR and wide-gamut workflows (`[-inf..256]` decode / `16384` encode
+    /// with `<= ~1e-5` relative error).
+    pub const fn float_curve_mode(mut self, mode: FloatCurveMode) -> PlanOptions {
+        self.float_curve_mode = mode;
+        self
+    }
+    /// Shorthand for [`Self::float_curve_mode`] with
+    /// [`FloatCurveMode::SampledSdr`] (`true`) or [`FloatCurveMode::Exact`]
+    /// (`false`).
     ///
     /// The default is exact evaluation. ICC specification modes,
     /// unsupported pipelines and pixels outside [0, 1] use their original
     /// evaluation paths. The option does not affect integer transforms.
     pub const fn approximate_float_curves(mut self, allow: bool) -> PlanOptions {
-        self.approximate_float_curves = allow;
+        self.float_curve_mode = if allow {
+            FloatCurveMode::SampledSdr
+        } else {
+            FloatCurveMode::Exact
+        };
         self
     }
     /// Replace the `cmsFLAGS_*` bits ([`flags`]).
@@ -2443,8 +2503,8 @@ impl Plan {
         plan.prepare_packed_mat_shaper8();
         #[cfg(target_arch = "x86_64")]
         plan.prepare_packed_rgb_clut();
-        if options.approximate_float_curves {
-            plan.prepare_float_matrix_shaper();
+        if options.float_curve_mode != FloatCurveMode::Exact {
+            plan.prepare_float_matrix_shaper(options.float_curve_mode);
         }
         Ok(Plan { inner: plan })
     }
