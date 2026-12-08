@@ -4,7 +4,10 @@
 mod profiles;
 use lcms::api::{Format, Intent, Plan, PlanOptions, Profile, flags};
 use lcms_cref as c;
-use moxcms::{ColorProfile, Layout, RenderingIntent, TransformOptions};
+use moxcms::{
+    BarycentricWeightScale, ColorProfile, InterpolationMethod, Layout, RenderingIntent,
+    TransformOptions,
+};
 use profiles::{adobe_rgb, display_p3, synthetic_cmyk_icc, synthetic_rgb_icc};
 use std::ffi::c_void;
 use std::path::Path;
@@ -62,6 +65,7 @@ fn tintbox_transform(
     route: Route,
     bpc: bool,
     copy_alpha: bool,
+    strategy: tintbox::opt::OptimizationStrategy,
 ) -> tintbox::transform::Transform {
     let src = tintbox::profile::Profile::open(src_icc).expect("tintbox src profile");
     let dst = tintbox::profile::Profile::open(dst_icc).expect("tintbox dst profile");
@@ -81,7 +85,7 @@ fn tintbox_transform(
         flags,
         route.src_format.code(),
         route.dst_format.code(),
-        tintbox::opt::OptimizationStrategy::Lcms2Compat,
+        strategy,
     )
     .expect("tintbox transform")
 }
@@ -171,6 +175,10 @@ impl Route {
 
 trait Sample: bytemuck::Pod + Default + Into<f64> + Send + Sync + 'static {
     fn generate(i: usize) -> Self;
+    fn norm_scale() -> f64;
+    fn is_float() -> bool {
+        false
+    }
 
     fn cmyk_percent(self) -> Self {
         self
@@ -188,6 +196,9 @@ impl Sample for u8 {
     fn generate(i: usize) -> Self {
         ((i * 37 + i / 7 * 13) % 251) as u8
     }
+    fn norm_scale() -> f64 {
+        255.0
+    }
     fn mox(
         src: &ColorProfile,
         dst: &ColorProfile,
@@ -203,6 +214,9 @@ impl Sample for u16 {
     fn generate(i: usize) -> Self {
         (i * 9973 + 12345) as u16
     }
+    fn norm_scale() -> f64 {
+        65535.0
+    }
     fn mox(
         src: &ColorProfile,
         dst: &ColorProfile,
@@ -217,6 +231,12 @@ impl Sample for u16 {
 impl Sample for f32 {
     fn generate(i: usize) -> Self {
         ((i * 37 + 17) % 1009) as f32 / 1008.0
+    }
+    fn norm_scale() -> f64 {
+        1.0
+    }
+    fn is_float() -> bool {
+        true
     }
     fn cmyk_percent(self) -> Self {
         self * 100.0
@@ -234,6 +254,127 @@ impl Sample for f32 {
 
 fn bench<T: Sample>(suite: &mut Suite, route: Route, src_icc: &[u8], dst_icc: &[u8]) {
     bench_with_samples(suite, route, src_icc, dst_icc, T::generate);
+}
+
+fn f64_reference_row<T: Sample>(
+    route: Route,
+    src_icc: &[u8],
+    dst_icc: &[u8],
+    raw_row: &[T],
+    width: usize,
+) -> Vec<f64> {
+    let cmyk = route.src_ch > route.dst_ch;
+    let scale = T::norm_scale();
+    let mut ref_in = Vec::with_capacity(width * if cmyk { 4 } else { 3 });
+    for px in raw_row.chunks_exact(route.src_ch) {
+        if cmyk {
+            for &ch in &px[..4] {
+                ref_in.push(ch.into() / scale * 100.0);
+            }
+        } else {
+            for &ch in &px[..3] {
+                ref_in.push(ch.into() / scale);
+            }
+        }
+    }
+    let in_fmt = if cmyk {
+        Format::CMYK_DBL
+    } else {
+        Format::RGB_DBL
+    };
+    let c_ref = CTransform::new(
+        src_icc,
+        dst_icc,
+        in_fmt,
+        Format::RGB_DBL,
+        flags::NO_OPTIMIZE,
+    );
+    let mut ref_out = vec![0.0_f64; width * 3];
+    c_ref.apply(&ref_in, &mut ref_out, width);
+    ref_out
+}
+
+fn compare_vs_f64_ref<T: Sample>(route: Route, engine: &str, ref_rgb: &[f64], actual: &[T]) {
+    let width = ref_rgb.len() / 3;
+    let n = (width * 3) as f64;
+    if T::is_float() {
+        let quantize = |x: f64, max: f64| (x.clamp(0.0, 1.0) * max).round() as u16;
+        let mut max_abs = 0.0_f64;
+        let mut sum_sq = 0.0_f64;
+        let mut max_ig = 0.0_f64;
+        let mut sum_sq_ig = 0.0_f64;
+        let mut n_ig = 0_usize;
+        let mut q8 = 0_usize;
+        let mut q16 = 0_usize;
+        for (r_px, a_px) in ref_rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(actual.chunks_exact(route.dst_ch))
+        {
+            for c in 0..3 {
+                let r = r_px[c];
+                let a = a_px[c].into();
+                let d = (a - r).abs();
+                max_abs = max_abs.max(d);
+                sum_sq += d * d;
+                if (0.0..=1.0).contains(&r) {
+                    max_ig = max_ig.max(d);
+                    sum_sq_ig += d * d;
+                    n_ig += 1;
+                }
+                q8 += usize::from(quantize(r, 255.0) != quantize(a, 255.0));
+                q16 += usize::from(quantize(r, 65535.0) != quantize(a, 65535.0));
+            }
+        }
+        let rmse = (sum_sq / n).sqrt();
+        let rmse_ig = if n_ig > 0 {
+            (sum_sq_ig / n_ig as f64).sqrt()
+        } else {
+            0.0
+        };
+        eprintln!(
+            "{} [vs f64] {engine}: max {max_abs:.3e} (rmse {rmse:.3e}), in-gamut max {max_ig:.3e} (rmse {rmse_ig:.3e}), u8 {q8}, u16 {q16}",
+            route.label
+        );
+    } else {
+        let scale = T::norm_scale();
+        let mut max_code = 0.0_f64;
+        let mut max_cont = 0.0_f64;
+        let mut sum_sq = 0.0_f64;
+        let mut off1 = 0_usize;
+        let mut off2 = 0_usize;
+        for (r_px, a_px) in ref_rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(actual.chunks_exact(route.dst_ch))
+        {
+            for c in 0..3 {
+                let ref_code = r_px[c].clamp(0.0, 1.0) * scale;
+                let ref_int = ref_code.round();
+                let act = a_px[c].into();
+                let dc = (act - ref_int).abs();
+                let df = (act - ref_code).abs();
+                max_code = max_code.max(dc);
+                max_cont = max_cont.max(df);
+                sum_sq += df * df;
+                if dc >= 1.0 {
+                    off1 += 1;
+                }
+                if dc >= 2.0 {
+                    off2 += 1;
+                }
+            }
+        }
+        let rmse = (sum_sq / n).sqrt();
+        eprintln!(
+            "{} [vs f64] {engine}: max {max_code:.0} LSB (cont {max_cont:.2}), rmse {rmse:.3} LSB, >=1 LSB {:.1}%, >=2 LSB {:.2}%",
+            route.label,
+            off1 as f64 * 100.0 / n,
+            off2 as f64 * 100.0 / n,
+        );
+    }
 }
 
 fn compare_outputs<T: Sample>(route: Route, engine: &str, exact: &[T], actual: &[T]) {
@@ -310,17 +451,18 @@ fn bench_with_samples<T: Sample>(
         ..Default::default()
     };
     let mox = T::mox(&m_src, &m_dst, route, mox_options);
-    let mox_extended = route.float_matrix.then(|| {
-        T::mox(
-            &m_src,
-            &m_dst,
-            route,
-            TransformOptions {
-                allow_extended_range_rgb_xyz: true,
-                ..mox_options
-            },
-        )
-    });
+    let mox_high_prec = T::mox(
+        &m_src,
+        &m_dst,
+        route,
+        TransformOptions {
+            prefer_fixed_point: false,
+            interpolation_method: InterpolationMethod::Tetrahedral,
+            barycentric_weight_scale: BarycentricWeightScale::High,
+            allow_extended_range_rgb_xyz: true,
+            ..mox_options
+        },
+    );
     let options = PlanOptions::new()
         .intent(Intent::RelativeColorimetric)
         .flags(alpha);
@@ -335,25 +477,52 @@ fn bench_with_samples<T: Sample>(
         .unwrap()
     });
     let qcms_xfm = QcmsTransform::new(src_icc, dst_icc, route);
-    let tintbox_xfm = tintbox_transform(src_icc, dst_icc, route, false, route.dst_ch == 4);
+    let tintbox_xfm = tintbox_transform(
+        src_icc,
+        dst_icc,
+        route,
+        false,
+        route.dst_ch == 4,
+        tintbox::opt::OptimizationStrategy::Lcms2Compat,
+    );
     if std::env::var_os("LCMS_BENCH_COMPARE_OUTPUTS").is_some() {
+        let ref_rgb = f64_reference_row(route, src_icc, dst_icc, &input[..in_row], width);
         let mut oracle = vec![T::default(); out_row];
         let mut actual = oracle.clone();
         let c = CTransform::new(src_icc, dst_icc, route.src_format, route.dst_format, alpha);
         c.apply(&lcms_input[..in_row], &mut oracle, width);
+        compare_vs_f64_ref(route, "C Little CMS 2.20 (default)", &ref_rgb, &oracle);
         let exact =
             Plan::with_options(&src, &dst, route.src_format, route.dst_format, &options).unwrap();
         exact.apply_pixels(&mut exact.scratch(), &lcms_input[..in_row], &mut actual);
         compare_outputs(route, "Rust lcms exact vs C", &oracle, &actual);
+        compare_vs_f64_ref(route, "Rust lcms (default)", &ref_rgb, &actual);
+        if !T::is_float() {
+            let noopt = Plan::with_options(
+                &src,
+                &dst,
+                route.src_format,
+                route.dst_format,
+                &PlanOptions::new()
+                    .intent(Intent::RelativeColorimetric)
+                    .flags(flags::NO_OPTIMIZE | alpha),
+            )
+            .unwrap();
+            noopt.apply_pixels(&mut noopt.scratch(), &lcms_input[..in_row], &mut actual);
+            compare_vs_f64_ref(route, "Rust lcms (NO_OPTIMIZE)", &ref_rgb, &actual);
+        }
         mox.transform(&input[..in_row], &mut actual).unwrap();
         compare_outputs(route, "moxcms default vs C", &oracle, &actual);
-        if let Some(mox) = &mox_extended {
-            mox.transform(&input[..in_row], &mut actual).unwrap();
-            compare_outputs(route, "moxcms extended-range vs C", &oracle, &actual);
-        }
+        compare_vs_f64_ref(route, "moxcms 0.9.2 (default)", &ref_rgb, &actual);
+        mox_high_prec
+            .transform(&input[..in_row], &mut actual)
+            .unwrap();
+        compare_outputs(route, "moxcms high-prec vs C", &oracle, &actual);
+        compare_vs_f64_ref(route, "moxcms 0.9.2 (high-prec)", &ref_rgb, &actual);
         if let Some(plan) = &sampled {
             plan.apply_pixels(&mut plan.scratch(), &lcms_input[..in_row], &mut actual);
             compare_outputs(route, "Rust lcms sampled curves vs C", &oracle, &actual);
+            compare_vs_f64_ref(route, "Rust lcms (SampledSdr)", &ref_rgb, &actual);
         }
         if let Some(q) = &qcms_xfm {
             q.apply(
@@ -361,13 +530,31 @@ fn bench_with_samples<T: Sample>(
                 bytemuck::cast_slice_mut(&mut actual),
             );
             compare_outputs(route, "qcms 0.3.0 vs C", &oracle, &actual);
+            compare_vs_f64_ref(route, "qcms 0.3.0", &ref_rgb, &actual);
         }
         tintbox_xfm.do_transform(
             bytemuck::cast_slice(&lcms_input[..in_row]),
             bytemuck::cast_slice_mut(&mut actual),
             width,
         );
-        compare_outputs(route, "tintbox 0.5.0 vs C", &oracle, &actual);
+        compare_outputs(route, "tintbox 0.5.0 (Lcms2Compat) vs C", &oracle, &actual);
+        compare_vs_f64_ref(route, "tintbox 0.5.0 (Lcms2Compat)", &ref_rgb, &actual);
+        if !T::is_float() {
+            let tb_acc = tintbox_transform(
+                src_icc,
+                dst_icc,
+                route,
+                false,
+                route.dst_ch == 4,
+                tintbox::opt::OptimizationStrategy::AccurateFast,
+            );
+            tb_acc.do_transform(
+                bytemuck::cast_slice(&lcms_input[..in_row]),
+                bytemuck::cast_slice_mut(&mut actual),
+                width,
+            );
+            compare_vs_f64_ref(route, "tintbox 0.5.0 (AccurateFast)", &ref_rgb, &actual);
+        }
     }
     suite.compare(route.label, |g| {
         g.throughput(Throughput::Elements(pixels as u64));
@@ -429,6 +616,33 @@ fn bench_with_samples<T: Sample>(
                 });
             });
         }
+        if !T::is_float() {
+            let noopt_options = PlanOptions::new()
+                .intent(Intent::RelativeColorimetric)
+                .flags(flags::NO_OPTIMIZE | flags::NO_CACHE | alpha);
+            let plan = Plan::with_options(
+                &src,
+                &dst,
+                route.src_format,
+                route.dst_format,
+                &noopt_options,
+            )
+            .unwrap();
+            let mut scratch = plan.scratch();
+            let rust_input = Arc::clone(&lcms_input);
+            let mut output = vec![T::default(); out_row * rows];
+            g.bench("Rust lcms (no-optimize)", move |b| {
+                b.iter(|| {
+                    for (src, dst) in rust_input
+                        .chunks_exact(in_row)
+                        .zip(output.chunks_exact_mut(out_row))
+                    {
+                        plan.apply_pixels(&mut scratch, src, dst);
+                    }
+                    black_box(&output);
+                });
+            });
+        }
         if let Some(plan) = sampled {
             let mut scratch = plan.scratch();
             let rust_input = Arc::clone(&lcms_input);
@@ -446,24 +660,22 @@ fn bench_with_samples<T: Sample>(
             });
         }
         for (name, transform) in [
-            ("moxcms 0.9.2", Some(mox)),
-            ("moxcms 0.9.2 (extended range)", mox_extended),
+            ("moxcms 0.9.2 (default)", mox),
+            ("moxcms 0.9.2 (high-prec)", mox_high_prec),
         ] {
-            if let Some(transform) = transform {
-                let input = input.clone();
-                let mut output = vec![T::default(); out_row * rows];
-                g.bench(name, move |b| {
-                    b.iter(|| {
-                        for (src, dst) in input
-                            .chunks_exact(in_row)
-                            .zip(output.chunks_exact_mut(out_row))
-                        {
-                            transform.transform(src, dst).unwrap();
-                        }
-                        black_box(&output);
-                    });
+            let input = input.clone();
+            let mut output = vec![T::default(); out_row * rows];
+            g.bench(name, move |b| {
+                b.iter(|| {
+                    for (src, dst) in input
+                        .chunks_exact(in_row)
+                        .zip(output.chunks_exact_mut(out_row))
+                    {
+                        transform.transform(src, dst).unwrap();
+                    }
+                    black_box(&output);
                 });
-            }
+            });
         }
         if let Some(q) = qcms_xfm {
             let input = input.clone();
@@ -490,6 +702,33 @@ fn bench_with_samples<T: Sample>(
                         .zip(output.chunks_exact_mut(out_row))
                     {
                         tintbox_xfm.do_transform(
+                            bytemuck::cast_slice(src),
+                            bytemuck::cast_slice_mut(dst),
+                            width,
+                        );
+                    }
+                    black_box(&output);
+                });
+            });
+        }
+        if !T::is_float() {
+            let tb_acc = tintbox_transform(
+                src_icc,
+                dst_icc,
+                route,
+                false,
+                route.dst_ch == 4,
+                tintbox::opt::OptimizationStrategy::AccurateFast,
+            );
+            let tb_input = Arc::clone(&lcms_input);
+            let mut output = vec![T::default(); out_row * rows];
+            g.bench("tintbox 0.5.0 (accurate-fast)", move |b| {
+                b.iter(|| {
+                    for (src, dst) in tb_input
+                        .chunks_exact(in_row)
+                        .zip(output.chunks_exact_mut(out_row))
+                    {
+                        tb_acc.do_transform(
                             bytemuck::cast_slice(src),
                             bytemuck::cast_slice_mut(dst),
                             width,

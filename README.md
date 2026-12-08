@@ -63,44 +63,49 @@ covers embedded profiles, ICC behavior modes, tags, strided and parallel
 transforms, cancellation, Cargo math features (`math-zen`, `precise-portable`,
 `math-libm`, `math-rust`), and the `lcms2` migration layer.
 
-## Benchmarks
+## Benchmarks (speed & accuracy vs exact `f64`)
 
-Single-threaded throughput on AMD Ryzen 9 7950X (`rustc 1.99.1`, `gcc 11.4.0`,
-default release builds without `-C target-cpu`, interleaved via `zenbench`).
-RGB routes process a 4K (`3840 × 2160`, `8.29M` px) frame; CMYK routes process
-a `4096`-pixel row (median latency; lower is faster):
+Single-threaded on AMD Ryzen 9 7950X (`rustc 1.99.1`, `gcc 11.4.0`, default
+release builds without `-C target-cpu`, interleaved via `zenbench`). RGB routes
+process a 4K (`3840 × 2160`, `8.29M` px) frame; CMYK routes process a `4096`-px
+row. Each cell shows **median time** and **max error vs an unoptimized `f64`
+reference** (`C Little CMS 2.20 NO_OPTIMIZE RGB_DBL/CMYK_DBL`):
 
-| Route | `lcms 0.1.1` | C Little CMS 2.20 | `moxcms 0.9.2` | `qcms 0.3.0` | `tintbox 0.5.0` |
+| Route | `lcms 0.1.1` | C Little CMS 2.20 | `moxcms 0.9.2` (default / high-prec) | `qcms 0.3.0` | `tintbox 0.5.0` (`Lcms2Compat`) |
 |---|---:|---:|---:|---:|---:|
-| Display P3 → sRGB `RGB8` | **11.1 ms** | 54.1 ms | 9.0 ms | 9.3 ms | 64.9 ms |
-| Display P3 → sRGB `RGBA8` | **19.8 ms** | 88.2 ms | 9.7 ms | 10.4 ms | 126.8 ms |
-| Display P3 → sRGB `RGB16` | **40.0 ms** ¹ | 109.3 ms | 31.7 ms | — | 202.1 ms |
-| Display P3 → sRGB `RGBF32` (exact) | **243.5 ms** | 1,111.0 ms | 352.9 ms ² | — | 1,113.1 ms |
-| Display P3 → sRGB `RGBF32` (sampled) | **29.1 ms** ³ | — | 28.3 ms ² | — | — |
-| 17³ RGB CLUT → sRGB `RGB8` (noise) | **33.9 ms** / **25.8 ms** ¹ | 159.2 ms | 27.8 ms | 225.8 ms | 180.9 ms |
-| 17³ RGB CLUT → sRGB `RGB16` | **40.5 ms** / **36.5 ms** ¹ | 111.6 ms | 25.5 ms | — | 200.0 ms |
-| 17³ RGB CLUT → sRGB `RGBF32` | **484.5 ms** | 1,476.2 ms | 49.8 ms | — | 1,368.2 ms |
-| 9⁴ CMYK → sRGB `RGB8` (4096 px) | **16.3 µs** / **14.2 µs** ¹ | 104.8 µs | 19.8 µs | 103.1 µs | 258.5 µs |
-| 9⁴ CMYK → sRGB `RGB16` (4096 px) | **20.9 µs** | 100.9 µs | 18.7 µs | — | 261.6 µs |
-| 9⁴ CMYK → sRGB `RGBF32` (4096 px) | **271.4 µs** | 815.1 µs | 34.5 µs | — | 837.4 µs |
+| Display P3 → sRGB `RGB8` (4K) | **11.6 ms** · `≤1` LSB | 57.3 ms · `≤1` LSB | 10.0 ms (`≤1`) / 26.7 ms (`≤1`) | 9.5 ms · `≤1` LSB | 68.9 ms · `≤1` LSB |
+| Display P3 → sRGB `RGBA8` (4K) | **20.1 ms** · `≤1` LSB | 89.6 ms · `≤1` LSB | 9.7 ms (`≤1`) / 26.0 ms (`≤1`) | 10.8 ms · `≤1` LSB | 127.6 ms · `≤1` LSB |
+| Display P3 → sRGB `RGB16` noise | **41.2 ms** ¹ · `3,220` LSB ² | 131.4 ms · `3,220` LSB | **33.3 ms** (`7` LSB) / **32.5 ms** (`7` LSB) | — | 251.9 ms · `3,220` LSB |
+| Display P3 → sRGB `RGBF32` noise (exact) | **257.4 ms** · `0.00` | 1,174 ms · `0.00` | 390.3 ms · `2.5e-4` (high-prec) | — | 1,213 ms · `0.00` |
+| Display P3 → sRGB `RGBF32` noise (sampled) | **30.5 ms** ³ · `1.2e-6` | — | 25.7 ms · `2.81` (clips `[0,1]`) | — | — |
+| 17³ RGB CLUT → sRGB `RGB8` noise | **26.9 ms** ¹ · `≤1` LSB | 158.8 ms · `≤1` LSB | 25.7 ms (`2`) / 95.7 ms (`2`) | 222.3 ms · `18` LSB | 178.9 ms · `≤1` LSB |
+| 17³ RGB CLUT → sRGB `RGB16` noise | **40.5 ms** ¹ · `167` LSB | 132.2 ms · `167` LSB | 29.1 ms (`523`) / 117.1 ms (`539`) | — | 248.6 ms · `167` LSB |
+| 17³ RGB CLUT → sRGB `RGBF32` | **504.3 ms** · `0.00` | 1,553 ms · `0.00` | 51.0 ms (`3.4e-3`) / 60.0 ms (`2.1e-3`) | — | 1,451 ms · `0.00` |
+| 9⁴ CMYK → sRGB `RGB8` (4096 px) | **17.0 µs** ¹ · `3` LSB | 108.7 µs · `3` LSB | 21.5 µs (`4`) / 23.9 µs (`1`) | 110.3 µs · `5` LSB | 288.9 µs · `3` LSB |
+| 9⁴ CMYK → sRGB `RGB16` (4096 px) | **21.3 µs** ¹ · `626` LSB | 99.5 µs · `626` LSB | 20.6 µs (`933`) / 32.7 µs (`293`) | — | 280.8 µs · `626` LSB |
+| 9⁴ CMYK → sRGB `RGBF32` (4096 px) | **281.2 µs** · `0.00` | 839.3 µs · `0.00` | 36.4 µs (`2.19`) / 40.7 µs (`7.6e-3`) | — | 906.8 µs · `0.00` |
 
-- **Bit-exactness:** `lcms` (default) and `tintbox` (`Lcms2Compat`) match stock C
-  Little CMS 2.20 bit-for-bit (`0` differing samples on every route). `moxcms`
-  and `qcms` are independent engines with their own rounding/clamping contracts
-  (e.g., `moxcms` default clips out-of-gamut float values to `[0, 1]`).
+- **Bit-exactness & modes:** `lcms` (default) and `tintbox` (`Lcms2Compat`) are
+  bit-identical (`0` differing samples) to stock C Little CMS 2.20 on every
+  route. `moxcms` `high-prec` enables `prefer_fixed_point: false`,
+  `InterpolationMethod::Tetrahedral`, `BarycentricWeightScale::High`, and
+  `allow_extended_range_rgb_xyz: true`.
 - **Comparators:** C Little CMS 2.20 is stock `-O2` (the same C library wrapped
   by the `lcms2` crate), without Little CMS's GPL3/commercial Fast Float or
   Multithreaded plug-ins. `lcms`, `moxcms`, and `qcms` (8-bit only) use runtime
-  SIMD dispatch; `tintbox` (`simd` feature) uses compile-time `wide` SIMD
-  (SSE2 on default x86-64 builds unless compiled with `-C target-cpu=x86-64-v3`).
-- ¹ Second figure is with `flags::NO_CACHE` (both `lcms` and C Little CMS enable
-  the 1-pixel cache by default). ² `moxcms` extended-range (`352.9 ms`) preserves
-  out-of-gamut floats; default (`28.3 ms`) clips to `[0, 1]`. ³ Opt-in
-  `FloatCurveMode::SampledSdr` (`max abs delta ≤ 1.2e-6`, preserves out-of-gamut
-  values; `SampledHdr` covers PQ/HLG/extended HDR).
+  SIMD dispatch; `tintbox` (`simd` feature) uses compile-time `wide` SIMD (SSE2
+  on default x86-64 builds unless compiled with `-C target-cpu=x86-64-v3`).
+- ¹ `flags::NO_CACHE` (default cached `lcms` is within ~1–6 ms on RGB and 0.4–0.8 µs on CMYK).
+- ² Little CMS's default optimizer resamples 16-bit matrix-shapers into a 33³
+  CLUT, causing shadow-toe sag (`3,220` LSB max vs `f64`); `moxcms` evaluates
+  16-bit matrix-shapers directly (`7` LSB max), and `lcms` `flags::NO_OPTIMIZE`
+  (`799 ms`) or `tintbox` `AccurateFast` (`1,174 ms`) achieve `0` LSB error.
+- ³ Opt-in `FloatCurveMode::SampledSdr` (`max abs 1.19e-6`, `RMSE 1.91e-7`,
+  preserves out-of-gamut floats; `SampledHdr` covers PQ/HLG/extended HDR).
 
-Full methodology, accuracy deltas, ARM64 (Apple M6) float/HDR measurements, and
-raw CSVs are in [Transform throughput](https://github.com/imazen/lcms/blob/main/rust/docs/TRANSFORM-THROUGHPUT.md)
+Full RMSE, in-gamut vs out-of-gamut deltas, `NO_OPTIMIZE` / `AccurateFast`
+timings, ARM64 (Apple M6) float/HDR measurements, and raw CSVs are in
+[Transform throughput](https://github.com/imazen/lcms/blob/main/rust/docs/TRANSFORM-THROUGHPUT.md)
 (`just bench-cms`).
 
 ## C and C++ users
