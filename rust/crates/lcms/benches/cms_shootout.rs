@@ -26,6 +26,66 @@ struct CTransform(*mut c_void);
 // Zenbench takes a Send closure. Each transform is owned by one benchmark arm.
 unsafe impl Send for CTransform {}
 
+struct QcmsTransform(qcms::Transform);
+// Each transform is owned by a single benchmark arm.
+unsafe impl Send for QcmsTransform {}
+
+impl QcmsTransform {
+    fn new(src_icc: &[u8], dst_icc: &[u8], route: Route) -> Option<Self> {
+        let (in_ty, out_ty) = match (route.src_format, route.dst_format) {
+            (Format::RGB_8, Format::RGB_8) => (qcms::DataType::RGB8, qcms::DataType::RGB8),
+            (Format::RGBA_8, Format::RGBA_8) => (qcms::DataType::RGBA8, qcms::DataType::RGBA8),
+            (Format::CMYK_8, Format::RGB_8) => (qcms::DataType::CMYK, qcms::DataType::RGB8),
+            _ => return None,
+        };
+        let src = qcms::Profile::new_from_slice(src_icc, false)?;
+        let mut dst = qcms::Profile::new_from_slice(dst_icc, false)?;
+        dst.precache_output_transform();
+        let xfm = qcms::Transform::new_to(
+            &src,
+            &dst,
+            in_ty,
+            out_ty,
+            qcms::Intent::RelativeColorimetric,
+        )?;
+        Some(Self(xfm))
+    }
+
+    fn apply(&self, src: &[u8], dst: &mut [u8]) {
+        self.0.convert(src, dst);
+    }
+}
+
+fn tintbox_transform(
+    src_icc: &[u8],
+    dst_icc: &[u8],
+    route: Route,
+    bpc: bool,
+    copy_alpha: bool,
+) -> tintbox::transform::Transform {
+    let src = tintbox::profile::Profile::open(src_icc).expect("tintbox src profile");
+    let dst = tintbox::profile::Profile::open(dst_icc).expect("tintbox dst profile");
+    let flags = if copy_alpha {
+        tintbox::transform::Flags::COPY_ALPHA
+    } else {
+        tintbox::transform::Flags::empty()
+    };
+    tintbox::transform::Transform::new_with_formats_strategy(
+        &[&src, &dst],
+        &[
+            tintbox::profile::RenderingIntent::RelativeColorimetric,
+            tintbox::profile::RenderingIntent::RelativeColorimetric,
+        ],
+        &[bpc, bpc],
+        &[1.0, 1.0],
+        flags,
+        route.src_format.code(),
+        route.dst_format.code(),
+        tintbox::opt::OptimizationStrategy::Lcms2Compat,
+    )
+    .expect("tintbox transform")
+}
+
 impl CTransform {
     fn new(src: &[u8], dst: &[u8], src_format: Format, dst_format: Format, flags: u32) -> Self {
         unsafe {
@@ -274,6 +334,8 @@ fn bench_with_samples<T: Sample>(
         )
         .unwrap()
     });
+    let qcms_xfm = QcmsTransform::new(src_icc, dst_icc, route);
+    let tintbox_xfm = tintbox_transform(src_icc, dst_icc, route, false, route.dst_ch == 4);
     if std::env::var_os("LCMS_BENCH_COMPARE_OUTPUTS").is_some() {
         let mut oracle = vec![T::default(); out_row];
         let mut actual = oracle.clone();
@@ -293,6 +355,19 @@ fn bench_with_samples<T: Sample>(
             plan.apply_pixels(&mut plan.scratch(), &lcms_input[..in_row], &mut actual);
             compare_outputs(route, "Rust lcms sampled curves vs C", &oracle, &actual);
         }
+        if let Some(q) = &qcms_xfm {
+            q.apply(
+                bytemuck::cast_slice(&input[..in_row]),
+                bytemuck::cast_slice_mut(&mut actual),
+            );
+            compare_outputs(route, "qcms 0.3.0 vs C", &oracle, &actual);
+        }
+        tintbox_xfm.do_transform(
+            bytemuck::cast_slice(&lcms_input[..in_row]),
+            bytemuck::cast_slice_mut(&mut actual),
+            width,
+        );
+        compare_outputs(route, "tintbox 0.5.0 vs C", &oracle, &actual);
     }
     suite.compare(route.label, |g| {
         g.throughput(Throughput::Elements(pixels as u64));
@@ -356,10 +431,11 @@ fn bench_with_samples<T: Sample>(
         }
         if let Some(plan) = sampled {
             let mut scratch = plan.scratch();
+            let rust_input = Arc::clone(&lcms_input);
             let mut output = vec![T::default(); out_row * rows];
             g.bench("Rust lcms (sampled float curves)", move |b| {
                 b.iter(|| {
-                    for (src, dst) in lcms_input
+                    for (src, dst) in rust_input
                         .chunks_exact(in_row)
                         .zip(output.chunks_exact_mut(out_row))
                     {
@@ -388,6 +464,40 @@ fn bench_with_samples<T: Sample>(
                     });
                 });
             }
+        }
+        if let Some(q) = qcms_xfm {
+            let input = input.clone();
+            let mut output = vec![T::default(); out_row * rows];
+            g.bench("qcms 0.3.0", move |b| {
+                b.iter(|| {
+                    for (src, dst) in input
+                        .chunks_exact(in_row)
+                        .zip(output.chunks_exact_mut(out_row))
+                    {
+                        q.apply(bytemuck::cast_slice(src), bytemuck::cast_slice_mut(dst));
+                    }
+                    black_box(&output);
+                });
+            });
+        }
+        {
+            let tb_input = Arc::clone(&lcms_input);
+            let mut output = vec![T::default(); out_row * rows];
+            g.bench("tintbox 0.5.0 (lcms2-compat)", move |b| {
+                b.iter(|| {
+                    for (src, dst) in tb_input
+                        .chunks_exact(in_row)
+                        .zip(output.chunks_exact_mut(out_row))
+                    {
+                        tintbox_xfm.do_transform(
+                            bytemuck::cast_slice(src),
+                            bytemuck::cast_slice_mut(dst),
+                            width,
+                        );
+                    }
+                    black_box(&output);
+                });
+            });
         }
     });
 }

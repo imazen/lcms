@@ -12,7 +12,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://www.imazen.io/badges/lcms-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="https://www.imazen.io/badges/lcms-light.svg">
-    <img alt="Imazen-Supported Tier 1 | 100% Safe Rust · no_std | API Semver Evolving | Linux/Mac/Win · x86/ARM/WASM | MIT OR Apache-2.0" src="https://www.imazen.io/badges/lcms.svg">
+    <img alt="Imazen-Supported Tier 1 | 100% Safe Rust | API Semver Evolving | Linux/Mac/Win · x86/ARM/WASM | MIT OR Apache-2.0" src="https://www.imazen.io/badges/lcms.svg">
   </picture>
 </a>
 
@@ -31,7 +31,9 @@ output bit for bit by default, with opt-in ICC.1 specification modes.
 - **Cancellation** for plan building, and cancellation and progress for
   transforms, through [how-far](https://docs.rs/how-far); error traces
   through [whereat](https://docs.rs/whereat).
-- **`#![forbid(unsafe_code)]`.** SIMD comes from runtime CPU dispatch.
+- **`#![forbid(unsafe_code)]`.** Runtime CPU SIMD dispatch (`x86_64` AVX2/FMA3,
+  `aarch64` NEON, `wasm32` SIMD; `428 KB` / `165 KB` gz minimal Wasm transform),
+  plus opt-in SIMD log-spaced float curves (`FloatCurveMode::SampledSdr` / `SampledHdr`).
 - **Migration.** The `lcms2-api` feature follows most of the API of the
   [`lcms2`](https://crates.io/crates/lcms2) crate.
 
@@ -58,7 +60,48 @@ fn main() -> lcms::api::Result<()> {
 
 The [API guide](https://github.com/imazen/lcms/blob/main/rust/README.md)
 covers embedded profiles, ICC behavior modes, tags, strided and parallel
-transforms, cancellation, and the `lcms2` migration layer.
+transforms, cancellation, Cargo math features (`math-zen`, `precise-portable`,
+`math-libm`, `math-rust`), and the `lcms2` migration layer.
+
+## Benchmarks
+
+Single-threaded throughput on AMD Ryzen 9 7950X (`rustc 1.99.1`, `gcc 11.4.0`,
+default release builds without `-C target-cpu`, interleaved via `zenbench`).
+RGB routes process a 4K (`3840 × 2160`, `8.29M` px) frame; CMYK routes process
+a `4096`-pixel row (median latency; lower is faster):
+
+| Route | `lcms 0.1.1` | C Little CMS 2.20 | `moxcms 0.9.2` | `qcms 0.3.0` | `tintbox 0.5.0` |
+|---|---:|---:|---:|---:|---:|
+| Display P3 → sRGB `RGB8` | **11.1 ms** | 54.1 ms | 9.0 ms | 9.3 ms | 64.9 ms |
+| Display P3 → sRGB `RGBA8` | **19.8 ms** | 88.2 ms | 9.7 ms | 10.4 ms | 126.8 ms |
+| Display P3 → sRGB `RGB16` | **40.0 ms** ¹ | 109.3 ms | 31.7 ms | — | 202.1 ms |
+| Display P3 → sRGB `RGBF32` (exact) | **243.5 ms** | 1,111.0 ms | 352.9 ms ² | — | 1,113.1 ms |
+| Display P3 → sRGB `RGBF32` (sampled) | **29.1 ms** ³ | — | 28.3 ms ² | — | — |
+| 17³ RGB CLUT → sRGB `RGB8` (noise) | **33.9 ms** / **25.8 ms** ¹ | 159.2 ms | 27.8 ms | 225.8 ms | 180.9 ms |
+| 17³ RGB CLUT → sRGB `RGB16` | **40.5 ms** / **36.5 ms** ¹ | 111.6 ms | 25.5 ms | — | 200.0 ms |
+| 17³ RGB CLUT → sRGB `RGBF32` | **484.5 ms** | 1,476.2 ms | 49.8 ms | — | 1,368.2 ms |
+| 9⁴ CMYK → sRGB `RGB8` (4096 px) | **16.3 µs** / **14.2 µs** ¹ | 104.8 µs | 19.8 µs | 103.1 µs | 258.5 µs |
+| 9⁴ CMYK → sRGB `RGB16` (4096 px) | **20.9 µs** | 100.9 µs | 18.7 µs | — | 261.6 µs |
+| 9⁴ CMYK → sRGB `RGBF32` (4096 px) | **271.4 µs** | 815.1 µs | 34.5 µs | — | 837.4 µs |
+
+- **Bit-exactness:** `lcms` (default) and `tintbox` (`Lcms2Compat`) match stock C
+  Little CMS 2.20 bit-for-bit (`0` differing samples on every route). `moxcms`
+  and `qcms` are independent engines with their own rounding/clamping contracts
+  (e.g., `moxcms` default clips out-of-gamut float values to `[0, 1]`).
+- **Comparators:** C Little CMS 2.20 is stock `-O2` (the same C library wrapped
+  by the `lcms2` crate), without Little CMS's GPL3/commercial Fast Float or
+  Multithreaded plug-ins. `lcms`, `moxcms`, and `qcms` (8-bit only) use runtime
+  SIMD dispatch; `tintbox` (`simd` feature) uses compile-time `wide` SIMD
+  (SSE2 on default x86-64 builds unless compiled with `-C target-cpu=x86-64-v3`).
+- ¹ Second figure is with `flags::NO_CACHE` (both `lcms` and C Little CMS enable
+  the 1-pixel cache by default). ² `moxcms` extended-range (`352.9 ms`) preserves
+  out-of-gamut floats; default (`28.3 ms`) clips to `[0, 1]`. ³ Opt-in
+  `FloatCurveMode::SampledSdr` (`max abs delta ≤ 1.2e-6`, preserves out-of-gamut
+  values; `SampledHdr` covers PQ/HLG/extended HDR).
+
+Full methodology, accuracy deltas, ARM64 (Apple M6) float/HDR measurements, and
+raw CSVs are in [Transform throughput](https://github.com/imazen/lcms/blob/main/rust/docs/TRANSFORM-THROUGHPUT.md)
+(`just bench-cms`).
 
 ## C and C++ users
 
@@ -88,7 +131,7 @@ linking, black-point and gamut operations, and colorimetry.
 - [Conformance audit](https://github.com/imazen/lcms/blob/main/rust/docs/CONFORMANCE.md):
   ICC.1 coverage, the behavior modes, and known differences.
 - [Transform throughput](https://github.com/imazen/lcms/blob/main/rust/docs/TRANSFORM-THROUGHPUT.md):
-  dated measurements against Little CMS and moxcms.
+  dated measurements against Little CMS, `moxcms`, `qcms`, and `tintbox`.
 - [Developing](https://github.com/imazen/lcms/blob/main/rust/docs/DEVELOPMENT.md):
   building, the test gates, benchmarks and coverage.
 
@@ -133,8 +176,9 @@ line-reviewed; review critical paths before production use.
 - [Little CMS](https://github.com/mm2/Little-CMS) (Martí Maria Saguer): the
   C library this port is built on.
 - [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines):
-  reference double-precision `pow`/`exp`/`log` algorithms ported into
-  `math-zen`.
+  reference double-precision `pow`/`exp`/`log` algorithms ported into this
+  crate's internal `math-zen` feature/module (exact `f64` math for Little CMS
+  parity, distinct from the `f32` `magemath` crate).
 
 ## Part of the Imazen Ecosystem
 

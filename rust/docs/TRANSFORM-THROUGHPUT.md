@@ -1,8 +1,11 @@
 # Packed transform throughput
 
 Run from `rust/`. The comparison uses the public `lcms::api::Plan` with
-reused scratch, stock C Little CMS 2.20, and moxcms 0.9.2 with its default
-SIMD features and CICP transfer substitution disabled.
+reused scratch, stock C Little CMS 2.20 (`lcms-cref`, the same C engine
+wrapped by the `lcms2` crate), `moxcms 0.9.2` with its default SIMD features
+and CICP transfer substitution disabled, `qcms 0.3.0` (with
+`precache_output_transform()`, 8-bit formats), and `tintbox 0.5.0`
+(`features = ["simd"]`, `OptimizationStrategy::Lcms2Compat`).
 
 ```sh
 just bench-cms
@@ -39,7 +42,47 @@ for the run below are:
 | `DisplayP3Compat-v4.icc` | `231752984cd4a5278e1b8d2390fe496767d4511fc81f54e1a5c69ae9ab4c42b5` |
 | `AdobeCompat-v2.icc` | `60fb2adecacf82132db0b1c09b303316f3bbd9e2823e7ba096d01627d12d57c9` |
 
-## Measured routes
+## Current shootout (`v0.1.1`, December 8, 2026)
+
+Measured on an AMD Ryzen 9 7950X (x86-64, single thread, `rustc 1.99.1`,
+`gcc 11.4.0`, `zenbench 0.1.11`, release profile with thin LTO and `codegen-units = 1`,
+no `-C target-cpu`; peak RSS `5.99 GiB` for the full 5-engine 4K suite under
+`run-heavy`). Arms are interleaved within each group (6 rounds per 4K RGB
+route, 20 rounds per 4096-pixel CMYK row). The table reports median latency
+(lower is faster); [the CSV](../../benchmarks/cms-shootout_2026-12-08.csv)
+records mean, median, MAD, and Mpx/s for all 117 arms (`bf1ffad6`).
+
+| Source → sRGB | Format | `lcms 0.1.1` (default / no-cache) | C Little CMS 2.20 (default / no-cache) | `moxcms 0.9.2` | `qcms 0.3.0` | `tintbox 0.5.0` (`Lcms2Compat`) |
+|---|---|---:|---:|---:|---:|---:|
+| Display P3 | `RGB8` (4K) | **11.1** / 11.2 ms | 54.1 / 53.9 ms | 9.0 ms | 9.3 ms | 64.9 ms |
+| Display P3 | `RGBA8` (4K) | **19.8** / 20.0 ms | 88.2 / 87.9 ms | 9.7 ms | 10.4 ms | 126.8 ms |
+| Display P3 (noise) | `RGB8` (4K) | **11.8** / 11.7 ms | 56.1 / 56.3 ms | 9.5 ms | 9.3 ms | 68.1 ms |
+| Display P3 | `RGB16` (4K) | **40.0** / **36.5 ms** | 109.3 / 88.3 ms | 31.7 ms | — | 202.1 ms |
+| Display P3 (noise) | `RGB16` (4K) | **44.2** / **42.1 ms** | 144.4 / 133.0 ms | 35.8 ms | — | 261.6 ms |
+| Display P3 | `RGBF32` (4K) | **243.5 ms** (exact) / **29.1 ms** (sampled) | 1,111.0 ms | 28.3 ms / 352.9 ms (ext) | — | 1,113.1 ms |
+| Display P3 | `RGBAF32` (4K) | **260.8 ms** (exact) / **36.4 ms** (sampled) | 1,158.2 ms | 32.4 ms / 363.9 ms (ext) | — | 1,161.9 ms |
+| Display P3 (noise) | `RGBF32` (4K) | **250.0 ms** (exact) / **30.3 ms** (sampled) | 1,162.1 ms | 25.2 ms / 380.1 ms (ext) | — | 1,190.2 ms |
+| Adobe RGB | `RGB8` (4K) | **12.4** / **11.4 ms** | 56.4 / 56.2 ms | 9.3 ms | 9.6 ms | 66.8 ms |
+| Adobe RGB | `RGBF32` (4K) | **242.2 ms** (exact) / **29.4 ms** (sampled) | 1,140.8 ms | 28.8 ms / 408.1 ms (ext) | — | 1,160.9 ms |
+| RGB 17³ CLUT | `RGB8` (4K) | **30.2** / **24.2 ms** | 123.2 / 111.3 ms | 23.2 ms | 131.1 ms | 136.4 ms |
+| RGB 17³ CLUT (noise) | `RGB8` (4K) | **33.9** / **25.8 ms** | 159.2 / 158.8 ms | 27.8 ms | 225.8 ms | 180.9 ms |
+| RGB 17³ CLUT | `RGB16` (4K) | **40.5** / **36.5 ms** | 111.6 / 88.6 ms | 25.5 ms | — | 200.0 ms |
+| RGB 17³ CLUT (noise) | `RGB16` (4K) | **43.1** / **40.7 ms** | 139.0 / 129.7 ms | 31.0 ms | — | 254.1 ms |
+| RGB 17³ CLUT | `RGBF32` (4K) | **484.5 ms** | 1,476.2 ms | 49.8 ms | — | 1,368.2 ms |
+| CMYK 9⁴ CLUT | `CMYK8 → RGB8` (4096 px) | **16.3** / **14.2 µs** | 104.8 / 100.3 µs | 19.8 µs | 103.1 µs | 258.5 µs |
+| CMYK 9⁴ CLUT | `CMYK16 → RGB16` (4096 px) | **20.9** / **20.6 µs** | 100.9 / 94.4 µs | 18.7 µs | — | 261.6 µs |
+| CMYK 9⁴ CLUT | `CMYKF32 → RGBF32` (4096 px) | **271.4 µs** | 815.1 µs | 34.5 µs | — | 837.4 µs |
+
+Output accuracy (`LCMS_BENCH_COMPARE_OUTPUTS=1`, first row vs stock C Little CMS 2.20):
+
+- **`lcms 0.1.1` (exact)** and **`tintbox 0.5.0` (`Lcms2Compat`)**: `0 / N` differing samples across all 18 routes (bit-exact Little CMS 2.20 parity). Note that `tintbox`'s `simd` feature selects instruction sets at compile time via `wide` (SSE2 on default `x86-64` builds unless compiled with `-C target-cpu=x86-64-v3`), whereas `lcms`, `moxcms`, and `qcms` detect AVX2/SSE/NEON at runtime.
+- **`lcms 0.1.1` (sampled float curves, `SampledSdr`)**: max abs delta `4.17e-7` (Adobe RGB), `5.96e-7` (Display P3), `1.19e-6` (Display P3 noise) while preserving all out-of-gamut float values (`0` u8 diffs on P3/Adobe, `2 / 11,520` on P3 noise).
+- **`moxcms 0.9.2`**: independent CMS with its own rounding and float clamping. Max abs delta vs C: `1–2` codes on 8-bit routes, `274–3,220` codes on 16-bit routes, `1.21–2.81` on default float matrix routes (clips out-of-gamut floats to `[0, 1]`), `4.8e-5`–`2.5e-4` with `extended_range` enabled, and `2.19` on `CMYKF32`.
+- **`qcms 0.3.0`**: 8-bit formats only (`RGB8`, `RGBA8`, `CMYK8 → RGB8`). Max abs delta vs C: `1` code on matrix routes, `4–18` codes on CLUT routes.
+
+## Historical progression (pre-0.1.1, November 2026)
+
+### Measured routes (November 23, 2026)
 
 The November 23, 2026 measurements use an AMD Ryzen 9 7900X pinned to
 logical CPU 6, Rust 1.99.1 and GCC 15.2.0. The Rust release profile uses

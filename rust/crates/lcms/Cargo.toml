@@ -64,6 +64,8 @@ archmage = { version = "0.9.33", features = ["avx512"] }
 lcms-cref = { path = "../lcms-cref" }
 md-5 = "0.11.0"
 moxcms = { version = "=0.9.2", features = ["extended_range"] }
+qcms = "=0.3.0"
+tintbox = { version = "=0.5.0", features = ["simd"] }
 zenbench = "0.1.10"
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 

@@ -124,7 +124,7 @@ bench:
 bench-one +names:
     bench/bench.sh {{names}}
 
-# Packed transform throughput against stock Little CMS and moxcms.
+# Packed transform throughput against stock Little CMS, moxcms, qcms, and tintbox.
 bench-cms *args:
     LCMS_CREF_MATH=sys cargo bench --locked -p lcms --features little-cms-api --bench cms_shootout -- {{args}}
 
