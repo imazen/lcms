@@ -1000,6 +1000,200 @@ unsafe extern "C" {
     pub fn cref_p8_x(p8: *mut c_void, which: i32) -> *mut u32;
 }
 
+/// Optional Little CMS `fast_float` plugin entry point (enabled via the
+/// opt-in `fast-float` feature on `lcms-cref` for benchmark comparisons).
+#[cfg(feature = "fast-float")]
+pub fn fast_float_extensions() -> Option<*mut c_void> {
+    unsafe extern "C" {
+        fn cmsFastFloatExtensions() -> *mut c_void;
+    }
+    Some(unsafe { cmsFastFloatExtensions() })
+}
+
+#[cfg(not(feature = "fast-float"))]
+pub fn fast_float_extensions() -> Option<*mut c_void> {
+    None
+}
+
+/// Optional ICC `iccDEV` (`IccProfLib`) benchmark wrapper, enabled when
+/// `LCMS_BENCH_ICCDEV_SRC` and `LCMS_BENCH_ICCDEV_LIB` are set at build time.
+pub mod iccdev {
+    #[cfg(has_iccdev)]
+    use std::ffi::c_void;
+
+    #[cfg(has_iccdev)]
+    unsafe extern "C" {
+        fn iccdev_cmm_create(
+            src: *const u8,
+            src_len: u32,
+            dst: *const u8,
+            dst_len: u32,
+            intent: i32,
+            interp: i32,
+        ) -> *mut c_void;
+        fn iccdev_cmm_destroy(ptr: *mut c_void);
+        fn iccdev_cmm_apply_f32(
+            ptr: *mut c_void,
+            src: *const f32,
+            dst: *mut f32,
+            npix: u32,
+            src_ch: i32,
+            dst_ch: i32,
+        );
+        fn iccdev_cmm_apply_u8(
+            ptr: *mut c_void,
+            src: *const u8,
+            dst: *mut u8,
+            npix: u32,
+            src_ch: i32,
+            dst_ch: i32,
+        );
+        fn iccdev_cmm_apply_u16(
+            ptr: *mut c_void,
+            src: *const u16,
+            dst: *mut u16,
+            npix: u32,
+            src_ch: i32,
+            dst_ch: i32,
+        );
+    }
+
+    #[cfg(has_iccdev)]
+    pub struct IccDevTransform(*mut c_void);
+
+    #[cfg(not(has_iccdev))]
+    pub struct IccDevTransform;
+
+    #[cfg(has_iccdev)]
+    unsafe impl Send for IccDevTransform {}
+
+    impl IccDevTransform {
+        /// Create an `iccDEV` tetrahedral CMM (`intent = 1` for Relative Colorimetric).
+        #[cfg(has_iccdev)]
+        pub fn new(src_icc: &[u8], dst_icc: &[u8], intent: i32) -> Option<Self> {
+            let p = unsafe {
+                iccdev_cmm_create(
+                    src_icc.as_ptr(),
+                    src_icc.len() as u32,
+                    dst_icc.as_ptr(),
+                    dst_icc.len() as u32,
+                    intent,
+                    1, // icInterpTetrahedral
+                )
+            };
+            if p.is_null() { None } else { Some(Self(p)) }
+        }
+
+        #[cfg(not(has_iccdev))]
+        pub fn new(_src_icc: &[u8], _dst_icc: &[u8], _intent: i32) -> Option<Self> {
+            None
+        }
+
+        #[cfg(has_iccdev)]
+        pub fn apply_u8(
+            &self,
+            src: &[u8],
+            dst: &mut [u8],
+            npix: usize,
+            src_ch: usize,
+            dst_ch: usize,
+        ) {
+            unsafe {
+                iccdev_cmm_apply_u8(
+                    self.0,
+                    src.as_ptr(),
+                    dst.as_mut_ptr(),
+                    npix as u32,
+                    src_ch as i32,
+                    dst_ch as i32,
+                );
+            }
+        }
+
+        #[cfg(not(has_iccdev))]
+        pub fn apply_u8(
+            &self,
+            _src: &[u8],
+            _dst: &mut [u8],
+            _npix: usize,
+            _src_ch: usize,
+            _dst_ch: usize,
+        ) {
+        }
+
+        #[cfg(has_iccdev)]
+        pub fn apply_u16(
+            &self,
+            src: &[u16],
+            dst: &mut [u16],
+            npix: usize,
+            src_ch: usize,
+            dst_ch: usize,
+        ) {
+            unsafe {
+                iccdev_cmm_apply_u16(
+                    self.0,
+                    src.as_ptr(),
+                    dst.as_mut_ptr(),
+                    npix as u32,
+                    src_ch as i32,
+                    dst_ch as i32,
+                );
+            }
+        }
+
+        #[cfg(not(has_iccdev))]
+        pub fn apply_u16(
+            &self,
+            _src: &[u16],
+            _dst: &mut [u16],
+            _npix: usize,
+            _src_ch: usize,
+            _dst_ch: usize,
+        ) {
+        }
+
+        #[cfg(has_iccdev)]
+        pub fn apply_f32(
+            &self,
+            src: &[f32],
+            dst: &mut [f32],
+            npix: usize,
+            src_ch: usize,
+            dst_ch: usize,
+        ) {
+            unsafe {
+                iccdev_cmm_apply_f32(
+                    self.0,
+                    src.as_ptr(),
+                    dst.as_mut_ptr(),
+                    npix as u32,
+                    src_ch as i32,
+                    dst_ch as i32,
+                );
+            }
+        }
+
+        #[cfg(not(has_iccdev))]
+        pub fn apply_f32(
+            &self,
+            _src: &[f32],
+            _dst: &mut [f32],
+            _npix: usize,
+            _src_ch: usize,
+            _dst_ch: usize,
+        ) {
+        }
+    }
+
+    #[cfg(has_iccdev)]
+    impl Drop for IccDevTransform {
+        fn drop(&mut self) {
+            unsafe { iccdev_cmm_destroy(self.0) }
+        }
+    }
+}
+
 /// cmsGetEncodedCMMversion sanity: returns LCMS_VERSION (2200).
 pub fn encoded_version() -> U32 {
     unsafe { cmsGetEncodedCMMversion() }

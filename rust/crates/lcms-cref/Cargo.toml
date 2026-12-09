@@ -8,6 +8,12 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# Opt-in benchmark comparator: compiles Little CMS's upstream GPL-3.0
+# `plugins/fast_float` into a separate static archive for `cms_shootout`.
+# Never enabled by default and never linked into the published `lcms` crate.
+fast-float = []
+
 [dependencies]
 lcms = { path = "../lcms" }
 libm = "0.2.11"

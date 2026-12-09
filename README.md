@@ -66,45 +66,61 @@ transforms, cancellation, Cargo math features (`math-zen`, `precise-portable`,
 ## Benchmarks (speed & accuracy vs exact `f64`)
 
 Single-threaded on AMD Ryzen 9 7950X (`rustc 1.99.1`, `gcc 11.4.0`, default
-release builds without `-C target-cpu`, interleaved via `zenbench`). RGB routes
-process a 4K (`3840 × 2160`, `8.29M` px) frame; CMYK routes process a `4096`-px
-row. Each cell shows **median time** and **max error vs an unoptimized `f64`
-reference** (`C Little CMS 2.20 NO_OPTIMIZE RGB_DBL/CMYK_DBL`):
+Cargo SIMD features without `-C target-cpu`, interleaved via `zenbench`). RGB
+routes process a 4K (`3840 × 2160`, `8.29M` px) realistic noisy photograph
+(smooth 2D color field + σ ≈ 3 LSB sensor noise); CMYK routes process a
+`4096`-px row. Each cell shows **time** and **max error vs an unoptimized `f64`
+reference** (`NO_OPTIMIZE RGB_DBL/CMYK_DBL`; all engines clamp integer formats
+to `[0, 1]`, and float cells show **in-gamut `[0, 1]`** error):
 
-| Route | `lcms 0.1.1` | C Little CMS 2.20 | `moxcms 0.9.2` (default / high-prec) | `qcms 0.3.0` | `tintbox 0.5.0` (`Lcms2Compat`) |
-|---|---:|---:|---:|---:|---:|
-| Display P3 → sRGB `RGB8` (4K) | **11.6 ms** · `≤1` LSB | 57.3 ms · `≤1` LSB | 10.0 ms (`≤1`) / 26.7 ms (`≤1`) | 9.5 ms · `≤1` LSB | 68.9 ms · `≤1` LSB |
-| Display P3 → sRGB `RGBA8` (4K) | **20.1 ms** · `≤1` LSB | 89.6 ms · `≤1` LSB | 9.7 ms (`≤1`) / 26.0 ms (`≤1`) | 10.8 ms · `≤1` LSB | 127.6 ms · `≤1` LSB |
-| Display P3 → sRGB `RGB16` noise | **41.2 ms** ¹ · `3,220` LSB ² | 131.4 ms · `3,220` LSB | **33.3 ms** (`7` LSB) / **32.5 ms** (`7` LSB) | — | 251.9 ms · `3,220` LSB |
-| Display P3 → sRGB `RGBF32` noise (exact) | **257.4 ms** · `0.00` | 1,174 ms · `0.00` | 390.3 ms · `2.5e-4` (high-prec) | — | 1,213 ms · `0.00` |
-| Display P3 → sRGB `RGBF32` noise (sampled) | **30.5 ms** ³ · `1.2e-6` | — | 25.7 ms · `2.81` (clips `[0,1]`) | — | — |
-| 17³ RGB CLUT → sRGB `RGB8` noise | **26.9 ms** ¹ · `≤1` LSB | 158.8 ms · `≤1` LSB | 25.7 ms (`2`) / 95.7 ms (`2`) | 222.3 ms · `18` LSB | 178.9 ms · `≤1` LSB |
-| 17³ RGB CLUT → sRGB `RGB16` noise | **40.5 ms** ¹ · `167` LSB | 132.2 ms · `167` LSB | 29.1 ms (`523`) / 117.1 ms (`539`) | — | 248.6 ms · `167` LSB |
-| 17³ RGB CLUT → sRGB `RGBF32` | **504.3 ms** · `0.00` | 1,553 ms · `0.00` | 51.0 ms (`3.4e-3`) / 60.0 ms (`2.1e-3`) | — | 1,451 ms · `0.00` |
-| 9⁴ CMYK → sRGB `RGB8` (4096 px) | **17.0 µs** ¹ · `3` LSB | 108.7 µs · `3` LSB | 21.5 µs (`4`) / 23.9 µs (`1`) | 110.3 µs · `5` LSB | 288.9 µs · `3` LSB |
-| 9⁴ CMYK → sRGB `RGB16` (4096 px) | **21.3 µs** ¹ · `626` LSB | 99.5 µs · `626` LSB | 20.6 µs (`933`) / 32.7 µs (`293`) | — | 280.8 µs · `626` LSB |
-| 9⁴ CMYK → sRGB `RGBF32` (4096 px) | **281.2 µs** · `0.00` | 839.3 µs · `0.00` | 36.4 µs (`2.19`) / 40.7 µs (`7.6e-3`) | — | 906.8 µs · `0.00` |
+| Route | `lcms 0.1.1` (default / no-cache) | C Little CMS 2.20 (stock / +FastFloat) | `moxcms 0.9.2` (default / tetra+high / high-prec) | `qcms 0.3.0` | `tintbox 0.5.0` (`Lcms2Compat`) | `iccDEV` |
+|---|---:|---:|---:|---:|---:|---:|
+| P3 → sRGB `RGB8` (photo) | **11.4** / 10.9 ms · `≤1` LSB | 52.4 / 18.1 ms · `≤1` LSB | **8.9** / **9.1** / 25.6 ms ¹ · `≤1` LSB | 9.3 ms · `≤1` LSB | 62.6 ms · `≤1` LSB | 481 ms · `≤1` LSB |
+| P3 → sRGB `RGBA8` | **20.4** / 19.9 ms · `≤1` LSB | 93.0 / 20.5 ms · `≤1` LSB | **11.6** / 14.1 / 31.9 ms ¹ · `≤1` LSB | 17.0 ms · `≤1` LSB | 135 ms · `≤1` LSB | 496 ms · `≤1` LSB |
+| P3 → sRGB `RGB16` (photo) | 39.8 / 36.9 ms · `2,100` LSB ² | 132.5 / 134.6 ms · `2,100` LSB | **31.0** / **30.8** / **30.7 ms** ¹ · `7` LSB | — | 245 ms · `2,100` LSB | 477 ms · `5` LSB |
+| P3 → sRGB `RGBF32` (photo, exact) | **239.6 ms** · `0.00` (unbounded) | 1,126 / 158.9 ms (`6e-7`, clamps) | 360.4 ms · `5.9e-6` (unbounded, high-prec) | — | 1,137 ms · `0.00` | 452 ms · `6.5e-5` (clamps) |
+| P3 → sRGB `RGBF32` (photo, fast) | **24.9 ms** ³ · `3.9e-7` (unbounded) | — | **23.0 ms** · `7.3e-4` (clamps `[0,1]` ⁴) | — | — | — |
+| 17³ RGB CLUT `RGB8` (photo) | **30.7** / **24.8 ms** · `≤1` LSB | 165.1 / 132.6 ms · `≤1` LSB | **23.8 ms** (`2`) / 69.6 (`1`) / 93.1 ms (`1`) ⁵ | 218 ms · `18` LSB | 175 ms · `≤1` LSB | 441 ms · `≤1` LSB |
+| 17³ RGB CLUT `RGB16` (photo) | **40.4** / **36.9 ms** · `68` LSB | 133.3 / 112.5 ms · `68` LSB | **25.6 ms** (`288`) / 105.0 (`239`) / 105.6 ms (`239`) ⁵ | — | 242 ms · `68` LSB | 429 ms · `4` LSB |
+| 17³ RGB CLUT `RGBF32` (photo) | **488.7 ms** · `0.00` | 1,534 / 208.7 ms (`1.0e-3`) | **51.7 ms** (`4.7e-3`) / 171.4 ms (`3.7e-3`) | — | 1,435 ms · `0.00` | 417 ms · `6.3e-5` |
+| 9⁴ CMYK → `RGB8` (4096 px) | **17.3** / **16.0 µs** · `3` LSB | 111.9 / 116.4 µs · `3` LSB | 21.5 (`4`) / **20.3** (`2`) / 22.7 µs (`1`) | 109.5 µs · `5` LSB | 286 µs · `3` LSB | 196 µs · `1` LSB |
+| 9⁴ CMYK → `RGB16` (4096 px) | **22.0** / **21.5 µs** · `626` LSB | 107.0 / 104.8 µs · `626` LSB | **19.8** (`933`) / 32.6 (`293`) / 34.1 µs (`293`) | — | 273 µs · `626` LSB | 191 µs · `146` LSB |
+| 9⁴ CMYK → `RGBF32` (4096 px) | **289.6 µs** · `0.00` | 843.6 / 84.1 µs | **37.3 µs** (`3.4e-3`, clamps ⁴) / **38.5 µs** (`2.0e-3`) | — | 911 µs · `0.00` | 179 µs · `1.7e-3` (clamps) |
 
 - **Bit-exactness & modes:** `lcms` (default) and `tintbox` (`Lcms2Compat`) are
   bit-identical (`0` differing samples) to stock C Little CMS 2.20 on every
-  route. `moxcms` `high-prec` enables `prefer_fixed_point: false`,
-  `InterpolationMethod::Tetrahedral`, `BarycentricWeightScale::High`, and
+  route. C Little CMS 2.20 stock is the same `-O2` C core wrapped by the `lcms2`
+  crate; `+FastFloat` adds Little CMS's GPL-3.0/commercial Fast Float plug-in.
+  `moxcms` `tetra+high` keeps `prefer_fixed_point: true` with
+  `InterpolationMethod::Tetrahedral` + `BarycentricWeightScale::High`;
+  `high-prec` additionally sets `prefer_fixed_point: false` and
   `allow_extended_range_rgb_xyz: true`.
-- **Comparators:** C Little CMS 2.20 is stock `-O2` (the same C library wrapped
-  by the `lcms2` crate), without Little CMS's GPL3/commercial Fast Float or
-  Multithreaded plug-ins. `lcms`, `moxcms`, and `qcms` (8-bit only) use runtime
-  SIMD dispatch; `tintbox` (`simd` feature) uses compile-time `wide` SIMD (SSE2
-  on default x86-64 builds unless compiled with `-C target-cpu=x86-64-v3`).
-- ¹ `flags::NO_CACHE` (default cached `lcms` is within ~1–6 ms on RGB and 0.4–0.8 µs on CMYK).
-- ² Little CMS's default optimizer resamples 16-bit matrix-shapers into a 33³
-  CLUT, causing shadow-toe sag (`3,220` LSB max vs `f64`); `moxcms` evaluates
-  16-bit matrix-shapers directly (`7` LSB max), and `lcms` `flags::NO_OPTIMIZE`
-  (`799 ms`) or `tintbox` `AccurateFast` (`1,174 ms`) achieve `0` LSB error.
-- ³ Opt-in `FloatCurveMode::SampledSdr` (`max abs 1.19e-6`, `RMSE 1.91e-7`,
-  preserves out-of-gamut floats; `SampledHdr` covers PQ/HLG/extended HDR).
+- **SIMD dispatch:** Both `lcms` and `moxcms` were measured with default Cargo
+  features (runtime AVX2+FMA3). `tintbox` (`simd`) uses compile-time `wide`
+  SIMD (SSE2 on default x86-64 builds unless compiled with `-C target-cpu=x86-64-v3`).
+- ¹ `moxcms` also ships opt-in `avx512` / `*_shaper_optimized_paths` features;
+  enabling them on this AVX-512 Ryzen 9 7950X speeds up `moxcms` matrix-shapers
+  to `12.7 ms` (`RGB8` high-prec), `12.4 ms` (`RGBA8` high-prec), and `15.7 ms`
+  (`RGB16`).
+- ² Little CMS's default optimizer (both stock and FastFloat) resamples 16-bit
+  matrix-shapers into a 33³ CLUT, causing shadow-toe sag (`2,100` LSB photo /
+  `3,220` LSB noise vs `f64`). `moxcms` (`7` LSB) and `iccDEV` (`5` LSB)
+  evaluate 16-bit matrix-shapers directly; `lcms` `flags::NO_OPTIMIZE` (`775 ms`)
+  or `tintbox` `AccurateFast` (`1,060 ms`) achieve `0` LSB error.
+- ³ Opt-in `FloatCurveMode::SampledSdr` (`3.9e-7` max error on photo, `1.2e-6`
+  on noise, preserves out-of-gamut floats; `SampledHdr` covers PQ/HLG/HDR).
+- ⁴ ICC.1:2022 Table 68 clamps parametric float curves to `[0, 1]` (`moxcms`
+  default, `iccDEV`, `C FastFloat`, and `lcms` `BehaviorMode::SpecExact`); stock
+  Little CMS 2.20 (`lcms` default) is intentionally unbounded for wide-gamut/HDR
+  float workflows.
+- ⁵ On repeating/structured CLUT input (`lut-rgb8`/`16`), `moxcms` tetrahedral
+  branch prediction succeeds (`18.8` / `35.2 ms`); on noisy photos and white
+  noise, 6-way tetrahedral branches mispredict (`69.6`–`124 ms`), whereas
+  `lcms`'s branchless SIMD stays flat (`24.8`–`43.0 ms`).
 
-Full RMSE, in-gamut vs out-of-gamut deltas, `NO_OPTIMIZE` / `AccurateFast`
-timings, ARM64 (Apple M6) float/HDR measurements, and raw CSVs are in
+Full 24-route tables (structured, noisy photo, and white noise), RMSE,
+out-of-gamut deltas, `NO_OPTIMIZE` / `AccurateFast`, ARM64 (Apple M6) float/HDR
+measurements, and raw CSVs are in
 [Transform throughput](https://github.com/imazen/lcms/blob/main/rust/docs/TRANSFORM-THROUGHPUT.md)
 (`just bench-cms`).
 
