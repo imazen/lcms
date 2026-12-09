@@ -6,7 +6,7 @@
 //! compiled by the test-only `lcms-cref` crate as the differential oracle.
 //!
 //! Module layout mirrors the C source 1:1 (`pcs.rs` ↔ `cmspcs.c`, …);
-//! `PORTING.md` at the repo root maps each file to its parity gate.
+//! `rust/docs/PORTING.md` maps each file to its parity gate.
 //!
 //! `#![forbid(unsafe_code)]` — including the table-driven half-float code.
 //!

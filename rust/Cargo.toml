@@ -13,7 +13,7 @@ lto = "thin"
 codegen-units = 1
 
 # The port mirrors lcms2's C source function for function and branch for
-# branch (PORTING.md). These lints ask for rewrites that would break that
+# branch (docs/PORTING.md). These lints ask for rewrites that would break that
 # 1:1 map, or change C's NaN behaviour; everything else clippy reports is
 # fixed in code.
 [workspace.lints.clippy]

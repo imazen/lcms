@@ -6,6 +6,29 @@
 
 ### QUEUED BREAKING CHANGES
 
+## [0.1.2] - 2026-12-08
+
+Rank 1 (`RGBA8` / `BGRA8` / `BGR8` / cross-format 8-bit) and `GRAY ↔ RGB`
+throughput release, plus multi-engine shootout docs and repository polish.
+100% bit-exact (`0` differing bytes vs C Little CMS 2.20) across every path,
+with `+1.16 KB` gzipped Wasm impact (`+4.7 KB` raw).
+
+### Performance
+
+- **SIMD `PackedMatShaper8` for all 8-bit RGB/RGBA/BGR/BGRA combinations (`#23`):** replace the `x86_64`-only `RGB8` fast path and scalar fallbacks with a single `archmage::attune` (`v3` / `neon` / `wasm128` / `scalar`) kernel supporting all 16 `{RGB8, RGBA8, BGR8, BGRA8}` source/dest pairs with inline `COPY_ALPHA`. On 4K Display P3 → sRGB noisy photos (Ryzen 9 7950X): `RGBA8` `22.5 → 12.6 ms` (**1.79×**), `BGRA8` `20.7 → 12.9 ms` (**1.60×**), `RGB8 → RGBA8` `58.4 → 13.0 ms` (**4.48×**), and `RGB8` `11.6 → 10.7 ms`; also unlocks NEON and `wasm128` SIMD.
+- **256-entry L1 `PackedGray8` fast path (`#23`):** precompute an L1-resident 256-entry lookup table at plan-build time for `GRAY8 → {GRAY8, RGB8, RGBA8, BGR8, BGRA8}` (both default `Cached` and `NO_CACHE`, preserving scratch cache state). On 4K frames: `GRAY8 → GRAY8` `80.6 → 1.91 ms` (**42×**), `GRAY8 → RGB8` `118.7 → 3.00 ms` (**39×**), and `GRAY8 → RGBA8` `124.1 → 3.50 ms` (**35×**, 18% faster than `moxcms 0.9.2` and 29× faster than C Little CMS 2.20 `+FastFloat`).
+- **Vectorized `BGR`/`BGRA` and `RGB → GRAY` CLUT paths (`#23`):** extend `PackedRgbClut` to `n_outputs == 1` (`GRAY8`/`GRAY16`) and `BGR8`/`BGRA8`/`BGR16`/`BGRA16` with compile-time channel-order specialization: 4K 17³ CLUT `BGRA8` `170.2 → 32.7 ms` default / `25.1 ms` `NO_CACHE` (**5.2–6.6×**), `RGB8 → GRAY8` `136.2 → 29.1 ms` (**4.7×**), and `RGB16 → GRAY16` `146.1 → 40.4 ms` default / `36.0 ms` `NO_CACHE` (**3.6–4.1×**).
+- **Prepared fast paths in `lcms::lcms2` compat API (`#23`):** wire `prepare_packed_fast_paths()` into `lcms2::Transform` so callers migrating from the `lcms2` crate get the same prepared SIMD and lookup fast paths as `lcms::api::Plan`.
+
+### Documentation & Benchmarks
+
+- **7-engine throughput & exact `f64` error shootout (`#22`):** add interleaved `zenbench` comparison and unoptimized `f64` error audit across `lcms`, C Little CMS 2.20 (stock & opt-in `+FastFloat`), `moxcms 0.9.2` (`default` / `tetra+high` / `high-prec` / opt-in AVX-512), `qcms 0.3.0`, `tintbox 0.5.0`, and `iccDEV`, plus `zenbench` SVG throughput charts (`benchmarks/charts/*.svg`) and `benchmarks/cms-shootout_2026-12-08.csv`.
+- **README & repo cleanup (`#22`):** remove stale `math-zen` / `no_std` / path-dep notes, move the wide multi-engine benchmark table into `rust/docs/TRANSFORM-THROUGHPUT.md`, and relocate `PORTING.md` to `rust/docs/PORTING.md`.
+
+### CI & Maintenance
+
+- Fix CodeQL Rust build-mode and Coverage submodule checkout (`#18`), add grouped monthly Dependabot updates (`#19`, `#21`).
+
 ## [0.1.1] - 2026-12-03
 
 Security, correctness, throughput, and Wasm size release. `0.1.0` should be

@@ -42,7 +42,29 @@ for the run below are:
 | `DisplayP3Compat-v4.icc` | `231752984cd4a5278e1b8d2390fe496767d4511fc81f54e1a5c69ae9ab4c42b5` |
 | `AdobeCompat-v2.icc` | `60fb2adecacf82132db0b1c09b303316f3bbd9e2823e7ba096d01627d12d57c9` |
 
-## Current shootout (`v0.1.1`, December 8, 2026)
+## `v0.1.2` Rank 1 & Gray ↔ RGB update (December 8, 2026)
+
+PR `#23` (`bb0a811a`) generalized `PackedMatShaper8` via `archmage::attune` (`v3` / `neon` / `wasm128` / `scalar`) across all 16 `{RGB8, RGBA8, BGR8, BGRA8}` source/dest combinations, added a 256-entry L1 `PackedGray8` table for `GRAY8 → {GRAY8, RGB8, RGBA8, BGR8, BGRA8}`, extended `PackedRgbClut` to `GRAY8`/`GRAY16` outputs and `BGR`/`BGRA`, and wired prepared fast paths into `lcms::lcms2::Transform` as well as `lcms::api::Plan` (`+4.7 KB` raw / `+1.16 KB` gzip on `wasm32-wasip1`).
+
+Measured on the same AMD Ryzen 9 7950X (4K `3840 × 2160` noisy photo, single thread, `zenbench`, default Cargo SIMD features, **0 differing bytes vs stock C Little CMS 2.20**):
+
+| Route | `lcms 0.1.2` (def / no-cache) | `moxcms 0.9.2` (def / tetra+high / high-prec) | C Little CMS 2.20 `+FastFloat` | Max error vs `f64` (`lcms` / `moxcms`) |
+|---|---:|---:|---:|---|
+| Display P3 → sRGB `RGB8` | **10.7 ms** | 8.9 / 9.0 / 25.3 ms | 18.0 ms | `1` / `1` LSB |
+| Display P3 → sRGB `RGBA8` (`COPY_ALPHA`) | **12.6 ms** *(was 22.5 ms)* | 9.7 / 9.6 / 27.0 ms | 19.1 ms | `1` / `1` LSB |
+| Display P3 → sRGB `RGB8 → RGBA8` | **13.0 ms** *(was 58.4 ms)* | 9.8 / 9.7 / 25.3 ms | 18.7 ms | `1` / `1` LSB |
+| Display P3 → sRGB `BGRA8` (`COPY_ALPHA`) | **12.9 ms** *(was 20.7 ms)* | — *(no native BGRA)* | 19.9 ms | `1` LSB / — |
+| 17³ RGB CLUT `RGBA8` (`COPY_ALPHA`) | 31.8 / **24.6 ms** | 23.1 / 66.8 / 98.3 ms | 129.8 ms | `1` / `2` LSB |
+| 17³ RGB CLUT `BGRA8` (`COPY_ALPHA`) | 32.7 / **25.1 ms** *(was 165–170 ms)* | — *(no native BGRA)* | 130.5 ms | `1` LSB / — |
+| `GRAY8` (γ 2.2) → `GRAY8` (γ 1.8) | **1.91 ms** *(was 80.6 ms)* | 1.91 / — / 1.83 ms | 2.59 ms | `1` / `2` LSB |
+| `GRAY8` (γ 2.2) → sRGB `RGB8` | **3.00 ms** *(was 118.7 ms)* | 2.87 / — / 2.82 ms | 99.1 ms | `1` / `1` LSB |
+| `GRAY8` (γ 2.2) → sRGB `RGBA8` | **3.50 ms** *(was 124.1 ms)* | 4.13 / — / 3.73 ms | 102.9 ms | `1` / `1` LSB |
+| sRGB `RGB8` → `GRAY8` (γ 2.2) | **29.1** / 30.7 ms *(was 136.2 ms)* | 10.5 / 10.6 / 10.5 ms | 120.1 ms | `1` / `1` LSB |
+| sRGB `RGB16` → `GRAY16` (γ 2.2) | 40.4 / **36.0 ms** *(was 146.1 ms)* | 14.8 / — / 14.6 ms | 121.4 ms | — |
+
+On `RGB → GRAY`, Little CMS's optimizer resamples into a 3D CLUT (so `lcms` is 3.4–4.1× faster than C `+FastFloat` while keeping bit-exact parity), whereas `moxcms` evaluates a direct 1-row luminance dot product + 1D TRC (`10.5` / `14.8 ms`).
+
+## Full 7-engine shootout (`v0.1.1`, December 8, 2026)
 
 Measured on an AMD Ryzen 9 7950X (x86-64, single thread, `rustc 1.99.1`,
 `gcc 11.4.0`, `zenbench 0.1.11`, release profile with thin LTO and
