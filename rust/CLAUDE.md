@@ -4,7 +4,7 @@
 
 New to this port, or resuming after a gap? Read
 **`docs/WORKING-ON-THIS.md`** before your first change — the port loop,
-discipline, and numeric traps. `PORTING.md` (repo root) maps C files to Rust
+discipline, and numeric traps. `docs/PORTING.md` maps C files to Rust
 modules and the gate for each.
 
 ## Conformance mandate

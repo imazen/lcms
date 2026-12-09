@@ -1,6 +1,6 @@
 # Developing lcms
 
-How to build, test and benchmark the port. The [porting map](../../PORTING.md)
+How to build, test and benchmark the port. The [porting map](PORTING.md)
 lists each module's differential gate; [WORKING-ON-THIS.md](WORKING-ON-THIS.md)
 covers the port loop and its numeric traps.
 

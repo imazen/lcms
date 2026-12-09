@@ -15,7 +15,7 @@ feature):
 
 ```toml
 [dependencies]
-lcms = "0.1.1"
+lcms = "0.1.2"
 ```
 
 Pick the layer that matches what you're doing:
@@ -157,7 +157,7 @@ compatibility. See [supported paths and measurements](docs/TRANSFORM-THROUGHPUT.
 
 ```toml
 [dependencies]
-lcms = { version = "0.1.1", features = ["lcms2-api"] }
+lcms = { version = "0.1.2", features = ["lcms2-api"] }
 ```
 
 Change one line — `use lcms2::*` → `use lcms::lcms2::*` — and code written
@@ -271,7 +271,7 @@ The integer transform loop selects its available SIMD tier automatically.
   `little-cms-api` for C parity)
 - `crates/lcms-cref` — the unmodified-lcms2 oracle FFI (dev-dep only)
 - `crates/lcms2-ffi` — C-ABI wrapper (upstream testbed driver)
-- `../PORTING.md` — C→Rust module porting map
+- `docs/PORTING.md` — C→Rust module porting map
 - `docs/` — `WORKING-ON-THIS` (port loop + traps), `COVERAGE`, `C-BUGS`
   (confirmed upstream quirks reproduced), `CONFORMANCE` (ICC specification
   audit: where lcms2.20, and so the port, departs from ICC.1),

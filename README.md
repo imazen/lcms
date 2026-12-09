@@ -43,7 +43,7 @@ Rust 1.89 or later · MIT or Apache-2.0.
 
 ```toml
 [dependencies]
-lcms = "0.1.1"
+lcms = "0.1.2"
 ```
 
 ```rust
@@ -65,71 +65,16 @@ transforms, cancellation, Cargo math features (`math-zen`, `precise-portable`,
 
 ## Benchmarks (speed & accuracy vs exact `f64`)
 
-Single-threaded on AMD Ryzen 9 7950X (`rustc 1.99.1`, `gcc 11.4.0`, default
-Cargo SIMD features without `-C target-cpu`, interleaved via `zenbench`). RGB
-routes process a 4K (`3840 × 2160`, `8.29M` px) realistic noisy photograph
-(smooth 2D color field + σ ≈ 3 LSB sensor noise); CMYK routes process a
-`4096`-px row. Each cell shows **time** and **max error vs an unoptimized `f64`
-reference** (`NO_OPTIMIZE RGB_DBL/CMYK_DBL`; all engines clamp integer formats
-to `[0, 1]`, and float cells show **in-gamut `[0, 1]`** error):
-
-| Route | `lcms 0.1.1` (default / no-cache) | C Little CMS 2.20 (stock / +FastFloat) | `moxcms 0.9.2` (default / tetra+high / high-prec) | `qcms 0.3.0` | `tintbox 0.5.0` (`Lcms2Compat`) | `iccDEV` |
-|---|---:|---:|---:|---:|---:|---:|
-| P3 → sRGB `RGB8` (photo) | **11.4** / 10.9 ms · `≤1` LSB | 52.4 / 18.1 ms · `≤1` LSB | **8.9** / **9.1** / 25.6 ms ¹ · `≤1` LSB | 9.3 ms · `≤1` LSB | 62.6 ms · `≤1` LSB | 481 ms · `≤1` LSB |
-| P3 → sRGB `RGBA8` | **20.4** / 19.9 ms · `≤1` LSB | 93.0 / 20.5 ms · `≤1` LSB | **11.6** / 14.1 / 31.9 ms ¹ · `≤1` LSB | 17.0 ms · `≤1` LSB | 135 ms · `≤1` LSB | 496 ms · `≤1` LSB |
-| P3 → sRGB `RGB16` (photo) | 39.8 / 36.9 ms · `2,100` LSB ² | 132.5 / 134.6 ms · `2,100` LSB | **31.0** / **30.8** / **30.7 ms** ¹ · `7` LSB | — | 245 ms · `2,100` LSB | 477 ms · `5` LSB |
-| P3 → sRGB `RGBF32` (photo, exact) | **239.6 ms** · `0.00` (unbounded) | 1,126 / 158.9 ms (`6e-7`, clamps) | 360.4 ms · `5.9e-6` (unbounded, high-prec) | — | 1,137 ms · `0.00` | 452 ms · `6.5e-5` (clamps) |
-| P3 → sRGB `RGBF32` (photo, fast) | **24.9 ms** ³ · `3.9e-7` (unbounded) | — | **23.0 ms** · `7.3e-4` (clamps `[0,1]` ⁴) | — | — | — |
-| 17³ RGB CLUT `RGB8` (photo) | **30.7** / **24.8 ms** · `≤1` LSB | 165.1 / 132.6 ms · `≤1` LSB | **23.8 ms** (`2`) / 69.6 (`1`) / 93.1 ms (`1`) ⁵ | 218 ms · `18` LSB | 175 ms · `≤1` LSB | 441 ms · `≤1` LSB |
-| 17³ RGB CLUT `RGB16` (photo) | **40.4** / **36.9 ms** · `68` LSB | 133.3 / 112.5 ms · `68` LSB | **25.6 ms** (`288`) / 105.0 (`239`) / 105.6 ms (`239`) ⁵ | — | 242 ms · `68` LSB | 429 ms · `4` LSB |
-| 17³ RGB CLUT `RGBF32` (photo) | **488.7 ms** · `0.00` | 1,534 / 208.7 ms (`1.0e-3`) | **51.7 ms** (`4.7e-3`) / 171.4 ms (`3.7e-3`) | — | 1,435 ms · `0.00` | 417 ms · `6.3e-5` |
-| 9⁴ CMYK → `RGB8` (4096 px) | **17.3** / **16.0 µs** · `3` LSB | 111.9 / 116.4 µs · `3` LSB | 21.5 (`4`) / **20.3** (`2`) / 22.7 µs (`1`) | 109.5 µs · `5` LSB | 286 µs · `3` LSB | 196 µs · `1` LSB |
-| 9⁴ CMYK → `RGB16` (4096 px) | **22.0** / **21.5 µs** · `626` LSB | 107.0 / 104.8 µs · `626` LSB | **19.8** (`933`) / 32.6 (`293`) / 34.1 µs (`293`) | — | 273 µs · `626` LSB | 191 µs · `146` LSB |
-| 9⁴ CMYK → `RGBF32` (4096 px) | **289.6 µs** · `0.00` | 843.6 / 84.1 µs | **37.3 µs** (`3.4e-3`, clamps ⁴) / **38.5 µs** (`2.0e-3`) | — | 911 µs · `0.00` | 179 µs · `1.7e-3` (clamps) |
-
-- **Bit-exactness & modes:** `lcms` (default) and `tintbox` (`Lcms2Compat`) are
-  bit-identical (`0` differing samples) to stock C Little CMS 2.20 on every
-  route. C Little CMS 2.20 stock is the same `-O2` C core wrapped by the `lcms2`
-  crate; `+FastFloat` adds Little CMS's GPL-3.0/commercial Fast Float plug-in.
-  `moxcms` `tetra+high` keeps `prefer_fixed_point: true` with
-  `InterpolationMethod::Tetrahedral` + `BarycentricWeightScale::High`;
-  `high-prec` additionally sets `prefer_fixed_point: false` and
-  `allow_extended_range_rgb_xyz: true`.
-- **SIMD dispatch:** Both `lcms` and `moxcms` were measured with default Cargo
-  features (runtime AVX2+FMA3). `tintbox` (`simd`) uses compile-time `wide`
-  SIMD (SSE2 on default x86-64 builds unless compiled with `-C target-cpu=x86-64-v3`).
-- ¹ `moxcms` also ships opt-in `avx512` / `*_shaper_optimized_paths` features;
-  enabling them on this AVX-512 Ryzen 9 7950X speeds up `moxcms` matrix-shapers
-  to `12.7 ms` (`RGB8` high-prec), `12.4 ms` (`RGBA8` high-prec), and `15.7 ms`
-  (`RGB16`).
-- ² Little CMS's default optimizer (both stock and FastFloat) resamples 16-bit
-  matrix-shapers into a 33³ CLUT, causing shadow-toe sag (`2,100` LSB photo /
-  `3,220` LSB noise vs `f64`). `moxcms` (`7` LSB) and `iccDEV` (`5` LSB)
-  evaluate 16-bit matrix-shapers directly; `lcms` `flags::NO_OPTIMIZE` (`775 ms`)
-  or `tintbox` `AccurateFast` (`1,060 ms`) achieve `0` LSB error.
-- ³ Opt-in `FloatCurveMode::SampledSdr` (`3.9e-7` max error on photo, `1.2e-6`
-  on noise, preserves out-of-gamut floats; `SampledHdr` covers PQ/HLG/HDR).
-- ⁴ ICC.1:2022 Table 68 clamps parametric float curves to `[0, 1]` (`moxcms`
-  default, `iccDEV`, `C FastFloat`, and `lcms` `BehaviorMode::SpecExact`); stock
-  Little CMS 2.20 (`lcms` default) is intentionally unbounded for wide-gamut/HDR
-  float workflows.
-- ⁵ On repeating/structured CLUT input (`lut-rgb8`/`16`), `moxcms` tetrahedral
-  branch prediction succeeds (`18.8` / `35.2 ms`); on noisy photos and white
-  noise, 6-way tetrahedral branches mispredict (`69.6`–`124 ms`), whereas
-  `lcms`'s branchless SIMD stays flat (`24.8`–`43.0 ms`).
-
-Full 24-route tables (structured, noisy photo, and white noise), RMSE,
-out-of-gamut deltas, `NO_OPTIMIZE` / `AccurateFast`, ARM64 (Apple M6) float/HDR
-measurements, and raw CSVs are in
-[Transform throughput](https://github.com/imazen/lcms/blob/main/rust/docs/TRANSFORM-THROUGHPUT.md)
-(`just bench-cms`).
+Single-threaded 4K (`3840 × 2160`) noisy-photo and CMYK benchmarks against stock C Little CMS 2.20, C Little CMS 2.20 `+FastFloat`, `moxcms 0.9.2`, `qcms 0.3.0`, `tintbox 0.5.0`, and `iccDEV` (AMD Ryzen 9 7950X, default Cargo SIMD features without `-C target-cpu`, interleaved via `zenbench`):
 
 <p>
   <img alt="Display P3 to sRGB RGB8 photo throughput across 7 CMS engines (zenbench)" src="https://raw.githubusercontent.com/imazen/lcms/main/benchmarks/charts/p3-photo-rgb8.svg" width="49%">
   <img alt="17x17x17 RGB CLUT RGB8 photo throughput across 7 CMS engines (zenbench)" src="https://raw.githubusercontent.com/imazen/lcms/main/benchmarks/charts/lut-photo-rgb8.svg" width="49%">
 </p>
 
-Charts generated directly from `benchmarks/cms-shootout_2026-12-08.csv` via `zenbench data read --save-charts` (see [Transform throughput](https://github.com/imazen/lcms/blob/main/rust/docs/TRANSFORM-THROUGHPUT.md) for float and CMYK charts).
+- **Bit-exact vs C Little CMS 2.20 (`0` differing samples):** On 4K Display P3 → sRGB photos, `lcms 0.1.2` runs in **10.7 ms** (`RGB8`), **12.6 ms** (`RGBA8`), **12.9 ms** (`BGRA8`), and **13.0 ms** (`RGB8 → RGBA8`) — **4.6–7× faster** than stock C, **1.5–1.7× faster** than C `+FastFloat`, and **2.1× faster** than `moxcms 0.9.2` `high-prec`. On 8-bit `GRAY8 → GRAY8/RGB8/RGBA8`, `lcms` runs at **1.9–3.5 ms** (tied with or faster than `moxcms`, **29–33× faster** than C `+FastFloat`). On 3D RGB CLUTs (`24.6–25.1 ms`, `≤1` LSB) and 4D CMYK LUTs (`16.0 µs`), `lcms` is **5.2–7.3× faster** than C `+FastFloat` and **2.7× faster** than `moxcms` tetrahedral.
+- **Accuracy disclosed alongside speed:** All integer engines are within `≤1` LSB on 8-bit matrix-shapers; on 16-bit matrix-shapers, Little CMS's default 33³ CLUT optimizer (both C and Rust) trades dark-toe accuracy (`2,100` LSB vs `f64`) for speed unless `flags::NO_OPTIMIZE` is set. For float matrix-shapers, opt-in `FloatCurveMode::SampledSdr` runs in **24.9 ms** (**6.4× faster** than C `+FastFloat`, `3.9e-7` max error, unbounded).
+- **Full 24-route tables, `f64` error audit, charts, and CSVs:** See [Transform throughput & accuracy](https://github.com/imazen/lcms/blob/main/rust/docs/TRANSFORM-THROUGHPUT.md) (`just bench-cms`, charts generated from `benchmarks/cms-shootout_2026-12-08.csv` via `zenbench data read --save-charts`).
 
 ## C and C++ users
 
@@ -154,7 +99,7 @@ edition, with new features and direct support.
 The port covers profile I/O, curves and interpolation, pixel formatting,
 linking, black-point and gamut operations, and colorimetry.
 
-- [Porting map](https://github.com/imazen/lcms/blob/main/PORTING.md): the
+- [Porting map](https://github.com/imazen/lcms/blob/main/rust/docs/PORTING.md): the
   differential gate for each module.
 - [Conformance audit](https://github.com/imazen/lcms/blob/main/rust/docs/CONFORMANCE.md):
   ICC.1 coverage, the behavior modes, and known differences.
