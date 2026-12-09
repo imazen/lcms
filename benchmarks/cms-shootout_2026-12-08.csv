@@ -1,0 +1,267 @@
+revision,case,engine,mean_ns,mad_ns,rounds,megapixels_s
+bf1ffad6,p3-rgb8,Rust lcms (default),12400000.0,800000.0,6,668.00
+bf1ffad6,p3-rgb8,C Little CMS 2.20 (default),56800000.0,400000.0,6,146.00
+bf1ffad6,p3-rgb8,Rust lcms (no-cache),11700000.0,300000.0,6,709.00
+bf1ffad6,p3-rgb8,C Little CMS 2.20 (no-cache),59500000.0,2500000.0,6,139.00
+bf1ffad6,p3-rgb8,Rust lcms (no-optimize),817100000.0,18500000.0,6,10.20
+bf1ffad6,p3-rgb8,C Little CMS 2.20 + FastFloat,20400000.0,1000000.0,6,407.00
+bf1ffad6,p3-rgb8,iccDEV (IccProfLib),499800000.0,7000000.0,6,16.60
+bf1ffad6,p3-rgb8,moxcms 0.9.2 (default),10100000.0,500000.0,6,818.00
+bf1ffad6,p3-rgb8,moxcms 0.9.2 (tetra+high),10500000.0,1200000.0,6,789.00
+bf1ffad6,p3-rgb8,moxcms 0.9.2 (high-prec),27900000.0,2500000.0,6,297.00
+bf1ffad6,p3-rgb8,qcms 0.3.0,9600000.0,500000.0,6,865.00
+bf1ffad6,p3-rgb8,tintbox 0.5.0 (lcms2-compat),68200000.0,2200000.0,6,122.00
+bf1ffad6,p3-rgb8,tintbox 0.5.0 (accurate-fast),765800000.0,11600000.0,6,10.80
+bf1ffad6,p3-rgba8,Rust lcms (default),20400000.0,400000.0,6,406.00
+bf1ffad6,p3-rgba8,C Little CMS 2.20 (default),93000000.0,3500000.0,6,89.20
+bf1ffad6,p3-rgba8,Rust lcms (no-cache),19900000.0,100000.0,6,416.00
+bf1ffad6,p3-rgba8,C Little CMS 2.20 (no-cache),93700000.0,2400000.0,6,88.50
+bf1ffad6,p3-rgba8,Rust lcms (no-optimize),834400000.0,12400000.0,6,9.94
+bf1ffad6,p3-rgba8,C Little CMS 2.20 + FastFloat,20500000.0,300000.0,6,405.00
+bf1ffad6,p3-rgba8,iccDEV (IccProfLib),495600000.0,9800000.0,6,16.70
+bf1ffad6,p3-rgba8,moxcms 0.9.2 (default),11600000.0,800000.0,6,715.00
+bf1ffad6,p3-rgba8,moxcms 0.9.2 (tetra+high),14100000.0,200000.0,6,587.00
+bf1ffad6,p3-rgba8,moxcms 0.9.2 (high-prec),31900000.0,600000.0,6,260.00
+bf1ffad6,p3-rgba8,qcms 0.3.0,17000000.0,0.0,6,487.00
+bf1ffad6,p3-rgba8,tintbox 0.5.0 (lcms2-compat),135100000.0,4700000.0,6,61.40
+bf1ffad6,p3-rgba8,tintbox 0.5.0 (accurate-fast),817900000.0,19300000.0,6,10.10
+bf1ffad6,p3-rgb16,Rust lcms (default),41900000.0,500000.0,6,198.00
+bf1ffad6,p3-rgb16,C Little CMS 2.20 (default),112700000.0,1600000.0,6,73.60
+bf1ffad6,p3-rgb16,Rust lcms (no-cache),39800000.0,600000.0,6,208.00
+bf1ffad6,p3-rgb16,C Little CMS 2.20 (no-cache),94400000.0,3400000.0,6,87.90
+bf1ffad6,p3-rgb16,Rust lcms (no-optimize),793100000.0,17200000.0,6,10.50
+bf1ffad6,p3-rgb16,C Little CMS 2.20 + FastFloat,112300000.0,2300000.0,6,73.80
+bf1ffad6,p3-rgb16,iccDEV (IccProfLib),485000000.0,4900000.0,6,17.10
+bf1ffad6,p3-rgb16,moxcms 0.9.2 (default),33800000.0,900000.0,6,245.00
+bf1ffad6,p3-rgb16,moxcms 0.9.2 (tetra+high),34000000.0,1800000.0,6,244.00
+bf1ffad6,p3-rgb16,moxcms 0.9.2 (high-prec),35500000.0,1000000.0,6,233.00
+bf1ffad6,p3-rgb16,tintbox 0.5.0 (lcms2-compat),205800000.0,2200000.0,6,40.30
+bf1ffad6,p3-rgb16,tintbox 0.5.0 (accurate-fast),1072400000.0,27200000.0,6,7.73
+bf1ffad6,p3-rgbf32,Rust lcms (default),250700000.0,2100000.0,6,33.10
+bf1ffad6,p3-rgbf32,C Little CMS 2.20 (default),1145400000.0,10400000.0,6,7.24
+bf1ffad6,p3-rgbf32,Rust lcms (sampled float curves),29200000.0,300000.0,6,284.00
+bf1ffad6,p3-rgbf32,C Little CMS 2.20 + FastFloat,169200000.0,2400000.0,6,49.00
+bf1ffad6,p3-rgbf32,iccDEV (IccProfLib),460900000.0,2100000.0,6,18.00
+bf1ffad6,p3-rgbf32,moxcms 0.9.2 (default),29700000.0,200000.0,6,279.00
+bf1ffad6,p3-rgbf32,moxcms 0.9.2 (high-prec),364500000.0,2600000.0,6,22.80
+bf1ffad6,p3-rgbf32,tintbox 0.5.0 (lcms2-compat),1152900000.0,20800000.0,6,7.19
+bf1ffad6,p3-rgbaf32,Rust lcms (default),269100000.0,3800000.0,6,30.80
+bf1ffad6,p3-rgbaf32,C Little CMS 2.20 (default),1188400000.0,24100000.0,6,6.98
+bf1ffad6,p3-rgbaf32,Rust lcms (sampled float curves),40500000.0,1100000.0,6,205.00
+bf1ffad6,p3-rgbaf32,C Little CMS 2.20 + FastFloat,178100000.0,7400000.0,6,46.60
+bf1ffad6,p3-rgbaf32,iccDEV (IccProfLib),501900000.0,12200000.0,6,16.50
+bf1ffad6,p3-rgbaf32,moxcms 0.9.2 (default),38500000.0,2200000.0,6,215.00
+bf1ffad6,p3-rgbaf32,moxcms 0.9.2 (high-prec),375900000.0,7300000.0,6,22.10
+bf1ffad6,p3-rgbaf32,tintbox 0.5.0 (lcms2-compat),1226300000.0,40500000.0,6,6.76
+bf1ffad6,p3-noise-rgbf32,Rust lcms (default),253800000.0,10900000.0,6,32.70
+bf1ffad6,p3-noise-rgbf32,C Little CMS 2.20 (default),1171700000.0,39300000.0,6,7.08
+bf1ffad6,p3-noise-rgbf32,Rust lcms (sampled float curves),34000000.0,1600000.0,6,244.00
+bf1ffad6,p3-noise-rgbf32,C Little CMS 2.20 + FastFloat,239700000.0,13600000.0,6,34.60
+bf1ffad6,p3-noise-rgbf32,iccDEV (IccProfLib),527300000.0,17100000.0,6,15.70
+bf1ffad6,p3-noise-rgbf32,moxcms 0.9.2 (default),26900000.0,700000.0,6,308.00
+bf1ffad6,p3-noise-rgbf32,moxcms 0.9.2 (high-prec),389700000.0,5500000.0,6,21.30
+bf1ffad6,p3-noise-rgbf32,tintbox 0.5.0 (lcms2-compat),1182200000.0,25700000.0,6,7.02
+bf1ffad6,adobe-rgb8,Rust lcms (default),12300000.0,100000.0,6,674.00
+bf1ffad6,adobe-rgb8,C Little CMS 2.20 (default),53200000.0,200000.0,6,156.00
+bf1ffad6,adobe-rgb8,Rust lcms (no-cache),11000000.0,100000.0,6,751.00
+bf1ffad6,adobe-rgb8,C Little CMS 2.20 (no-cache),53200000.0,300000.0,6,156.00
+bf1ffad6,adobe-rgb8,Rust lcms (no-optimize),763000000.0,4500000.0,6,10.90
+bf1ffad6,adobe-rgb8,C Little CMS 2.20 + FastFloat,18500000.0,400000.0,6,448.00
+bf1ffad6,adobe-rgb8,iccDEV (IccProfLib),454100000.0,2600000.0,6,18.30
+bf1ffad6,adobe-rgb8,moxcms 0.9.2 (default),8900000.0,100000.0,6,931.00
+bf1ffad6,adobe-rgb8,moxcms 0.9.2 (tetra+high),9100000.0,300000.0,6,915.00
+bf1ffad6,adobe-rgb8,moxcms 0.9.2 (high-prec),26000000.0,200000.0,6,319.00
+bf1ffad6,adobe-rgb8,qcms 0.3.0,9100000.0,200000.0,6,913.00
+bf1ffad6,adobe-rgb8,tintbox 0.5.0 (lcms2-compat),65100000.0,200000.0,6,128.00
+bf1ffad6,adobe-rgb8,tintbox 0.5.0 (accurate-fast),727400000.0,5500000.0,6,11.40
+bf1ffad6,adobe-rgbf32,Rust lcms (default),239500000.0,2600000.0,6,34.60
+bf1ffad6,adobe-rgbf32,C Little CMS 2.20 (default),1123800000.0,12000000.0,6,7.38
+bf1ffad6,adobe-rgbf32,Rust lcms (sampled float curves),29000000.0,800000.0,6,286.00
+bf1ffad6,adobe-rgbf32,C Little CMS 2.20 + FastFloat,160600000.0,2000000.0,6,51.70
+bf1ffad6,adobe-rgbf32,iccDEV (IccProfLib),435200000.0,13300000.0,6,19.10
+bf1ffad6,adobe-rgbf32,moxcms 0.9.2 (default),28400000.0,500000.0,6,292.00
+bf1ffad6,adobe-rgbf32,moxcms 0.9.2 (high-prec),402700000.0,6500000.0,6,20.60
+bf1ffad6,adobe-rgbf32,tintbox 0.5.0 (lcms2-compat),1136400000.0,28200000.0,6,7.30
+bf1ffad6,lut-rgb8,Rust lcms (default),29500000.0,600000.0,6,281.00
+bf1ffad6,lut-rgb8,C Little CMS 2.20 (default),123600000.0,500000.0,6,67.10
+bf1ffad6,lut-rgb8,Rust lcms (no-cache),25000000.0,600000.0,6,332.00
+bf1ffad6,lut-rgb8,C Little CMS 2.20 (no-cache),110600000.0,2300000.0,6,75.00
+bf1ffad6,lut-rgb8,Rust lcms (no-optimize),1150300000.0,21600000.0,6,7.21
+bf1ffad6,lut-rgb8,C Little CMS 2.20 + FastFloat,87500000.0,1400000.0,6,94.80
+bf1ffad6,lut-rgb8,iccDEV (IccProfLib),365400000.0,10700000.0,6,22.70
+bf1ffad6,lut-rgb8,moxcms 0.9.2 (default),25700000.0,600000.0,6,323.00
+bf1ffad6,lut-rgb8,moxcms 0.9.2 (tetra+high),18800000.0,400000.0,6,441.00
+bf1ffad6,lut-rgb8,moxcms 0.9.2 (high-prec),28500000.0,900000.0,6,291.00
+bf1ffad6,lut-rgb8,qcms 0.3.0,129300000.0,1300000.0,6,64.10
+bf1ffad6,lut-rgb8,tintbox 0.5.0 (lcms2-compat),134200000.0,1900000.0,6,61.80
+bf1ffad6,lut-rgb8,tintbox 0.5.0 (accurate-fast),1174400000.0,53300000.0,6,7.06
+bf1ffad6,lut-rgb16,Rust lcms (default),41000000.0,400000.0,6,202.00
+bf1ffad6,lut-rgb16,C Little CMS 2.20 (default),111800000.0,400000.0,6,74.20
+bf1ffad6,lut-rgb16,Rust lcms (no-cache),38500000.0,1500000.0,6,215.00
+bf1ffad6,lut-rgb16,C Little CMS 2.20 (no-cache),89700000.0,3000000.0,6,92.50
+bf1ffad6,lut-rgb16,Rust lcms (no-optimize),1141900000.0,28600000.0,6,7.26
+bf1ffad6,lut-rgb16,C Little CMS 2.20 + FastFloat,79800000.0,1400000.0,6,104.00
+bf1ffad6,lut-rgb16,iccDEV (IccProfLib),360000000.0,3300000.0,6,23.00
+bf1ffad6,lut-rgb16,moxcms 0.9.2 (default),26100000.0,700000.0,6,318.00
+bf1ffad6,lut-rgb16,moxcms 0.9.2 (tetra+high),36100000.0,700000.0,6,230.00
+bf1ffad6,lut-rgb16,moxcms 0.9.2 (high-prec),35200000.0,400000.0,6,236.00
+bf1ffad6,lut-rgb16,tintbox 0.5.0 (lcms2-compat),204700000.0,5900000.0,6,40.50
+bf1ffad6,lut-rgb16,tintbox 0.5.0 (accurate-fast),1261000000.0,24000000.0,6,6.58
+bf1ffad6,p3-noise-rgb8,Rust lcms (default),12800000.0,1500000.0,6,647.00
+bf1ffad6,p3-noise-rgb8,C Little CMS 2.20 (default),57200000.0,1200000.0,6,145.00
+bf1ffad6,p3-noise-rgb8,Rust lcms (no-cache),11800000.0,400000.0,6,704.00
+bf1ffad6,p3-noise-rgb8,C Little CMS 2.20 (no-cache),56700000.0,800000.0,6,146.00
+bf1ffad6,p3-noise-rgb8,Rust lcms (no-optimize),824200000.0,10000000.0,6,10.10
+bf1ffad6,p3-noise-rgb8,C Little CMS 2.20 + FastFloat,19200000.0,300000.0,6,432.00
+bf1ffad6,p3-noise-rgb8,iccDEV (IccProfLib),594100000.0,13900000.0,6,14.00
+bf1ffad6,p3-noise-rgb8,moxcms 0.9.2 (default),9400000.0,400000.0,6,884.00
+bf1ffad6,p3-noise-rgb8,moxcms 0.9.2 (tetra+high),9500000.0,100000.0,6,873.00
+bf1ffad6,p3-noise-rgb8,moxcms 0.9.2 (high-prec),26900000.0,200000.0,6,309.00
+bf1ffad6,p3-noise-rgb8,qcms 0.3.0,10300000.0,200000.0,6,809.00
+bf1ffad6,p3-noise-rgb8,tintbox 0.5.0 (lcms2-compat),67500000.0,1500000.0,6,123.00
+bf1ffad6,p3-noise-rgb8,tintbox 0.5.0 (accurate-fast),830100000.0,7900000.0,6,9.99
+bf1ffad6,p3-noise-rgb16,Rust lcms (default),43900000.0,800000.0,6,189.00
+bf1ffad6,p3-noise-rgb16,C Little CMS 2.20 (default),141300000.0,3200000.0,6,58.70
+bf1ffad6,p3-noise-rgb16,Rust lcms (no-cache),41600000.0,400000.0,6,199.00
+bf1ffad6,p3-noise-rgb16,C Little CMS 2.20 (no-cache),131000000.0,1300000.0,6,63.30
+bf1ffad6,p3-noise-rgb16,Rust lcms (no-optimize),802100000.0,2400000.0,6,10.30
+bf1ffad6,p3-noise-rgb16,C Little CMS 2.20 + FastFloat,142900000.0,600000.0,6,58.10
+bf1ffad6,p3-noise-rgb16,iccDEV (IccProfLib),579900000.0,4200000.0,6,14.30
+bf1ffad6,p3-noise-rgb16,moxcms 0.9.2 (default),35500000.0,300000.0,6,234.00
+bf1ffad6,p3-noise-rgb16,moxcms 0.9.2 (tetra+high),35100000.0,700000.0,6,236.00
+bf1ffad6,p3-noise-rgb16,moxcms 0.9.2 (high-prec),35300000.0,500000.0,6,235.00
+bf1ffad6,p3-noise-rgb16,tintbox 0.5.0 (lcms2-compat),255900000.0,3400000.0,6,32.40
+bf1ffad6,p3-noise-rgb16,tintbox 0.5.0 (accurate-fast),1186400000.0,4300000.0,6,6.99
+bf1ffad6,lut-noise-rgb8,Rust lcms (default),32100000.0,300000.0,6,258.00
+bf1ffad6,lut-noise-rgb8,C Little CMS 2.20 (default),163900000.0,5300000.0,6,50.60
+bf1ffad6,lut-noise-rgb8,Rust lcms (no-cache),26900000.0,300000.0,6,308.00
+bf1ffad6,lut-noise-rgb8,C Little CMS 2.20 (no-cache),158300000.0,6200000.0,6,52.40
+bf1ffad6,lut-noise-rgb8,Rust lcms (no-optimize),1196800000.0,20500000.0,6,6.93
+bf1ffad6,lut-noise-rgb8,C Little CMS 2.20 + FastFloat,133500000.0,3300000.0,6,62.10
+bf1ffad6,lut-noise-rgb8,iccDEV (IccProfLib),457800000.0,10600000.0,6,18.10
+bf1ffad6,lut-noise-rgb8,moxcms 0.9.2 (default),27200000.0,400000.0,6,305.00
+bf1ffad6,lut-noise-rgb8,moxcms 0.9.2 (tetra+high),69400000.0,900000.0,6,119.00
+bf1ffad6,lut-noise-rgb8,moxcms 0.9.2 (high-prec),96000000.0,900000.0,6,86.40
+bf1ffad6,lut-noise-rgb8,qcms 0.3.0,225000000.0,2000000.0,6,36.90
+bf1ffad6,lut-noise-rgb8,tintbox 0.5.0 (lcms2-compat),179000000.0,4100000.0,6,46.30
+bf1ffad6,lut-noise-rgb8,tintbox 0.5.0 (accurate-fast),1240900000.0,34000000.0,6,6.68
+bf1ffad6,lut-noise-rgb16,Rust lcms (default),44500000.0,1700000.0,6,187.00
+bf1ffad6,lut-noise-rgb16,C Little CMS 2.20 (default),142200000.0,1300000.0,6,58.30
+bf1ffad6,lut-noise-rgb16,Rust lcms (no-cache),43000000.0,2000000.0,6,193.00
+bf1ffad6,lut-noise-rgb16,C Little CMS 2.20 (no-cache),132500000.0,2100000.0,6,62.60
+bf1ffad6,lut-noise-rgb16,Rust lcms (no-optimize),1193800000.0,29500000.0,6,6.95
+bf1ffad6,lut-noise-rgb16,C Little CMS 2.20 + FastFloat,122700000.0,4700000.0,6,67.60
+bf1ffad6,lut-noise-rgb16,iccDEV (IccProfLib),455500000.0,12500000.0,6,18.20
+bf1ffad6,lut-noise-rgb16,moxcms 0.9.2 (default),34000000.0,1900000.0,6,244.00
+bf1ffad6,lut-noise-rgb16,moxcms 0.9.2 (tetra+high),124100000.0,2400000.0,6,66.80
+bf1ffad6,lut-noise-rgb16,moxcms 0.9.2 (high-prec),124400000.0,2600000.0,6,66.70
+bf1ffad6,lut-noise-rgb16,tintbox 0.5.0 (lcms2-compat),260300000.0,7300000.0,6,31.90
+bf1ffad6,lut-noise-rgb16,tintbox 0.5.0 (accurate-fast),1359600000.0,74300000.0,6,6.10
+bf1ffad6,p3-photo-rgb8,Rust lcms (default),11400000.0,100000.0,6,729.00
+bf1ffad6,p3-photo-rgb8,C Little CMS 2.20 (default),52400000.0,700000.0,6,158.00
+bf1ffad6,p3-photo-rgb8,Rust lcms (no-cache),10900000.0,100000.0,6,763.00
+bf1ffad6,p3-photo-rgb8,C Little CMS 2.20 (no-cache),52100000.0,700000.0,6,159.00
+bf1ffad6,p3-photo-rgb8,Rust lcms (no-optimize),778000000.0,1100000.0,6,10.70
+bf1ffad6,p3-photo-rgb8,C Little CMS 2.20 + FastFloat,18100000.0,200000.0,6,459.00
+bf1ffad6,p3-photo-rgb8,iccDEV (IccProfLib),481200000.0,4200000.0,6,17.20
+bf1ffad6,p3-photo-rgb8,moxcms 0.9.2 (default),8900000.0,100000.0,6,936.00
+bf1ffad6,p3-photo-rgb8,moxcms 0.9.2 (tetra+high),9100000.0,200000.0,6,914.00
+bf1ffad6,p3-photo-rgb8,moxcms 0.9.2 (high-prec),25600000.0,200000.0,6,324.00
+bf1ffad6,p3-photo-rgb8,qcms 0.3.0,9300000.0,200000.0,6,890.00
+bf1ffad6,p3-photo-rgb8,tintbox 0.5.0 (lcms2-compat),62600000.0,500000.0,6,132.00
+bf1ffad6,p3-photo-rgb8,tintbox 0.5.0 (accurate-fast),730900000.0,5600000.0,6,11.30
+bf1ffad6,p3-photo-rgb16,Rust lcms (default),39800000.0,300000.0,6,208.00
+bf1ffad6,p3-photo-rgb16,C Little CMS 2.20 (default),132500000.0,600000.0,6,62.60
+bf1ffad6,p3-photo-rgb16,Rust lcms (no-cache),36900000.0,200000.0,6,225.00
+bf1ffad6,p3-photo-rgb16,C Little CMS 2.20 (no-cache),125100000.0,800000.0,6,66.30
+bf1ffad6,p3-photo-rgb16,Rust lcms (no-optimize),774600000.0,2400000.0,6,10.70
+bf1ffad6,p3-photo-rgb16,C Little CMS 2.20 + FastFloat,134600000.0,2100000.0,6,61.60
+bf1ffad6,p3-photo-rgb16,iccDEV (IccProfLib),477200000.0,5200000.0,6,17.40
+bf1ffad6,p3-photo-rgb16,moxcms 0.9.2 (default),31000000.0,300000.0,6,268.00
+bf1ffad6,p3-photo-rgb16,moxcms 0.9.2 (tetra+high),30800000.0,400000.0,6,269.00
+bf1ffad6,p3-photo-rgb16,moxcms 0.9.2 (high-prec),30700000.0,300000.0,6,270.00
+bf1ffad6,p3-photo-rgb16,tintbox 0.5.0 (lcms2-compat),245400000.0,4000000.0,6,33.80
+bf1ffad6,p3-photo-rgb16,tintbox 0.5.0 (accurate-fast),1060100000.0,2500000.0,6,7.82
+bf1ffad6,p3-photo-rgbf32,Rust lcms (default),239600000.0,3100000.0,6,34.60
+bf1ffad6,p3-photo-rgbf32,C Little CMS 2.20 (default),1125600000.0,25800000.0,6,7.37
+bf1ffad6,p3-photo-rgbf32,Rust lcms (sampled float curves),24900000.0,200000.0,6,333.00
+bf1ffad6,p3-photo-rgbf32,C Little CMS 2.20 + FastFloat,158900000.0,300000.0,6,52.20
+bf1ffad6,p3-photo-rgbf32,iccDEV (IccProfLib),452000000.0,3000000.0,6,18.30
+bf1ffad6,p3-photo-rgbf32,moxcms 0.9.2 (default),23000000.0,300000.0,6,360.00
+bf1ffad6,p3-photo-rgbf32,moxcms 0.9.2 (high-prec),360400000.0,2100000.0,6,23.00
+bf1ffad6,p3-photo-rgbf32,tintbox 0.5.0 (lcms2-compat),1136500000.0,10700000.0,6,7.30
+bf1ffad6,lut-photo-rgb8,Rust lcms (default),30700000.0,500000.0,6,271.00
+bf1ffad6,lut-photo-rgb8,C Little CMS 2.20 (default),165100000.0,4600000.0,6,50.20
+bf1ffad6,lut-photo-rgb8,Rust lcms (no-cache),24800000.0,300000.0,6,335.00
+bf1ffad6,lut-photo-rgb8,C Little CMS 2.20 (no-cache),155400000.0,4000000.0,6,53.40
+bf1ffad6,lut-photo-rgb8,Rust lcms (no-optimize),1205700000.0,11600000.0,6,6.88
+bf1ffad6,lut-photo-rgb8,C Little CMS 2.20 + FastFloat,132600000.0,3600000.0,6,62.60
+bf1ffad6,lut-photo-rgb8,iccDEV (IccProfLib),441100000.0,5100000.0,6,18.80
+bf1ffad6,lut-photo-rgb8,moxcms 0.9.2 (default),23800000.0,1000000.0,6,349.00
+bf1ffad6,lut-photo-rgb8,moxcms 0.9.2 (tetra+high),69600000.0,300000.0,6,119.00
+bf1ffad6,lut-photo-rgb8,moxcms 0.9.2 (high-prec),93100000.0,500000.0,6,89.10
+bf1ffad6,lut-photo-rgb8,qcms 0.3.0,218200000.0,1300000.0,6,38.00
+bf1ffad6,lut-photo-rgb8,tintbox 0.5.0 (lcms2-compat),175300000.0,5700000.0,6,47.30
+bf1ffad6,lut-photo-rgb8,tintbox 0.5.0 (accurate-fast),1230700000.0,25100000.0,6,6.74
+bf1ffad6,lut-photo-rgb16,Rust lcms (default),40400000.0,300000.0,6,206.00
+bf1ffad6,lut-photo-rgb16,C Little CMS 2.20 (default),133300000.0,1000000.0,6,62.20
+bf1ffad6,lut-photo-rgb16,Rust lcms (no-cache),36900000.0,200000.0,6,225.00
+bf1ffad6,lut-photo-rgb16,C Little CMS 2.20 (no-cache),124200000.0,1000000.0,6,66.80
+bf1ffad6,lut-photo-rgb16,Rust lcms (no-optimize),1150100000.0,6500000.0,6,7.21
+bf1ffad6,lut-photo-rgb16,C Little CMS 2.20 + FastFloat,112500000.0,700000.0,6,73.70
+bf1ffad6,lut-photo-rgb16,iccDEV (IccProfLib),429200000.0,2400000.0,6,19.30
+bf1ffad6,lut-photo-rgb16,moxcms 0.9.2 (default),25600000.0,200000.0,6,324.00
+bf1ffad6,lut-photo-rgb16,moxcms 0.9.2 (tetra+high),105000000.0,1000000.0,6,79.00
+bf1ffad6,lut-photo-rgb16,moxcms 0.9.2 (high-prec),105600000.0,700000.0,6,78.60
+bf1ffad6,lut-photo-rgb16,tintbox 0.5.0 (lcms2-compat),242200000.0,800000.0,6,34.20
+bf1ffad6,lut-photo-rgb16,tintbox 0.5.0 (accurate-fast),1279200000.0,8600000.0,6,6.48
+bf1ffad6,lut-photo-rgbf32,Rust lcms (default),488700000.0,6800000.0,6,17.00
+bf1ffad6,lut-photo-rgbf32,C Little CMS 2.20 (default),1534400000.0,17200000.0,6,5.41
+bf1ffad6,lut-photo-rgbf32,C Little CMS 2.20 + FastFloat,208700000.0,4500000.0,6,39.70
+bf1ffad6,lut-photo-rgbf32,iccDEV (IccProfLib),417100000.0,6500000.0,6,19.90
+bf1ffad6,lut-photo-rgbf32,moxcms 0.9.2 (default),51700000.0,1700000.0,6,160.00
+bf1ffad6,lut-photo-rgbf32,moxcms 0.9.2 (high-prec),171400000.0,4700000.0,6,48.40
+bf1ffad6,lut-photo-rgbf32,tintbox 0.5.0 (lcms2-compat),1434500000.0,15300000.0,6,5.78
+bf1ffad6,lut-rgbf32,Rust lcms (default),499000000.0,9400000.0,6,16.60
+bf1ffad6,lut-rgbf32,C Little CMS 2.20 (default),1549100000.0,49900000.0,6,5.35
+bf1ffad6,lut-rgbf32,C Little CMS 2.20 + FastFloat,124900000.0,5200000.0,6,66.40
+bf1ffad6,lut-rgbf32,iccDEV (IccProfLib),342200000.0,4100000.0,6,24.20
+bf1ffad6,lut-rgbf32,moxcms 0.9.2 (default),52500000.0,1100000.0,6,158.00
+bf1ffad6,lut-rgbf32,moxcms 0.9.2 (high-prec),60400000.0,900000.0,6,137.00
+bf1ffad6,lut-rgbf32,tintbox 0.5.0 (lcms2-compat),1430700000.0,40900000.0,6,5.80
+bf1ffad6,lut-cmyk8-rgb8,Rust lcms (default),17300.0,400.0,20,236.00
+bf1ffad6,lut-cmyk8-rgb8,C Little CMS 2.20 (default),111900.0,4700.0,20,36.60
+bf1ffad6,lut-cmyk8-rgb8,Rust lcms (no-cache),16000.0,900.0,20,256.00
+bf1ffad6,lut-cmyk8-rgb8,C Little CMS 2.20 (no-cache),108400.0,3100.0,20,37.80
+bf1ffad6,lut-cmyk8-rgb8,Rust lcms (no-cache + BPC),16800.0,400.0,20,243.00
+bf1ffad6,lut-cmyk8-rgb8,Rust lcms (no-optimize),643700.0,14600.0,20,6.36
+bf1ffad6,lut-cmyk8-rgb8,C Little CMS 2.20 + FastFloat,116400.0,6200.0,20,35.20
+bf1ffad6,lut-cmyk8-rgb8,iccDEV (IccProfLib),196000.0,11100.0,20,20.90
+bf1ffad6,lut-cmyk8-rgb8,moxcms 0.9.2 (default),21500.0,900.0,20,190.00
+bf1ffad6,lut-cmyk8-rgb8,moxcms 0.9.2 (tetra+high),20300.0,700.0,20,201.00
+bf1ffad6,lut-cmyk8-rgb8,moxcms 0.9.2 (high-prec),22700.0,900.0,20,180.00
+bf1ffad6,lut-cmyk8-rgb8,qcms 0.3.0,109500.0,2700.0,20,37.40
+bf1ffad6,lut-cmyk8-rgb8,tintbox 0.5.0 (lcms2-compat),286300.0,10900.0,20,14.30
+bf1ffad6,lut-cmyk8-rgb8,tintbox 0.5.0 (accurate-fast),750300.0,31100.0,20,5.46
+bf1ffad6,lut-cmyk16-rgb16,Rust lcms (default),22000.0,600.0,20,186.00
+bf1ffad6,lut-cmyk16-rgb16,C Little CMS 2.20 (default),107000.0,2800.0,20,38.30
+bf1ffad6,lut-cmyk16-rgb16,Rust lcms (no-cache),21500.0,500.0,20,191.00
+bf1ffad6,lut-cmyk16-rgb16,C Little CMS 2.20 (no-cache),99900.0,4700.0,20,41.00
+bf1ffad6,lut-cmyk16-rgb16,Rust lcms (no-cache + BPC),21800.0,500.0,20,188.00
+bf1ffad6,lut-cmyk16-rgb16,Rust lcms (no-optimize),630000.0,15500.0,20,6.50
+bf1ffad6,lut-cmyk16-rgb16,C Little CMS 2.20 + FastFloat,104800.0,3500.0,20,39.10
+bf1ffad6,lut-cmyk16-rgb16,iccDEV (IccProfLib),190700.0,6600.0,20,21.50
+bf1ffad6,lut-cmyk16-rgb16,moxcms 0.9.2 (default),19800.0,600.0,20,207.00
+bf1ffad6,lut-cmyk16-rgb16,moxcms 0.9.2 (tetra+high),32600.0,1400.0,20,126.00
+bf1ffad6,lut-cmyk16-rgb16,moxcms 0.9.2 (high-prec),34100.0,2300.0,20,120.00
+bf1ffad6,lut-cmyk16-rgb16,tintbox 0.5.0 (lcms2-compat),272700.0,12500.0,20,15.00
+bf1ffad6,lut-cmyk16-rgb16,tintbox 0.5.0 (accurate-fast),799100.0,24600.0,20,5.13
+bf1ffad6,lut-cmykf32-rgbf32,Rust lcms (default),289600.0,10900.0,20,14.10
+bf1ffad6,lut-cmykf32-rgbf32,C Little CMS 2.20 (default),843600.0,30700.0,20,4.86
+bf1ffad6,lut-cmykf32-rgbf32,Rust lcms (no-cache + BPC),291800.0,17000.0,20,14.00
+bf1ffad6,lut-cmykf32-rgbf32,C Little CMS 2.20 (no-cache),859600.0,24500.0,20,4.77
+bf1ffad6,lut-cmykf32-rgbf32,C Little CMS 2.20 + FastFloat,84100.0,2300.0,20,48.70
+bf1ffad6,lut-cmykf32-rgbf32,iccDEV (IccProfLib),179100.0,9300.0,20,22.90
+bf1ffad6,lut-cmykf32-rgbf32,moxcms 0.9.2 (default),37300.0,1300.0,20,110.00
+bf1ffad6,lut-cmykf32-rgbf32,moxcms 0.9.2 (high-prec),38500.0,1300.0,20,106.00
+bf1ffad6,lut-cmykf32-rgbf32,tintbox 0.5.0 (lcms2-compat),910800.0,37900.0,20,4.50

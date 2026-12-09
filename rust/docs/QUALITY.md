@@ -1,4 +1,10 @@
-# Rust quality review
+# Rust quality review (historical, pre-0.1.0)
+
+> **Historical snapshot:** This audit was recorded prior to `0.1.0` (at
+> `e8a67f81`). Its release-priority items — `how-far` cancellation/progress,
+> `whereat` error traces, crates.io packaging with `README.crates.md`, and
+> multi-platform `.github/workflows` CI — have since been implemented and
+> shipped in `0.1.0`–`0.1.1`. See `CHANGELOG.md` for current release details.
 
 This review covers the Rust API, the C migration surfaces, and the workspace
 package at the SpecDefault change. The prior behavior baseline is

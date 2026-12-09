@@ -1,8 +1,11 @@
 # Packed transform throughput
 
 Run from `rust/`. The comparison uses the public `lcms::api::Plan` with
-reused scratch, stock C Little CMS 2.20, and moxcms 0.9.2 with its default
-SIMD features and CICP transfer substitution disabled.
+reused scratch, stock C Little CMS 2.20 (`lcms-cref`, the same C engine
+wrapped by the `lcms2` crate), `moxcms 0.9.2` with its default SIMD features
+and CICP transfer substitution disabled, `qcms 0.3.0` (with
+`precache_output_transform()`, 8-bit formats), and `tintbox 0.5.0`
+(`features = ["simd"]`, `OptimizationStrategy::Lcms2Compat`).
 
 ```sh
 just bench-cms
@@ -39,7 +42,113 @@ for the run below are:
 | `DisplayP3Compat-v4.icc` | `231752984cd4a5278e1b8d2390fe496767d4511fc81f54e1a5c69ae9ab4c42b5` |
 | `AdobeCompat-v2.icc` | `60fb2adecacf82132db0b1c09b303316f3bbd9e2823e7ba096d01627d12d57c9` |
 
-## Measured routes
+## Current shootout (`v0.1.1`, December 8, 2026)
+
+Measured on an AMD Ryzen 9 7950X (x86-64, single thread, `rustc 1.99.1`,
+`gcc 11.4.0`, `zenbench 0.1.11`, release profile with thin LTO and
+`codegen-units = 1`, no `-C target-cpu`). Arms are interleaved within each
+group (6 rounds per 4K RGB route, 20 rounds per 4096-pixel CMYK row). Three
+input distributions are measured on RGB routes: **structured** (repeating issue
+3 pattern), **photo** (smooth 2D multi-frequency color field + σ ≈ 3/255
+sensor noise — locally coherent like a real photograph while defeating 1-pixel
+caches), and **noise** (uniform white noise — worst-case branch/cache entropy).
+
+Modes measured:
+- **`lcms 0.1.1`**: default (Little CMS 2.20 bit-exact optimizer), `no-cache` (`flags::NO_CACHE`), `no-optimize` (`flags::NO_OPTIMIZE`, integer routes), and `SampledSdr` (`approximate_float_curves(true)`, float matrix routes).
+- **C Little CMS 2.20**: stock `-O2 -fno-strict-aliasing` (`lcms-cref`, same C engine wrapped by `lcms2`), plus **`+FastFloat`** (upstream GPL-3.0 `plugins/fast_float`, opt-in via `--features little-cms-api,lcms-cref/fast-float`).
+- **`iccDEV` (`IccProfLib 2.4.2.6`)**: ICC's official C++ reference CMM (`CIccCmm`, tetrahedral interpolation, optional via `LCMS_BENCH_ICCDEV_SRC` + `LCMS_BENCH_ICCDEV_LIB`).
+- **`moxcms 0.9.2`**: `default` (`prefer_fixed_point: true`, `Linear`, `BarycentricWeightScale::Low`, ICC.1 `[0, 1]` clamped float), `tetra+high` (`prefer_fixed_point: true`, `Tetrahedral`, `BarycentricWeightScale::High`, `allow_extended_range_rgb_xyz: true`), and `high-prec` (`prefer_fixed_point: false`, `Tetrahedral`, `High`, `allow_extended_range_rgb_xyz: true`). Default Cargo SIMD features (AVX2) in main table; opt-in AVX-512 results listed separately below.
+- **`qcms 0.3.0`**: 8-bit routes (`RGB8`, `RGBA8`, `CMYK8 → RGB8`) with `precache_output_transform()`.
+- **`tintbox 0.5.0`** (`features = ["simd"]`): `Lcms2Compat` (stock Little CMS optimizer) and `AccurateFast` (`tintbox`'s default lossless `NO_OPTIMIZE` mode). `tintbox`'s `simd` feature selects instruction sets at compile time via `wide` (SSE2 on default x86-64 builds unless compiled with `-C target-cpu=x86-64-v3`), whereas `lcms`, `moxcms`, and `qcms` detect AVX2/SSE/NEON at runtime.
+
+### Throughput across all 7 engines (`benchmarks/cms-shootout_2026-12-08.csv`, 266 arms)
+
+Charts below were rendered directly from `benchmarks/cms-shootout_2026-12-08.csv` with `zenbench data read --save-charts` (adaptive dark/light SVGs, higher `Mpx/s` is better):
+
+```sh
+zenbench data read benchmarks/cms-shootout_2026-12-08.csv \
+  --group p3-photo-rgb8 --group p3-photo-rgbf32 \
+  --group lut-photo-rgb8 --group lut-cmyk8-rgb8 \
+  --save-charts benchmarks/charts
+```
+
+| 4K Display P3 → sRGB (`RGB8`, photo) | 4K Display P3 → sRGB (`RGBF32`, photo) |
+|---|---|
+| ![p3-photo-rgb8](../../benchmarks/charts/p3-photo-rgb8.svg) | ![p3-photo-rgbf32](../../benchmarks/charts/p3-photo-rgbf32.svg) |
+
+| 4K 17³ RGB CLUT (`RGB8`, photo) | 4096-px 9⁴ CMYK → sRGB (`RGB8`) |
+|---|---|
+| ![lut-photo-rgb8](../../benchmarks/charts/lut-photo-rgb8.svg) | ![lut-cmyk8-rgb8](../../benchmarks/charts/lut-cmyk8-rgb8.svg) |
+
+| Source → sRGB | Format & input | `lcms 0.1.1` (def / no-cache) | C Little CMS 2.20 (stock / +FastFloat) | `moxcms 0.9.2` (def / tetra+high / high-prec) | `qcms 0.3.0` | `tintbox 0.5.0` (`Lcms2Compat`) | `iccDEV` |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Display P3 | `RGB8` (structured) | **12.4** / 11.7 ms | 56.8 / 20.4 ms | 10.1 / 10.5 / 27.9 ms | 9.6 ms | 68.2 ms | 499.8 ms |
+| Display P3 | `RGB8` (photo) | **11.4** / 10.9 ms | 52.4 / 18.1 ms | **8.9** / 9.1 / 25.6 ms | 9.3 ms | 62.6 ms | 481.2 ms |
+| Display P3 | `RGB8` (noise) | **11.8** / 11.8 ms | 57.2 / 19.2 ms | **9.4** / 9.5 / 26.9 ms | 10.3 ms | 67.5 ms | 594.1 ms |
+| Display P3 | `RGBA8` | **20.4** / 19.9 ms | 93.0 / 20.5 ms | **11.6** / 14.1 / 31.9 ms | 17.0 ms | 135.1 ms | 495.6 ms |
+| Display P3 | `RGB16` (photo) | 39.8 / 36.9 ms | 132.5 / 134.6 ms | **31.0** / 30.8 / 30.7 ms | — | 245.4 ms | 477.2 ms |
+| Display P3 | `RGB16` (noise) | 43.9 / 41.6 ms | 141.3 / 142.9 ms | **35.5** / 35.1 / 35.3 ms | — | 255.9 ms | 579.9 ms |
+| Display P3 | `RGBF32` (photo) | **239.6 ms** exact / **24.9 ms** sampled | 1,126 / 158.9 ms | **23.0 ms** def / 360.4 ms high-prec | — | 1,136.5 ms | 452.0 ms |
+| Display P3 | `RGBF32` (noise) | **253.8 ms** exact / **34.0 ms** sampled | 1,172 / 239.7 ms | **26.9 ms** def / 389.7 ms high-prec | — | 1,182.2 ms | 527.3 ms |
+| RGB 17³ CLUT | `RGB8` (structured) | **29.5** / 25.0 ms | 123.6 / 87.5 ms | 25.7 / **18.8** / 28.5 ms | 129.3 ms | 134.2 ms | 365.4 ms |
+| RGB 17³ CLUT | `RGB8` (photo) | **30.7** / **24.8 ms** | 165.1 / 132.6 ms | **23.8** / 69.6 / 93.1 ms | 218.2 ms | 175.3 ms | 441.1 ms |
+| RGB 17³ CLUT | `RGB8` (noise) | **32.1** / **26.9 ms** | 163.9 / 133.5 ms | 27.2 / 69.4 / 96.0 ms | 225.0 ms | 179.0 ms | 457.8 ms |
+| RGB 17³ CLUT | `RGB16` (structured) | 41.0 / 38.5 ms | 111.8 / 79.8 ms | **26.1** / 36.1 / 35.2 ms | — | 204.7 ms | 360.0 ms |
+| RGB 17³ CLUT | `RGB16` (photo) | **40.4** / **36.9 ms** | 133.3 / 112.5 ms | **25.6** / 105.0 / 105.6 ms | — | 242.2 ms | 429.2 ms |
+| RGB 17³ CLUT | `RGB16` (noise) | **44.5** / **43.0 ms** | 142.2 / 122.7 ms | **34.0** / 124.1 / 124.4 ms | — | 260.3 ms | 455.5 ms |
+| RGB 17³ CLUT | `RGBF32` (structured) | **499.0 ms** | 1,549 / 124.9 ms | **52.5** / 60.4 ms | — | 1,430.7 ms | 342.2 ms |
+| RGB 17³ CLUT | `RGBF32` (photo) | **488.7 ms** | 1,534 / 208.7 ms | **51.7** / 171.4 ms | — | 1,434.5 ms | 417.1 ms |
+| CMYK 9⁴ CLUT | `CMYK8 → RGB8` (4096 px) | **17.3** / **16.0 µs** | 111.9 / 116.4 µs | 21.5 / 20.3 / 22.7 µs | 109.5 µs | 286.3 µs | 196.0 µs |
+| CMYK 9⁴ CLUT | `CMYK16 → RGB16` (4096 px) | **22.0** / **21.5 µs** | 107.0 / 104.8 µs | **19.8** / 32.6 / 34.1 µs | — | 272.7 µs | 190.7 µs |
+| CMYK 9⁴ CLUT | `CMYKF32 → RGBF32` (4096 px) | **289.6 µs** | 843.6 / 84.1 µs | **37.3** / 38.5 µs | — | 910.8 µs | 179.1 µs |
+
+`NO_OPTIMIZE` / `AccurateFast` (exact `0` LSB integer pipeline eval): `p3-photo-rgb8` `778` / `731 ms`, `p3-photo-rgb16` `775` / `1,060 ms`, `lut-photo-rgb8` `1,206` / `1,231 ms`, `lut-photo-rgb16` `1,150` / `1,279 ms`, `lut-cmyk8` `644` / `750 µs`, `lut-cmyk16` `630` / `799 µs`.
+
+**Opt-in `moxcms` AVX-512 / optimized shaper features** (`moxcms/avx512_shaper_fixed_point_paths`, `moxcms/avx512_shaper_optimized_paths`, `moxcms/avx_shaper_optimized_paths` on this Ryzen 9 7950X):
+- `p3-photo-rgb8`: `moxcms` `high-prec` improves `25.6 → 12.7 ms` (default `10.5 ms`, `tetra+high` `10.4 ms`)
+- `p3-rgba8`: `moxcms` `high-prec` improves `31.9 → 12.4 ms` (default `10.9 ms`)
+- `p3-photo-rgb16`: `moxcms` improves `31.0 / 30.7 → 15.9 / 15.7 ms` (2.0× faster)
+- `p3-photo-rgbf32`: unchanged (`27.3 ms` default / `375.1 ms` high-prec)
+
+### Accuracy vs exact `f64` reference (`LCMS_BENCH_COMPARE_OUTPUTS=1`)
+
+Each engine's first-row output is measured against an **unoptimized double-precision reference** (`C Little CMS 2.20` with `flags::NO_OPTIMIZE` and `Format::RGB_DBL`/`CMYK_DBL → RGB_DBL`). All engines clamp integer formats (`u8`/`u16`) to `[0, 1]`. On float formats, ICC.1:2022 Table 68 specifies clamping parametric curves to `[0, 1]` (followed by `moxcms` default, `iccDEV`, `C FastFloat`, and `lcms` `BehaviorMode::SpecExact`), whereas stock Little CMS 2.20 (`lcms` default) is intentionally unbounded for wide-gamut/HDR float workflows; **in-gamut `[0, 1]`** error is shown separately so clamping policy is never conflated with numerical error.
+
+**Integer routes (`max LSB` / `RMSE LSB` / `% ≥ 1 LSB` vs exact `f64`):**
+
+| Route | `lcms` / C 2.20 / `tintbox` (def) | C `+FastFloat` | `lcms` `NO_OPT` / `tintbox` `AccFast` | `moxcms` (def) | `moxcms` (`tetra+high` / `high-prec`) | `qcms` | `iccDEV` |
+|---|---|---|---|---|---|---|---|
+| `p3-photo-rgb8` | `1` / `0.291` / `0.8%` | `1` / `0.291` / `0.5%` | `0` / `0.291` / `0.0%` | `1` / `0.295` / `2.6%` | `1` (`2.6%`) / `1` (`2.0%`) | `1` / `0.292` / `1.4%` | `1` / `0.291` / `0.1%` |
+| `p3-photo-rgb16` | `2,100` / `123.7` / `82.6%` | `2,100` / `123.7` / `82.6%` | `0` / `0.289` / `0.0%` | **`7` / `0.578` / `23.1%`** | **`7` / `0.578` / `23.1%`** | — | **`5` / `0.356` / `11.1%`** |
+| `p3-noise-rgb16` | `3,220` / `143.9` / `67.2%` | `3,220` / `143.9` / `67.2%` | `0` / `0.259` / `0.0%` | **`7` / `0.842` / `27.1%`** | **`7` / `0.842` / `27.1%`** | — | **`5` / `0.403` / `11.2%`** |
+| `lut-photo-rgb8` | `1` / `0.106` / `1.2%` | `1` / `0.106` / `1.2%` | `0` / `0.098` / `0.0%` | `2` / `0.534` / `29.2%` | `1` (`7.4%`) / `1` (`3.8%`) | `18` / `1.51` / `54.8%` | `1` / `0.098` / `0.0%` |
+| `lut-noise-rgb8` | `1` / `0.166` / `2.4%` | `1` / `0.166` / `2.4%` | `0` / `0.154` / `0.0%` | `2` / `0.470` / `24.2%` | `2` (`9.4%`) / `2` (`7.3%`) | `18` / `2.43` / `63.6%` | `1` / `0.154` / `0.1%` |
+| `lut-photo-rgb16` | `68` / `7.50` / `82.8%` | `68` / `7.50` / `82.8%` | `0` / `0.287` / `0.0%` | `288` / `96.0` / `99.6%` | `239` / `20.0` / `96.6%` | — | **`4` / `0.691` / `44.2%`** |
+| `lut-noise-rgb16` | `167` / `19.0` / `86.6%` | `167` / `19.0` / `86.6%` | `0` / `0.287` / `0.0%` | `523` / `107.8` / `99.6%` | `539` / `32.2` / `95.9%` | — | **`19` / `1.49` / `51.6%`** |
+| `lut-cmyk8-rgb8` | `3` / `0.391` / `8.1%` | `3` / `0.391` / `8.1%` | `0` / `0.285` / `0.0%` | `4` / `0.678` / `45.8%` | `2` (`43.0%`) / **`1` (`22.0%`)** | `5` / `1.045` / `41.7%` | **`1` / `0.355` / `15.2%`** |
+| `lut-cmyk16-rgb16` | `626` / `73.8` / `91.3%` | `626` / `73.8` / `91.3%` | `0` / `0.280` / `0.0%` | `933` / `130.4` / `94.5%` | **`293` / `55.4` / `92.7%`** | — | **`146` / `44.3` / `92.3%`** |
+
+**Float routes (in-gamut `[0, 1]` `max abs` / `RMSE` vs exact `f64`, plus out-of-gamut policy):**
+
+| Route | `lcms` / C 2.20 / `tintbox` (exact) | `lcms` (`SampledSdr`) | C `+FastFloat` | `moxcms` (default) | `moxcms` (`high-prec`) | `iccDEV` |
+|---|---|---|---|---|---|---|
+| `p3-photo-rgbf32` | `0.00` / `0.00` (unbounded) | **`3.87e-7`** / `1.41e-7` (unbounded) | `5.96e-7` / `3.52e-8` (clamps) | `7.26e-4` / `5.24e-5` (clamps) | `5.91e-6` / `3.86e-7` (unbounded, full `1.88e-5`) | `6.50e-5` / `3.25e-6` (clamps) |
+| `p3-noise-rgbf32` | `0.00` / `0.00` (unbounded) | **`7.58e-7`** / `1.26e-7` (unbounded, full `1.19e-6`) | `4.94e-6` / `6.87e-8` (clamps) | `1.42e-3` / `1.00e-4` (clamps) | `8.34e-6` / `5.89e-7` (unbounded, full `2.50e-4`) | `6.83e-5` / `5.25e-6` (clamps) |
+| `lut-photo-rgbf32` | `0.00` / `0.00` | — | `1.04e-3` / `1.14e-4` | `4.66e-3` / `1.17e-3` | `3.65e-3` / `3.06e-4` | **`6.26e-5`** / `1.06e-5` |
+| `lut-cmykf32-rgbf32` | `0.00` / `0.00` (unbounded) | — | `2.07` / `2.33e-1` ¹ | `3.44e-3` / `1.04e-3` (clamps) | `2.01e-3` / `5.91e-4` (full `7.56e-3`) | **`1.69e-3`** / `5.52e-4` (clamps) |
+
+¹ Upstream `fast_float_cmyk.c` diverges on the synthetic v2 Lab `CMYKF32` fixture (`in-gamut max 2.07`, `8,183` differing u8 codes) while running in `84.1 µs`.
+
+Key takeaways from pairing speed with `f64` error across all 7 engines:
+- **vs C Little CMS 2.20 + FastFloat (GPL-3.0):** Safe-Rust `lcms` is **1.6× faster** on `RGB8` matrix-shapers (`11.4` vs `18.1 ms`), **3.0–5.3× faster** on 8/16-bit 3D CLUTs (`24.8` / `36.9 ms` vs `132.6` / `112.5 ms`), **4.9–7.3× faster** on 8/16-bit 4D CMYK CLUTs (`16.0` / `21.5 µs` vs `116.4` / `104.8 µs`), and **6.4× faster** on `SampledSdr` float matrix-shapers (`24.9` vs `158.9 ms`, while preserving out-of-gamut values). FastFloat is faster on resampled float CLUTs (`208.7 ms` / `84.1 µs` vs `488.7 ms` / `289.6 µs` exact `lcms`), at the cost of `1e-3`+ CLUT resampling error.
+- **16-bit matrix-shapers (`p3-photo-rgb16`, `p3-noise-rgb16`):** Stock Little CMS 2.20 (and FastFloat) resamples 16-bit matrix-shapers into a 33³ tetrahedral CLUT, causing shadow-toe sag (`2,100`–`3,220` LSB max vs `f64`). `moxcms` (`7` LSB, `31 ms`, or `15.7 ms` with opt-in AVX-512) and `iccDEV` (`5` LSB, `477 ms`) evaluate 16-bit matrix-shapers directly. For exact 16-bit matrix-shaper output in `lcms`, use `flags::NO_OPTIMIZE` (`0` LSB, `775 ms`) or `RGB_FLT` + `FloatCurveMode::SampledSdr` (`24.9 ms`, `3.9e-7` max error ≈ `0.025` 16-bit LSB).
+- **3D CLUT branch coherence (`lut-rgb*` vs `lut-photo-*` vs `lut-noise-*`):** On structured repeating input, `moxcms` `tetra+high` runs in `18.8 ms` (`RGB8`) / `36.1 ms` (`RGB16`). On both realistic noisy photographs (`σ ≈ 3 LSB`) and white noise, 6-way tetrahedral branching mispredicts (`69.6`–`124 ms`), whereas `lcms`'s branchless SIMD stays flat (`24.8`–`43.0 ms`, `2.8×` faster and lower error). `moxcms` default (trilinear, branchless) stays `23.8`–`34.0 ms` with higher LUT interpolation error (`2` LSB / `288`–`523` LSB).
+- **4D CMYK integer CLUTs (`lut-cmyk8`/`16`):** `lcms` is fastest (`16.0`–`17.3 µs` / `21.5`–`22.0 µs`, **7×** C Little CMS + FastFloat, **12×** `iccDEV`). `moxcms` `high-prec` and `iccDEV` achieve lower max error (`1` LSB on `CMYK8`, `146`–`293` LSB on `CMYK16` vs `3` / `626` LSB for Little CMS's 17⁴ baked CLUT).
+- **Float matrix-shapers (`p3-photo-rgbf32`):** `lcms` `SampledSdr` (`24.9 ms`) matches `moxcms` default (`23.0 ms`) in speed while preserving out-of-gamut values and achieving **~1,870× lower in-gamut error** (`3.9e-7` vs `7.3e-4`), and is **14.5× faster** and **~15× lower in-gamut error** than `moxcms` `high-prec` (`360.4 ms`). Even exact `lcms` (`239.6 ms`, `0.00` error) is `1.5×` faster than `moxcms` `high-prec` and `1.9×` faster than `iccDEV` (`452 ms`).
+
+## Historical progression (pre-0.1.1, November 2026)
+
+### Measured routes (November 23, 2026)
 
 The November 23, 2026 measurements use an AMD Ryzen 9 7900X pinned to
 logical CPU 6, Rust 1.99.1 and GCC 15.2.0. The Rust release profile uses

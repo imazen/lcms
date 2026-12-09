@@ -39,7 +39,10 @@ fn main() {
 
     // Rebuild only when the submodule HEAD (or this script) changes.
     let submodule_head = repo_root.join(".git/modules/reference/lcms2/HEAD");
+    println!("cargo:rustc-check-cfg=cfg(has_iccdev)");
     println!("cargo:rerun-if-env-changed=LCMS_CREF_MATH");
+    println!("cargo:rerun-if-env-changed=LCMS_BENCH_ICCDEV_SRC");
+    println!("cargo:rerun-if-env-changed=LCMS_BENCH_ICCDEV_LIB");
     let math_mode = env::var("LCMS_CREF_MATH")
         .ok()
         .unwrap_or_else(|| "abi".into());
@@ -74,6 +77,7 @@ fn main() {
         && out_dir.join(archive_name()).exists()
     {
         emit_link(&out_dir);
+        build_optional_comparators(&c_root, &manifest, &out_dir);
         return;
     }
 
@@ -137,6 +141,59 @@ fn main() {
 
     fs::write(&stamp_path, &stamp_key).unwrap();
     emit_link(&out_dir);
+    build_optional_comparators(&c_root, &manifest, &out_dir);
+}
+
+fn build_optional_comparators(c_root: &Path, manifest: &Path, out_dir: &Path) {
+    if env::var_os("CARGO_FEATURE_FAST_FLOAT").is_some() {
+        let ff_root = c_root.join("plugins/fast_float");
+        let ff_src = ff_root.join("src");
+        let mut ff_files: Vec<PathBuf> = fs::read_dir(&ff_src)
+            .expect("fast_float plugin sources missing")
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.extension().map(|x| x == "c").unwrap_or(false))
+            .collect();
+        ff_files.sort();
+        for f in &ff_files {
+            println!("cargo:rerun-if-changed={}", f.display());
+        }
+        let mut b = cc::Build::new();
+        b.files(&ff_files)
+            .include(c_root.join("include"))
+            .include(ff_root.join("include"))
+            .include(&ff_src)
+            .opt_level(2)
+            .warnings(false)
+            .flag_if_supported("-fno-strict-aliasing")
+            .out_dir(out_dir);
+        b.compile("lcms2ff");
+    }
+
+    if let (Some(icc_src), Some(icc_lib)) = (
+        env::var_os("LCMS_BENCH_ICCDEV_SRC"),
+        env::var_os("LCMS_BENCH_ICCDEV_LIB"),
+    ) {
+        let shim = manifest.join("shims/iccdev_bench.cpp");
+        println!("cargo:rerun-if-changed={}", shim.display());
+        let mut b = cc::Build::new();
+        b.cpp(true)
+            .file(&shim)
+            .include(&icc_src)
+            .include(&icc_lib)
+            .opt_level(2)
+            .warnings(false)
+            .flag_if_supported("-std=c++17")
+            .out_dir(out_dir);
+        b.compile("iccdevbench");
+        println!(
+            "cargo:rustc-link-search=native={}",
+            PathBuf::from(icc_lib).display()
+        );
+        println!("cargo:rustc-link-lib=static=IccProfLib2-static");
+        println!("cargo:rustc-link-lib=dylib=stdc++");
+        println!("cargo:rustc-cfg=has_iccdev");
+    }
 }
 
 fn emit_link(out_dir: &Path) {

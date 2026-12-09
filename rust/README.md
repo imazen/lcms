@@ -10,8 +10,13 @@ and are not for production use; C and C++ projects should use
 
 ## Quickstart
 
-From a checkout, add `lcms` as a path dependency pointing to
-`rust/crates/lcms`. Use Rust 1.89 or later. The Rust API needs no surface feature.
+Add `lcms` from crates.io (Rust 1.89 or later; the Rust API needs no surface
+feature):
+
+```toml
+[dependencies]
+lcms = "0.1.1"
+```
 
 Pick the layer that matches what you're doing:
 
@@ -46,7 +51,6 @@ Use `profiles.open(&icc_bytes)` for embedded profiles.
 `Profile::read_warnings`. Use `SpecExact` when checking the supported ICC rules
 and `Lcms2Exact` when matching Little CMS 2.20 output. See
 [the ICC conformance audit](docs/CONFORMANCE.md) for the covered rules.
-The [quality review](docs/QUALITY.md) records packaging and toolchain limits.
 
 Link once and reuse a plan across workers. `Plan::apply_strided` handles
 caller-owned rows with padding. A buffer whose length disagrees with the
@@ -153,7 +157,7 @@ compatibility. See [supported paths and measurements](docs/TRANSFORM-THROUGHPUT.
 
 ```toml
 [dependencies]
-lcms = { path = "lcms", features = ["lcms2-api"] }
+lcms = { version = "0.1.1", features = ["lcms2-api"] }
 ```
 
 Change one line — `use lcms2::*` → `use lcms::lcms2::*` — and code written
@@ -251,15 +255,15 @@ The integer transform loop selects its available SIMD tier automatically.
   every cell `C == R` byte-for-byte.
 - **Canonical-math oracle**: the `lcms-cref` test crate's `extern "C"`
   `pow`/`sin`/… exports interpose the C oracle's own libm calls, so the
-  oracle runs the *same* `libm` code the port uses — parity is exact on
-  every platform by construction. `LCMS_CREF_MATH=sys` restores the
+  oracle runs the *same* `math-zen` / `libm` code the port uses — parity is
+  exact on every platform by construction. `LCMS_CREF_MATH=sys` restores the
   system-libm oracle for math-delta documentation.
 - **Cross-platform**: `Rust == C` verified on glibc 2.35/2.39, aarch64,
   macOS arm64, musl, and Windows MSVC (wine).
 - `just determinism-gate` runs the CI parity+confinement gate;
   `just determinism-goldens <dir>` writes per-platform hash baselines.
-- `just bench-cms` compares packed transforms with stock Little CMS and
-  moxcms. See the [throughput measurements](docs/TRANSFORM-THROUGHPUT.md).
+- `just bench-cms` compares packed transforms with stock Little CMS,
+  `moxcms`, `qcms`, and `tintbox`. See the [throughput measurements](docs/TRANSFORM-THROUGHPUT.md).
 
 ## Layout
 
@@ -267,7 +271,8 @@ The integer transform loop selects its available SIMD tier automatically.
   `little-cms-api` for C parity)
 - `crates/lcms-cref` — the unmodified-lcms2 oracle FFI (dev-dep only)
 - `crates/lcms2-ffi` — C-ABI wrapper (upstream testbed driver)
+- `../PORTING.md` — C→Rust module porting map
 - `docs/` — `WORKING-ON-THIS` (port loop + traps), `COVERAGE`, `C-BUGS`
   (confirmed upstream quirks reproduced), `CONFORMANCE` (ICC specification
   audit: where lcms2.20, and so the port, departs from ICC.1),
-  `PORTING.md` (C→Rust map)
+  `TRANSFORM-THROUGHPUT` (multi-engine benchmarks)
