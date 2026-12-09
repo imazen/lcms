@@ -647,7 +647,7 @@ workload needs them; residual coverage edges per the C-file checklist.
 
 ## PERF STATE + NEXT — baked InterpParams for ClutOnly (memmove hotspot)
 
-Host is lilith-wsl (Zen4 7950X, WSL2 — AVX-512 double-pumps; "not
+Benchmark host: Ryzen 9 7950X (Zen 4, WSL2 — AVX-512 double-pumps; "not
 measured on Zen 5"). perf counters OK (paranoid=-1). archmage latest =
 0.9.31-beta.2; 0.9.31-beta.1 adds `attune`/`attuned!`/`reattune!`
 (next-gen feature-body/dispatch macros — prefer over arcane/rite/incant
