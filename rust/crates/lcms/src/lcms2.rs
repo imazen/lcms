@@ -1976,7 +1976,7 @@ impl<I: Copy + bytemuck::Pod, O: Copy + bytemuck::Pod, C: sealed::Context, F: Ca
         let adaptation = vec![xform::get_adaptation_state(ctx.as_ref()); profs.len()];
         let mut gamut = gamut.cloned();
         let gamut_pcs_position = if gamut.is_some() { 1 } else { 0 };
-        let t = xform::create_extended_transform(
+        let mut t = xform::create_extended_transform(
             ctx,
             &mut profs,
             &mut bpc,
@@ -1989,6 +1989,7 @@ impl<I: Copy + bytemuck::Pod, O: Copy + bytemuck::Pod, C: sealed::Context, F: Ca
             flags,
         )
         .ok_or_else(|| last_or(types::ERROR_UNDEFINED, "transform creation failed"))?;
+        t.plan.prepare_packed_fast_paths();
         Ok(Transform {
             inner: Mutex::new(*t),
             _i: PhantomData,
