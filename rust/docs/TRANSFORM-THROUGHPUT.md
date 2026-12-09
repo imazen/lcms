@@ -63,6 +63,23 @@ Modes measured:
 
 ### Throughput across all 7 engines (`benchmarks/cms-shootout_2026-12-08.csv`, 266 arms)
 
+Charts below were rendered directly from `benchmarks/cms-shootout_2026-12-08.csv` with `zenbench data read --save-charts` (adaptive dark/light SVGs, higher `Mpx/s` is better):
+
+```sh
+zenbench data read benchmarks/cms-shootout_2026-12-08.csv \
+  --group p3-photo-rgb8 --group p3-photo-rgbf32 \
+  --group lut-photo-rgb8 --group lut-cmyk8-rgb8 \
+  --save-charts benchmarks/charts
+```
+
+| 4K Display P3 → sRGB (`RGB8`, photo) | 4K Display P3 → sRGB (`RGBF32`, photo) |
+|---|---|
+| ![p3-photo-rgb8](../../benchmarks/charts/p3-photo-rgb8.svg) | ![p3-photo-rgbf32](../../benchmarks/charts/p3-photo-rgbf32.svg) |
+
+| 4K 17³ RGB CLUT (`RGB8`, photo) | 4096-px 9⁴ CMYK → sRGB (`RGB8`) |
+|---|---|
+| ![lut-photo-rgb8](../../benchmarks/charts/lut-photo-rgb8.svg) | ![lut-cmyk8-rgb8](../../benchmarks/charts/lut-cmyk8-rgb8.svg) |
+
 | Source → sRGB | Format & input | `lcms 0.1.1` (def / no-cache) | C Little CMS 2.20 (stock / +FastFloat) | `moxcms 0.9.2` (def / tetra+high / high-prec) | `qcms 0.3.0` | `tintbox 0.5.0` (`Lcms2Compat`) | `iccDEV` |
 |---|---|---:|---:|---:|---:|---:|---:|
 | Display P3 | `RGB8` (structured) | **12.4** / 11.7 ms | 56.8 / 20.4 ms | 10.1 / 10.5 / 27.9 ms | 9.6 ms | 68.2 ms | 499.8 ms |

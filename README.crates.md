@@ -119,6 +119,13 @@ measurements, and raw CSVs are in
 [Transform throughput](https://github.com/imazen/lcms/blob/main/rust/docs/TRANSFORM-THROUGHPUT.md)
 (`just bench-cms`).
 
+<p>
+  <img alt="Display P3 to sRGB RGB8 photo throughput across 7 CMS engines (zenbench)" src="https://raw.githubusercontent.com/imazen/lcms/main/benchmarks/charts/p3-photo-rgb8.svg" width="49%">
+  <img alt="17x17x17 RGB CLUT RGB8 photo throughput across 7 CMS engines (zenbench)" src="https://raw.githubusercontent.com/imazen/lcms/main/benchmarks/charts/lut-photo-rgb8.svg" width="49%">
+</p>
+
+Charts generated directly from `benchmarks/cms-shootout_2026-12-08.csv` via `zenbench data read --save-charts` (see [Transform throughput](https://github.com/imazen/lcms/blob/main/rust/docs/TRANSFORM-THROUGHPUT.md) for float and CMYK charts).
+
 ## C and C++ users
 
 [Little CMS](https://github.com/mm2/Little-CMS) is the authoritative

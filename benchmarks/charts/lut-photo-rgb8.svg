@@ -1,0 +1,80 @@
+<svg width="100%" viewBox="0 0 774 461" xmlns="http://www.w3.org/2000/svg">
+<style>
+text { font-family: -apple-system, 'Segoe UI', system-ui, sans-serif; }
+.bg { fill: #ffffff; }
+.title { font-size: 14px; font-weight: 600; fill: #24292f; }
+.subtitle { font-size: 11px; fill: #57606a; }
+.label { font-size: 11.5px; fill: #24292f; }
+.bar { fill: #0969da; }
+.bar-fastest { fill: #1a7f37; }
+.value { font-size: 11px; font-weight: 600; fill: #24292f; }
+.mad { font-size: 9.5px; fill: #57606a; }
+.whisker { stroke: #57606a; }
+@media (prefers-color-scheme: dark) {
+.bg { fill: #1a1b26; }
+.title { fill: #c0caf5; }
+.subtitle { fill: #737aa2; }
+.label { fill: #c0caf5; }
+.bar { fill: #7aa2f7; }
+.bar-fastest { fill: #9ece6a; }
+.value { fill: #c0caf5; }
+.mad { fill: #737aa2; }
+.whisker { stroke: #737aa2; }
+}
+</style>
+<rect class="bg" width="100%" height="100%" rx="6"/>
+<text x="16" y="22" class="title">lut-photo-rgb8</text>
+<text x="16" y="37" class="subtitle">throughput (higher is better)</text>
+  <text x="221" y="59" text-anchor="end" dominant-baseline="middle" class="label">moxcms 0.9.2 (default)</text>
+<rect class="bar-fastest" x="231" y="46" width="360" height="26" rx="3"/>
+<text x="599" y="54" dominant-baseline="middle" class="value">349 Mpx/s</text>
+<text x="599" y="66" dominant-baseline="middle" class="mad">23.80ms ±1.00ms</text>
+  <text x="221" y="90" text-anchor="end" dominant-baseline="middle" class="label">Rust lcms (no-cache)</text>
+<rect class="bar" x="231" y="77" width="345" height="26" rx="3"/>
+<text x="584" y="85" dominant-baseline="middle" class="value">334 Mpx/s</text>
+<text x="584" y="97" dominant-baseline="middle" class="mad">24.80ms ±300.00µs</text>
+  <text x="221" y="121" text-anchor="end" dominant-baseline="middle" class="label">Rust lcms (default)</text>
+<rect class="bar" x="231" y="108" width="279" height="26" rx="3"/>
+<text x="518" y="116" dominant-baseline="middle" class="value">270 Mpx/s</text>
+<text x="518" y="128" dominant-baseline="middle" class="mad">30.70ms ±500.00µs</text>
+  <text x="221" y="152" text-anchor="end" dominant-baseline="middle" class="label">moxcms 0.9.2 (tetra+high)</text>
+<rect class="bar" x="231" y="139" width="123" height="26" rx="3"/>
+<text x="362" y="147" dominant-baseline="middle" class="value">119 Mpx/s</text>
+<text x="362" y="159" dominant-baseline="middle" class="mad">69.60ms ±300.00µs</text>
+  <text x="221" y="183" text-anchor="end" dominant-baseline="middle" class="label">moxcms 0.9.2 (high-prec)</text>
+<rect class="bar" x="231" y="170" width="92" height="26" rx="3"/>
+<text x="331" y="178" dominant-baseline="middle" class="value">89.1 Mpx/s</text>
+<text x="331" y="190" dominant-baseline="middle" class="mad">93.10ms ±500.00µs</text>
+  <text x="221" y="214" text-anchor="end" dominant-baseline="middle" class="label">C Little CMS 2.20 + FastFloat</text>
+<rect class="bar" x="231" y="201" width="64" height="26" rx="3"/>
+<text x="303" y="209" dominant-baseline="middle" class="value">62.6 Mpx/s</text>
+<text x="303" y="221" dominant-baseline="middle" class="mad">132.60ms ±3.60ms</text>
+  <text x="221" y="245" text-anchor="end" dominant-baseline="middle" class="label">C Little CMS 2.20 (no-cache)</text>
+<rect class="bar" x="231" y="232" width="55" height="26" rx="3"/>
+<text x="294" y="240" dominant-baseline="middle" class="value">53.4 Mpx/s</text>
+<text x="294" y="252" dominant-baseline="middle" class="mad">155.40ms ±4.00ms</text>
+  <text x="221" y="276" text-anchor="end" dominant-baseline="middle" class="label">C Little CMS 2.20 (default)</text>
+<rect class="bar" x="231" y="263" width="51" height="26" rx="3"/>
+<text x="290" y="271" dominant-baseline="middle" class="value">50.2 Mpx/s</text>
+<text x="290" y="283" dominant-baseline="middle" class="mad">165.10ms ±4.60ms</text>
+  <text x="221" y="307" text-anchor="end" dominant-baseline="middle" class="label">tintbox 0.5.0 (lcms2-compat)</text>
+<rect class="bar" x="231" y="294" width="48" height="26" rx="3"/>
+<text x="287" y="302" dominant-baseline="middle" class="value">47.3 Mpx/s</text>
+<text x="287" y="314" dominant-baseline="middle" class="mad">175.30ms ±5.70ms</text>
+  <text x="221" y="338" text-anchor="end" dominant-baseline="middle" class="label">qcms 0.3.0</text>
+<rect class="bar" x="231" y="325" width="39" height="26" rx="3"/>
+<text x="278" y="333" dominant-baseline="middle" class="value">38.0 Mpx/s</text>
+<text x="278" y="345" dominant-baseline="middle" class="mad">218.20ms ±1.30ms</text>
+  <text x="221" y="369" text-anchor="end" dominant-baseline="middle" class="label">iccDEV (IccProfLib)</text>
+<rect class="bar" x="231" y="356" width="19" height="26" rx="3"/>
+<text x="258" y="364" dominant-baseline="middle" class="value">18.8 Mpx/s</text>
+<text x="258" y="376" dominant-baseline="middle" class="mad">441.10ms ±5.10ms</text>
+  <text x="221" y="400" text-anchor="end" dominant-baseline="middle" class="label">Rust lcms (no-optimize)</text>
+<rect class="bar" x="231" y="387" width="7" height="26" rx="3"/>
+<text x="246" y="395" dominant-baseline="middle" class="value">6.88 Mpx/s</text>
+<text x="246" y="407" dominant-baseline="middle" class="mad">1.21s ±11.60ms</text>
+  <text x="221" y="431" text-anchor="end" dominant-baseline="middle" class="label">tintbox 0.5.0 (accurate-fast)</text>
+<rect class="bar" x="231" y="418" width="6" height="26" rx="3"/>
+<text x="245" y="426" dominant-baseline="middle" class="value">6.74 Mpx/s</text>
+<text x="245" y="438" dominant-baseline="middle" class="mad">1.23s ±25.10ms</text>
+</svg>
