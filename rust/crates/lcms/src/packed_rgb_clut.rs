@@ -25,7 +25,7 @@ impl PackedRgbClut {
     pub(crate) fn direct(clut: &mut ClutOnly, byte_input: bool) -> Option<Self> {
         let p = &clut.params16;
         if p.n_inputs != 3
-            || !(p.n_outputs == 3 || p.n_outputs == 4)
+            || !(p.n_outputs == 1 || p.n_outputs == 3 || p.n_outputs == 4)
             || p.foreign.is_some()
             || !is_tetrahedral(p)
         {
@@ -58,7 +58,7 @@ impl PackedRgbClut {
     pub(crate) fn from_stage_clut(clut: &crate::lut::CLutData) -> Option<Self> {
         let p = clut.params16.as_ref()?;
         if p.n_inputs != 3
-            || !(p.n_outputs == 3 || p.n_outputs == 4)
+            || !(p.n_outputs == 1 || p.n_outputs == 3 || p.n_outputs == 4)
             || p.foreign.is_some()
             || !is_tetrahedral(p)
         {
@@ -71,7 +71,10 @@ impl PackedRgbClut {
 
     pub(crate) fn prelinearized(p: &Prelin8Data) -> Option<Self> {
         let n_out = p.clut.n_outputs;
-        if p.clut.n_inputs != 3 || !(n_out == 3 || n_out == 4) || p.clut.foreign.is_some() {
+        if p.clut.n_inputs != 3
+            || !(n_out == 1 || n_out == 3 || n_out == 4)
+            || p.clut.foreign.is_some()
+        {
             return None;
         }
         let (mut out, steps) =
@@ -117,14 +120,23 @@ impl PackedRgbClut {
         }
         let padded = (total_nodes as usize).next_power_of_two();
         let mut table = bytemuck::try_zeroed_vec::<[u16; 4]>(padded).ok()?;
-        if n_out == 3 {
-            for (&[c0, c1, c2], node) in tab.as_chunks::<3>().0.iter().zip(&mut table) {
-                *node = [c0, c1, c2, 0];
+        match n_out {
+            1 => {
+                for (&c0, node) in tab.iter().zip(&mut table) {
+                    *node = [c0, 0, 0, 0];
+                }
             }
-        } else {
-            for (&[c0, c1, c2, c3], node) in tab.as_chunks::<4>().0.iter().zip(&mut table) {
-                *node = [c0, c1, c2, c3];
+            3 => {
+                for (&[c0, c1, c2], node) in tab.as_chunks::<3>().0.iter().zip(&mut table) {
+                    *node = [c0, c1, c2, 0];
+                }
             }
+            4 => {
+                for (&[c0, c1, c2, c3], node) in tab.as_chunks::<4>().0.iter().zip(&mut table) {
+                    *node = [c0, c1, c2, c3];
+                }
+            }
+            _ => return None,
         }
         Some((
             Self {

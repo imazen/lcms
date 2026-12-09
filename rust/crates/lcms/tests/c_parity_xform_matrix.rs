@@ -1115,3 +1115,118 @@ fn srgb_forced_clut() {
     t.do_transform(&inp, &mut rust_out, 85);
     assert_eq!(c_out, rust_out, "sRGB FORCED_CLUT mismatch");
 }
+
+#[test]
+fn packed_matrix_shaper8_cross_format_and_bgra_match_c() {
+    let p3 = throughput_profiles::display_p3();
+    let srgb = lcms::api::Profile::srgb().save().unwrap();
+    let in3 = packed_witness(3, |i| (i * 53 + i / 5) as u8);
+    let in4 = packed_witness(4, |i| (i * 53 + i / 5) as u8);
+    let formats = [Format::RGB_8, Format::RGBA_8, Format::BGR_8, Format::BGRA_8];
+    for src_fmt in formats {
+        let input = if matches!(src_fmt, Format::RGBA_8 | Format::BGRA_8) {
+            &in4
+        } else {
+            &in3
+        };
+        for dst_fmt in formats {
+            let both_alpha = matches!(src_fmt, Format::RGBA_8 | Format::BGRA_8)
+                && matches!(dst_fmt, Format::RGBA_8 | Format::BGRA_8);
+            let flag_list: &[u32] = if both_alpha {
+                &[0, flags::COPY_ALPHA]
+            } else {
+                &[0]
+            };
+            for &fl in flag_list {
+                check_packed_pair(&p3, src_fmt, &srgb, dst_fmt, input, 0xa7, fl);
+            }
+        }
+    }
+}
+
+#[test]
+fn packed_gray8_matches_c_across_formats_and_cache() {
+    let gray22 = lcms::api::Profile::gray().save().unwrap();
+    let curve18 = lcms::api::ToneCurve::gamma(1.8).unwrap();
+    let gray18 = lcms::api::Profile::gray_curve(&lcms::api::D65, &curve18)
+        .unwrap()
+        .save()
+        .unwrap();
+    let srgb = lcms::api::Profile::srgb().save().unwrap();
+    let input = packed_witness(1, |i| (i * 37 + (i / 17)) as u8);
+    for fl in [0, flags::NO_CACHE, flags::FORCE_CLUT] {
+        check_packed_pair(
+            &gray22,
+            Format::GRAY_8,
+            &gray18,
+            Format::GRAY_8,
+            &input,
+            0xa7,
+            fl,
+        );
+        for dst_fmt in [Format::RGB_8, Format::RGBA_8, Format::BGR_8, Format::BGRA_8] {
+            check_packed_pair(&gray22, Format::GRAY_8, &srgb, dst_fmt, &input, 0xa7, fl);
+        }
+    }
+}
+
+#[test]
+fn packed_rgb_clut_bgra_and_gray_outputs_match_c() {
+    let clut = throughput_profiles::synthetic_rgb_icc();
+    let srgb = lcms::api::Profile::srgb().save().unwrap();
+    let gray22 = lcms::api::Profile::gray().save().unwrap();
+    let in3_8 = packed_witness(3, |i| (i * 71 + i / 3) as u8);
+    let in4_8 = packed_witness(4, |i| (i * 71 + i / 3) as u8);
+    let in3_16 = packed_witness(3, |i| (i * 4099 + i / 3) as u16);
+    let in4_16 = packed_witness(4, |i| (i * 4099 + i / 3) as u16);
+
+    for cache in [0, flags::NO_CACHE] {
+        for alpha in [0, flags::COPY_ALPHA] {
+            let fl = cache | alpha;
+            check_packed_pair(&clut, Format::BGR_8, &srgb, Format::BGR_8, &in3_8, 0xa7, fl);
+            check_packed_pair(
+                &clut,
+                Format::BGRA_8,
+                &srgb,
+                Format::BGRA_8,
+                &in4_8,
+                0xa7,
+                fl,
+            );
+            check_packed_pair(
+                &clut,
+                Format::BGR_16,
+                &srgb,
+                Format::BGR_16,
+                &in3_16,
+                0xa5a7,
+                fl,
+            );
+            check_packed_pair(
+                &clut,
+                Format::BGRA_16,
+                &srgb,
+                Format::BGRA_16,
+                &in4_16,
+                0xa5a7,
+                fl,
+            );
+        }
+        for (src_fmt, inp) in [
+            (Format::RGB_8, &in3_8),
+            (Format::RGBA_8, &in4_8),
+            (Format::BGR_8, &in3_8),
+            (Format::BGRA_8, &in4_8),
+        ] {
+            check_packed_pair(&srgb, src_fmt, &gray22, Format::GRAY_8, inp, 0xa7, cache);
+        }
+        for (src_fmt, inp) in [
+            (Format::RGB_16, &in3_16),
+            (Format::RGBA_16, &in4_16),
+            (Format::BGR_16, &in3_16),
+            (Format::BGRA_16, &in4_16),
+        ] {
+            check_packed_pair(&srgb, src_fmt, &gray22, Format::GRAY_16, inp, 0xa5a7, cache);
+        }
+    }
+}

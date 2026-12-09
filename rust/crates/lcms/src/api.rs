@@ -2500,12 +2500,7 @@ impl Plan {
         let t = built?;
         stop_check(pulse)?;
         let xform::Transform { mut plan, .. } = *t;
-        plan.prepare_packed_mat_shaper8();
-        #[cfg(target_arch = "x86_64")]
-        {
-            plan.prepare_packed_rgb_clut();
-            plan.prepare_packed_cmyk_clut();
-        }
+        plan.prepare_packed_fast_paths();
         if options.float_curve_mode != FloatCurveMode::Exact {
             plan.prepare_float_matrix_shaper(options.float_curve_mode);
         }
