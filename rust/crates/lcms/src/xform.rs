@@ -180,6 +180,7 @@ struct PackedMatShaper8 {
 enum PackedGray8Table {
     One(Box<[u8; 256]>),
     Rgb(Box<[[u8; 3]; 256]>),
+    Cmyk16(Box<[[u8; 8]; 256]>),
 }
 
 struct PackedGray8 {
@@ -416,6 +417,17 @@ fn apply_packed_gray8(
                     d[0] = c0;
                     d[1] = c1;
                     d[2] = c2;
+                }
+            }
+        }
+        (PackedGray8Table::Cmyk16(tab), 8) => {
+            for row in 0..lines as usize {
+                let i = row * stride.bytes_per_line_in as usize;
+                let o = row * stride.bytes_per_line_out as usize;
+                let src = &input[i..i + n];
+                let (dst, _) = output[o..o + out_row].as_chunks_mut::<8>();
+                for (&s, d) in src.iter().zip(dst) {
+                    *d = tab[s as usize];
                 }
             }
         }
@@ -2234,6 +2246,7 @@ impl TransformPlan {
     }
 
     pub(crate) fn prepare_packed_gray8(&mut self) {
+        const CMYK16: u32 = 6 << 16 | 4 << 3 | 2;
         if self.input_format != GRAY8_FMT
             || !matches!(self.worker, Worker::Precalculated | Worker::Cached)
             || !self.uses_stock_16_formatters()
@@ -2278,6 +2291,19 @@ impl TransformPlan {
                 self.packed_gray8 = Some(PackedGray8 {
                     table: PackedGray8Table::Rgb(tab),
                     out_stride,
+                });
+            }
+            CMYK16 => {
+                let mut tab = Box::new([[0u8; 8]; 256]);
+                let mut out_w = [0u16; MAX_CHANNELS];
+                for code in 0..=255u8 {
+                    lut.eval16(&[crate::pack::f8to16(code)], &mut out_w);
+                    // Store native-endian bytes so padded rows need no u16 alignment.
+                    tab[code as usize].copy_from_slice(bytemuck::cast_slice(&out_w[..4]));
+                }
+                self.packed_gray8 = Some(PackedGray8 {
+                    table: PackedGray8Table::Cmyk16(tab),
+                    out_stride: 8,
                 });
             }
             _ => {}
