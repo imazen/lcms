@@ -179,8 +179,9 @@ struct PackedMatShaper8 {
 
 enum PackedGray8Table {
     One(Box<[u8; 256]>),
-    Rgb(Box<[[u8; 3]; 256]>),
-    Cmyk16(Box<[[u8; 8]; 256]>),
+    // Power-of-two lookup stride. Never write the padding byte to output alpha.
+    Rgb(Box<[[u8; 4]; 256]>),
+    Inks16(Box<[[u8; 8]; 256]>),
 }
 
 struct PackedGray8 {
@@ -402,7 +403,7 @@ fn apply_packed_gray8(
                 let src = &input[i..i + n];
                 let (dst, _) = output[o..o + out_row].as_chunks_mut::<3>();
                 for (&s, d) in src.iter().zip(dst) {
-                    *d = tab[s as usize];
+                    d.copy_from_slice(&tab[s as usize][..3]);
                 }
             }
         }
@@ -413,14 +414,25 @@ fn apply_packed_gray8(
                 let src = &input[i..i + n];
                 let (dst, _) = output[o..o + out_row].as_chunks_mut::<4>();
                 for (&s, d) in src.iter().zip(dst) {
-                    let [c0, c1, c2] = tab[s as usize];
+                    let [c0, c1, c2, _] = tab[s as usize];
                     d[0] = c0;
                     d[1] = c1;
                     d[2] = c2;
                 }
             }
         }
-        (PackedGray8Table::Cmyk16(tab), 8) => {
+        (PackedGray8Table::Inks16(tab), 6) => {
+            for row in 0..lines as usize {
+                let i = row * stride.bytes_per_line_in as usize;
+                let o = row * stride.bytes_per_line_out as usize;
+                let src = &input[i..i + n];
+                let (dst, _) = output[o..o + out_row].as_chunks_mut::<6>();
+                for (&s, d) in src.iter().zip(dst) {
+                    d.copy_from_slice(&tab[s as usize][..6]);
+                }
+            }
+        }
+        (PackedGray8Table::Inks16(tab), 8) => {
             for row in 0..lines as usize {
                 let i = row * stride.bytes_per_line_in as usize;
                 let o = row * stride.bytes_per_line_out as usize;
@@ -863,12 +875,12 @@ fn write_rgb8_px<
     }
 }
 
-/// Direct 8-bit source codes index the prepared axes. The CMYK result
+/// Direct 8-bit source codes index the prepared axes. The ink result
 /// keeps the full interpolation precision, with no intermediate pixel buffer.
 #[cfg(target_arch = "aarch64")]
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn packed_ink8_loop<const IN_STRIDE: usize, const CHANNELS: usize>(
+fn packed_ink8_loop<const IN_STRIDE: usize, const CHANNELS: usize, const OUT_STRIDE: usize>(
     input: &[u8],
     output: &mut [u8],
     ppl: u32,
@@ -878,7 +890,7 @@ fn packed_ink8_loop<const IN_STRIDE: usize, const CHANNELS: usize>(
     mut eval: impl FnMut([u8; CHANNELS]) -> [u16; 4],
 ) {
     let in_row = ppl as usize * IN_STRIDE;
-    let out_row = ppl as usize * 8;
+    let out_row = ppl as usize * OUT_STRIDE;
     let mut last = None;
     let mut result = [0u16; 4];
     if let Some(scratch) = &cache {
@@ -894,7 +906,7 @@ fn packed_ink8_loop<const IN_STRIDE: usize, const CHANNELS: usize>(
         let i = row * stride.bytes_per_line_in as usize;
         let o = row * stride.bytes_per_line_out as usize;
         let (src, _) = input[i..i + in_row].as_chunks::<IN_STRIDE>();
-        let (dst, _) = output[o..o + out_row].as_chunks_mut::<8>();
+        let (dst, _) = output[o..o + out_row].as_chunks_mut::<OUT_STRIDE>();
         if cache.is_some() {
             for (px, out) in src.iter().zip(dst) {
                 let codes = std::array::from_fn(|ch| px[ch]);
@@ -902,19 +914,21 @@ fn packed_ink8_loop<const IN_STRIDE: usize, const CHANNELS: usize>(
                     result = eval(codes);
                     last = Some(codes);
                 }
-                *out = bytemuck::cast(result);
+                out.copy_from_slice(&bytemuck::bytes_of(&result)[..OUT_STRIDE]);
             }
         } else {
             for (px, out) in src.iter().zip(dst) {
-                *out = bytemuck::cast(eval(std::array::from_fn(|ch| px[ch])));
+                let words = eval(std::array::from_fn(|ch| px[ch]));
+                out.copy_from_slice(&bytemuck::bytes_of(&words)[..OUT_STRIDE]);
             }
         }
     }
     if let (Some(scratch), Some(codes)) = (cache, last) {
         scratch.cache_in[..CHANNELS].copy_from_slice(&codes.map(crate::pack::f8to16));
         scratch.cache_in[CHANNELS..].fill(0);
-        scratch.cache_out[..4].copy_from_slice(&result);
-        scratch.cache_out[4..].fill(0);
+        let n = OUT_STRIDE / 2;
+        scratch.cache_out[..n].copy_from_slice(&result[..n]);
+        scratch.cache_out[n..].fill(0);
     }
 }
 
@@ -947,12 +961,20 @@ fn packed_rgb8_loop<
     }
     let mask = padded - 1;
     #[cfg(target_arch = "aarch64")]
-    if OUT_STRIDE == 8 {
-        return packed_ink8_loop::<IN_STRIDE, 3>(input, output, ppl, lines, stride, cache, |rgb| {
-            clut.eval8_vec(token, tab, mask, rgb)
-                .to_array()
-                .map(|v| v as u16)
-        });
+    if OUT_STRIDE >= 6 {
+        return packed_ink8_loop::<IN_STRIDE, 3, OUT_STRIDE>(
+            input,
+            output,
+            ppl,
+            lines,
+            stride,
+            cache,
+            |rgb| {
+                clut.eval8_vec(token, tab, mask, rgb)
+                    .to_array()
+                    .map(|v| v as u16)
+            },
+        );
     }
     let mul_v = i32x4::splat_t(token, 65281);
     let bias_v = i32x4::splat_t(token, 8388608);
@@ -1063,7 +1085,9 @@ fn write_rgb16_px<
     w3: u16,
     copy_alpha: bool,
 ) {
-    if OUT_CH == 1 {
+    if OUT_STRIDE_B < 2 * OUT_CH {
+        write_clut16_result::<OUT_STRIDE_B, OUT_CH>(dst_px, [w0, w1, w2, w3]);
+    } else if OUT_CH == 1 {
         dst_px[..2].copy_from_slice(&w0.to_le_bytes());
     } else if OUT_CH == 4 {
         let bytes: [u8; 8] = bytemuck::cast([w0, w1, w2, w3]);
@@ -1179,7 +1203,9 @@ fn packed_rgb16_loop<
                 packed_bytes = bytemuck::cast(words);
                 prev_key = key;
             }
-            if OUT_CH == 1 {
+            if OUT_STRIDE_B < 2 * OUT_CH {
+                write_clut16_result::<OUT_STRIDE_B, OUT_CH>(dst_px, bytemuck::cast(packed_bytes));
+            } else if OUT_CH == 1 {
                 dst_px[..2].copy_from_slice(&packed_bytes[..2]);
             } else if OUT_CH == 4 {
                 dst_px[..8].copy_from_slice(&packed_bytes);
@@ -1234,6 +1260,22 @@ fn apply_packed_rgb_clut(
         in_rev,
         out_rev,
     ) {
+        #[cfg(target_arch = "aarch64")]
+        (true, 3, 6, 3, false, false) => packed_rgb8_loop::<3, 6, 3, false, false>(
+            token, clut, input, output, ppl, lines, stride, copy_alpha, cache,
+        ),
+        #[cfg(target_arch = "aarch64")]
+        (true, 4, 6, 3, false, false) => packed_rgb8_loop::<4, 6, 3, false, false>(
+            token, clut, input, output, ppl, lines, stride, copy_alpha, cache,
+        ),
+        #[cfg(target_arch = "aarch64")]
+        (false, 3, 3, 3, false, false) => packed_rgb16_loop::<6, 3, 3, false, false>(
+            token, clut, input, output, ppl, lines, stride, copy_alpha, cache,
+        ),
+        #[cfg(target_arch = "aarch64")]
+        (false, 3, 4, 3, false, false) => packed_rgb16_loop::<6, 4, 3, false, false>(
+            token, clut, input, output, ppl, lines, stride, copy_alpha, cache,
+        ),
         #[cfg(target_arch = "aarch64")]
         (true, 3, 8, 4, false, false) => packed_rgb8_loop::<3, 8, 4, false, false>(
             token, clut, input, output, ppl, lines, stride, copy_alpha, cache,
@@ -1341,12 +1383,20 @@ fn packed_cmyk8_loop<const OUT_STRIDE: usize, const OUT_CH: usize>(
     let tab1 = &tab[1..=padded];
     let mask = padded - 1;
     #[cfg(target_arch = "aarch64")]
-    if OUT_STRIDE == 8 {
-        return packed_ink8_loop::<4, 4>(input, output, ppl, lines, stride, cache, |cmyk| {
-            clut.eval8_vec(token, tab0, tab1, mask, cmyk)
-                .to_array()
-                .map(|v| v as u16)
-        });
+    if OUT_STRIDE >= 6 {
+        return packed_ink8_loop::<4, 4, OUT_STRIDE>(
+            input,
+            output,
+            ppl,
+            lines,
+            stride,
+            cache,
+            |cmyk| {
+                clut.eval8_vec(token, tab0, tab1, mask, cmyk)
+                    .to_array()
+                    .map(|v| v as u16)
+            },
+        );
     }
     let mul_v = i32x4::splat_t(token, 65281);
     let bias_v = i32x4::splat_t(token, 8388608);
@@ -1422,6 +1472,59 @@ fn packed_cmyk8_loop<const OUT_STRIDE: usize, const OUT_CH: usize>(
         scratch.cache_in[4..].fill(0);
         scratch.cache_out[..OUT_CH].copy_from_slice(&result[..OUT_CH]);
         scratch.cache_out[OUT_CH..].fill(0);
+    }
+}
+
+// A one-dimensional gray CLUT has at most 256 nodes here. Interpolate
+// directly on that grid instead of building a table for all 65,536 codes.
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+fn packed_gray16_loop<const N: usize, const BYTES: usize>(
+    grid: &[u16],
+    input: &[u8],
+    output: &mut [u8],
+    ppl: u32,
+    lines: u32,
+    stride: &Stride,
+    cache: Option<&mut TransformScratch>,
+) {
+    let (nodes, _) = grid.as_chunks::<N>();
+    let domain = (nodes.len() - 1) as u32;
+    let n = ppl as usize;
+    let evaluate = |code| {
+        let fixed = crate::packed_rgb_clut::to_fixed_domain_fast(code, domain);
+        let lo = fixed >> 16;
+        let hi = (lo + 1).min(domain);
+        let a = nodes[lo as usize];
+        let b = nodes[hi as usize];
+        let mut result = [0u16; 4];
+        for ch in 0..N {
+            result[ch] = crate::intrp::linear_interp(
+                (fixed & 0xffff) as i32,
+                i32::from(a[ch]),
+                i32::from(b[ch]),
+            );
+        }
+        result
+    };
+    for row in 0..lines as usize {
+        let i = row * stride.bytes_per_line_in as usize;
+        let o = row * stride.bytes_per_line_out as usize;
+        let (src, _) = input[i..i + n * 2].as_chunks::<2>();
+        let (dst, _) = output[o..o + n * BYTES].as_chunks_mut::<BYTES>();
+        for (&word, out) in src.iter().zip(dst) {
+            write_clut16_result::<BYTES, N>(out, evaluate(u16::from_le_bytes(word)));
+        }
+    }
+    if let Some(scratch) = cache
+        && n > 0
+        && lines > 0
+    {
+        let i = (lines as usize - 1) * stride.bytes_per_line_in as usize + 2 * (n - 1);
+        let last = u16::from_le_bytes([input[i], input[i + 1]]);
+        scratch.cache_in.fill(0);
+        scratch.cache_in[0] = last;
+        scratch.cache_out.fill(0);
+        scratch.cache_out[..N].copy_from_slice(&evaluate(last)[..N]);
     }
 }
 
@@ -1551,6 +1654,14 @@ fn apply_packed_cmyk_clut(
         }
         (true, 4, 4) => {
             packed_cmyk8_loop::<4, 4>(token, clut, input, output, ppl, lines, stride, cache)
+        }
+        #[cfg(target_arch = "aarch64")]
+        (true, 6, 3) => {
+            packed_cmyk8_loop::<6, 3>(token, clut, input, output, ppl, lines, stride, cache)
+        }
+        #[cfg(target_arch = "aarch64")]
+        (false, 2, 1) => {
+            packed_cmyk16_loop::<2, 1>(token, clut, input, output, ppl, lines, stride, cache)
         }
         #[cfg(target_arch = "aarch64")]
         (true, 8, 4) => {
@@ -2159,6 +2270,7 @@ use self::{
 
 const CMYK8: u32 = 6 << 16 | 4 << 3 | 1;
 const CMYK16: u32 = CMYK8 + 1;
+const CMY16: u32 = 5 << 16 | 3 << 3 | 2;
 const GRAY8_FMT: u32 = 3 << 16 | 1 << 3 | 1;
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 const GRAY16_FMT: u32 = 3 << 16 | 1 << 3 | 2;
@@ -2253,7 +2365,12 @@ impl TransformPlan {
                 | (BGR16, BGR16 | GRAY16_FMT)
                 | (BGRA16, BGRA16 | GRAY16_FMT)
         ) || (cfg!(target_arch = "aarch64")
-            && matches!(pair, (RGB8 | RGBA8, CMYK16)));
+            && matches!(
+                pair,
+                (RGB8 | RGBA8, CMY16 | CMYK16)
+                    | (RGB16 | RGBA16, CMY16)
+                    | (RGB16 | CMY16, RGB8 | RGBA8)
+            ));
         if !supported
             || !matches!(self.worker, Worker::Cached | Worker::Precalculated)
             || !self.uses_stock_16_formatters()
@@ -2304,7 +2421,10 @@ impl TransformPlan {
             pair,
             (CMYK8, RGB8 | RGBA8 | CMYK8) | (CMYK16, RGB16 | RGBA16 | CMYK16)
         ) || (cfg!(target_arch = "aarch64")
-            && matches!(pair, (CMYK16, RGB8 | RGBA8) | (CMYK8, CMYK16)));
+            && matches!(
+                pair,
+                (CMYK16, RGB8 | RGBA8 | CMY16 | GRAY16_FMT) | (CMYK8, CMY16 | CMYK16)
+            ));
         if !supported
             || !matches!(self.worker, Worker::Cached | Worker::Precalculated)
             || !self.uses_stock_16_formatters()
@@ -2362,7 +2482,6 @@ impl TransformPlan {
     }
 
     pub(crate) fn prepare_packed_gray8(&mut self) {
-        const CMYK16: u32 = 6 << 16 | 4 << 3 | 2;
         if self.input_format != GRAY8_FMT
             || !matches!(self.worker, Worker::Precalculated | Worker::Cached)
             || !self.uses_stock_16_formatters()
@@ -2394,7 +2513,7 @@ impl TransformPlan {
                 } else {
                     3
                 };
-                let mut tab = Box::new([[0u8; 3]; 256]);
+                let mut tab = Box::new([[0u8; 4]; 256]);
                 let mut out_w = [0u16; MAX_CHANNELS];
                 for code in 0..=255u8 {
                     let in_w = [crate::pack::f8to16(code)];
@@ -2402,14 +2521,14 @@ impl TransformPlan {
                     let r = crate::pack::f16to8(out_w[0]);
                     let g = crate::pack::f16to8(out_w[1]);
                     let b = crate::pack::f16to8(out_w[2]);
-                    tab[code as usize] = if rev { [b, g, r] } else { [r, g, b] };
+                    tab[code as usize] = if rev { [b, g, r, 0] } else { [r, g, b, 0] };
                 }
                 self.packed_gray8 = Some(PackedGray8 {
                     table: PackedGray8Table::Rgb(tab),
                     out_stride,
                 });
             }
-            CMYK16 => {
+            CMY16 | CMYK16 => {
                 let mut tab = Box::new([[0u8; 8]; 256]);
                 let mut out_w = [0u16; MAX_CHANNELS];
                 for code in 0..=255u8 {
@@ -2418,8 +2537,8 @@ impl TransformPlan {
                     tab[code as usize].copy_from_slice(bytemuck::cast_slice(&out_w[..4]));
                 }
                 self.packed_gray8 = Some(PackedGray8 {
-                    table: PackedGray8Table::Cmyk16(tab),
-                    out_stride: 8,
+                    table: PackedGray8Table::Inks16(tab),
+                    out_stride: if out_fmt == CMY16 { 6 } else { 8 },
                 });
             }
             _ => {}
@@ -2830,6 +2949,44 @@ impl TransformPlan {
         gamut: bool,
         cache: bool,
     ) {
+        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        if !gamut
+            && self.input_format == GRAY16_FMT
+            && self.uses_stock_16_formatters()
+            && let Some(crate::opt::OptData::ClutOnly(c)) =
+                self.lut.as_ref().and_then(|l| l.opt_data.as_ref())
+        {
+            let p = &c.params16;
+            if p.kernel == crate::intrp::KernelKind::Eval1
+                && p.foreign.is_none()
+                && p.n_inputs == 1
+                && p.opta[0] == p.n_outputs
+                && p.domain[0] <= 255
+                && let crate::intrp::InterpTable::U16Rc(grid) = &p.table
+                && grid.len() == ((p.domain[0] + 1) * p.n_outputs) as usize
+            {
+                type GrayLoop =
+                    fn(&[u16], &[u8], &mut [u8], u32, u32, &Stride, Option<&mut TransformScratch>);
+                let run: Option<GrayLoop> = match (p.n_outputs, self.output_format) {
+                    (3, RGB8) => Some(packed_gray16_loop::<3, 3>),
+                    (3, RGBA8) => Some(packed_gray16_loop::<3, 4>),
+                    (3, RGB16 | CMY16) => Some(packed_gray16_loop::<3, 6>),
+                    (4, CMYK16) => Some(packed_gray16_loop::<4, 8>),
+                    _ => None,
+                };
+                if let Some(run) = run {
+                    return run(
+                        grid,
+                        input,
+                        output,
+                        ppl,
+                        lines,
+                        stride,
+                        cache.then_some(scratch),
+                    );
+                }
+            }
+        }
         // Fused fast paths — same math as the generic unroll→eval→pack
         // chain but with the whole pixel transform inlined.
         if !cache
@@ -4913,7 +5070,33 @@ fn packed_mixed_depth_matches_the_same_plan_without_packing() {
     .unwrap();
     let rgb = Profile::srgb();
     let keep_k = Intent::PreserveKOnlyPerceptual;
+    let gray = Profile::gray();
+    let tagged = Profile::open_file(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sRGBlcms2.icc"),
+    )
+    .unwrap();
     for (src, dst, fi, fo, intent) in [
+        (
+            &tagged,
+            &rgb,
+            Format::RGB_16,
+            Format::RGB_8,
+            Intent::RelativeColorimetric,
+        ),
+        (
+            &tagged,
+            &rgb,
+            Format::RGB_16,
+            Format::RGBA_8,
+            Intent::RelativeColorimetric,
+        ),
+        (
+            &cmyk,
+            &gray,
+            Format::CMYK_16,
+            Format::GRAY_16,
+            Intent::Perceptual,
+        ),
         (
             &rgb,
             &cmyk,

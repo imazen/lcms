@@ -53,8 +53,10 @@ fn check_packed_pair<T: bytemuck::Pod>(
     )
     .unwrap();
     let size = size_of::<T>();
-    let src_stride = PACKED_WIDTH * src_format.pixel_size() + 4 * size;
-    let dst_stride = PACKED_WIDTH * dst_format.pixel_size() + 5 * size;
+    let width = (size_of_val(input) / PACKED_ROWS - 4 * size) / src_format.pixel_size();
+    let src_stride = width * src_format.pixel_size() + 4 * size;
+    let dst_stride = width * dst_format.pixel_size() + 5 * size;
+    assert_eq!(size_of_val(input), src_stride * PACKED_ROWS);
     let mut expected = vec![pad; dst_stride / size * PACKED_ROWS];
     let mut actual = expected.clone();
     unsafe {
@@ -68,7 +70,7 @@ fn check_packed_pair<T: bytemuck::Pod>(
             transform,
             input.as_ptr().cast(),
             expected.as_mut_ptr().cast(),
-            PACKED_WIDTH as u32,
+            width as u32,
             PACKED_ROWS as u32,
             src_stride as u32,
             dst_stride as u32,
@@ -85,7 +87,7 @@ fn check_packed_pair<T: bytemuck::Pod>(
         src_stride,
         bytemuck::cast_slice_mut(&mut actual),
         dst_stride,
-        PACKED_WIDTH,
+        width,
         PACKED_ROWS,
     );
     for (i, (ours, oracle)) in bytemuck::cast_slice::<T, u8>(&actual)
@@ -1191,6 +1193,94 @@ fn packed_gray8_to_cmyk16_matches_c_for_every_code_and_padded_rows() {
                 flags | cache,
             );
         }
+    }
+}
+
+#[test]
+fn packed_gray16_matches_c_for_every_code() {
+    let gray = lcms::api::Profile::gray().save().unwrap();
+    let rgb = lcms::api::Profile::srgb().save().unwrap();
+    let cmyk = include_bytes!("../../../lcms2cmyk.icc");
+    let mut input = Vec::new();
+    for _ in 0..PACKED_ROWS {
+        for code in 0..=u16::MAX {
+            input.extend(code.to_ne_bytes());
+        }
+        input.extend([0xa7; 4]);
+    }
+    for cache in [0, flags::NO_CACHE] {
+        for (dst, format) in [
+            (&rgb[..], Format::RGBA_8),
+            (&rgb[..], Format::RGB_16),
+            (&cmyk[..], Format::CMYK_16),
+        ] {
+            check_packed_pair(
+                &gray,
+                Format::GRAY_16,
+                dst,
+                format,
+                &input,
+                0xa7,
+                flags::HIGH_RES_PRECALC | flags::BLACK_POINT_COMPENSATION | cache,
+            );
+        }
+    }
+}
+
+#[test]
+fn packed_print_and_display_formats_match_c() {
+    // Use the fixture's three-component grid for both CMY directions.
+    // The oracle and the candidate see identical LUT data.
+    let mut cmy_in = throughput_profiles::synthetic_rgb_icc();
+    cmy_in[12..16].copy_from_slice(b"prtr");
+    cmy_in[16..20].copy_from_slice(b"CMY ");
+    let mut cmy_out = cmy_in.clone();
+    cmy_out[132..136].copy_from_slice(b"B2A0");
+    let cmy16 = Format::from_u32(5 << 16 | 3 << 3 | 2);
+    let rgb = lcms::api::Profile::srgb().save().unwrap();
+    let clut = throughput_profiles::synthetic_rgb_icc();
+    let cmyk = throughput_profiles::synthetic_cmyk_icc();
+    let gray = lcms::api::Profile::gray().save().unwrap();
+    let input = |n| packed_witness(n, |i| (i * 73 + i / 7) as u8);
+    for flags in [0, flags::NO_CACHE] {
+        for (src, fmt) in [
+            (&gray, Format::GRAY_8),
+            (&gray, Format::GRAY_16),
+            (&rgb, Format::RGB_8),
+            (&rgb, Format::RGBA_8),
+            (&rgb, Format::RGB_16),
+            (&rgb, Format::RGBA_16),
+            (&cmyk, Format::CMYK_8),
+            (&cmyk, Format::CMYK_16),
+        ] {
+            check_packed_pair(
+                src,
+                fmt,
+                &cmy_out,
+                cmy16,
+                &input(fmt.pixel_size()),
+                0xa7,
+                flags,
+            );
+        }
+        for (src, fmt) in [
+            (&clut, Format::RGB_16),
+            (&cmy_in, cmy16),
+            (&gray, Format::GRAY_16),
+        ] {
+            for out in [Format::RGB_8, Format::RGBA_8] {
+                check_packed_pair(src, fmt, &rgb, out, &input(fmt.pixel_size()), 0xa7, flags);
+            }
+        }
+        check_packed_pair(
+            &cmyk,
+            Format::CMYK_16,
+            &gray,
+            Format::GRAY_16,
+            &input(8),
+            0xa7,
+            flags,
+        );
     }
 }
 

@@ -320,7 +320,7 @@ struct KAxis {
 }
 
 #[inline(always)]
-fn to_fixed_domain_fast(code: u16, domain: u32) -> u32 {
+pub(crate) fn to_fixed_domain_fast(code: u16, domain: u32) -> u32 {
     let a = u32::from(code) * domain;
     let x = a + 0x8000;
     a + ((x + (x >> 16)) >> 16)
@@ -368,7 +368,7 @@ impl PackedCmykClut {
 
     fn build(p: &InterpParams, tab: &[u16], byte_input: bool) -> Option<Self> {
         if p.n_inputs != 4
-            || !(p.n_outputs == 3 || p.n_outputs == 4)
+            || !matches!(p.n_outputs, 1 | 3 | 4)
             || p.foreign.is_some()
             || p.kernel != KernelKind::Eval4
         {
@@ -424,11 +424,8 @@ impl PackedCmykClut {
                     let src_xyz = src_xy + zi * orig_step_z;
                     for ki in 0..=dk {
                         let base = (ki * orig_step_k + src_xyz) as usize * n_out_usize;
-                        table[dst_base + ki as usize] = if n_out == 3 {
-                            [tab[base], tab[base + 1], tab[base + 2], 0]
-                        } else {
-                            [tab[base], tab[base + 1], tab[base + 2], tab[base + 3]]
-                        };
+                        table[dst_base + ki as usize][..n_out_usize]
+                            .copy_from_slice(&tab[base..base + n_out_usize]);
                     }
                     table[dst_base + (dk + 1) as usize] = table[dst_base + dk as usize];
                 }
@@ -750,6 +747,7 @@ mod tests {
         }
 
         for (dims, n_out) in [
+            ([5, 7, 9, 6], 1),
             ([5, 7, 9, 6], 3),
             ([5, 7, 9, 6], 4),
             ([9, 9, 9, 9], 3),
