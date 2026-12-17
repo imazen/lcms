@@ -1,4 +1,4 @@
-//! Prepared 3D and 4D CLUTs for packed RGB/RGBA and CMYK 8- and 16-bit plans.
+//! Prepared 3D and 4D CLUTs for packed RGB, CMY and CMYK integer plans.
 
 use crate::intrp::{InterpParams, InterpTable, KernelKind};
 #[cfg(test)]
@@ -21,7 +21,7 @@ pub(crate) fn token() -> Option<PackedToken> {
     #[cfg(target_arch = "aarch64")]
     {
         use archmage::SimdToken;
-        // Packed words are read with native casts and little-endian cache keys.
+        // The packed kernels are validated on little-endian targets.
         if cfg!(target_endian = "little") {
             PackedToken::summon()
         } else {
@@ -34,7 +34,9 @@ pub(crate) fn token() -> Option<PackedToken> {
 struct Axis {
     base: u32,
     // The fraction orders the axes. The low half carries the grid step
-    // (zero for a collapsed edge), so the same sort orders the steps.
+    // so the same sort orders the steps. At an upper face the fraction
+    // is zero, so this axis sorts after all nonzero terms. All later
+    // differences have weight zero and masked loads are still in bounds.
     rank: u32,
 }
 
@@ -72,7 +74,7 @@ impl PackedRgbClut {
                 std::array::from_fn(|code| {
                     let code16 = crate::pack::f8to16(code as u8);
                     let fixed = to_fixed_domain_fast(code16, d);
-                    Axis::new(fixed, step, code == 255)
+                    Axis::new(fixed, step)
                 })
             });
             out.bytes = Some(Box::new(axes));
@@ -111,7 +113,7 @@ impl PackedRgbClut {
         let axes = std::array::from_fn(|ch| {
             std::array::from_fn(|code| {
                 let fraction = u32::from(fractions[ch][code]);
-                let step = if fraction == 0 { 0 } else { steps[ch] };
+                let step = steps[ch];
                 Axis {
                     base: bases[ch][code] / n_out,
                     rank: (fraction << 16) | step,
@@ -174,6 +176,22 @@ impl PackedRgbClut {
             },
             steps,
         ))
+    }
+
+    // Tetrahedral interpolation sorts the fractional weights together with
+    // their grid steps. Permuting whole axes therefore preserves the simplex.
+    pub(crate) fn reverse_input(&mut self) {
+        self.domains.swap(0, 2);
+        self.steps.swap(0, 2);
+        if let Some(axes) = self.bytes.as_mut() {
+            axes.swap(0, 2);
+        }
+    }
+
+    pub(crate) fn reverse_output(&mut self) {
+        for node in &mut self.table {
+            node.swap(0, 2);
+        }
     }
 
     #[inline(always)]
@@ -254,9 +272,7 @@ impl PackedRgbClut {
         let idx = fixed.shr_logical::<16>();
         let bases = (idx * steps).to_array();
         let base = bases[0].wrapping_add(bases[1]).wrapping_add(bases[2]) as u32;
-        let not_max = codes.simd_ne(i32x4::splat_t(token, 0xffff));
-        let edges = steps & not_max;
-        let ranks = (fixed.shl::<16>() | edges).to_array();
+        let ranks = (fixed.shl::<16>() | steps).to_array();
         Self::eval_core(
             token,
             tab,
@@ -305,11 +321,10 @@ impl PackedRgbClut {
 
 impl Axis {
     #[inline(always)]
-    fn new(fixed: u32, step: u32, at_end: bool) -> Self {
-        let edge = if at_end { 0 } else { step };
+    fn new(fixed: u32, step: u32) -> Self {
         Self {
             base: (fixed >> 16) * step,
-            rank: (fixed << 16) | edge,
+            rank: (fixed << 16) | step,
         }
     }
 }
@@ -448,7 +463,7 @@ impl PackedCmykClut {
                 std::array::from_fn(|code| {
                     let c16 = crate::pack::f8to16(code as u8);
                     let fixed = to_fixed_domain_fast(c16, d);
-                    Axis::new(fixed, step, code == 255)
+                    Axis::new(fixed, step)
                 })
             });
             Some(Box::new(CmykByteAxes {
@@ -465,6 +480,12 @@ impl PackedCmykClut {
             steps,
             bytes,
         })
+    }
+
+    pub(crate) fn reverse_output(&mut self) {
+        for node in &mut self.table {
+            node.swap(0, 2);
+        }
     }
 
     #[inline(always)]
@@ -545,9 +566,7 @@ impl PackedCmykClut {
             .wrapping_add(bases[1])
             .wrapping_add(bases[2])
             .wrapping_add(bases[3])) as u32;
-        let not_max = codes.simd_ne(i32x4::splat_t(token, 0xffff));
-        let edges = steps & not_max;
-        let ranks = (fixed.shl::<16>() | edges).to_array();
+        let ranks = (fixed.shl::<16>() | steps).to_array();
         #[cfg(target_arch = "aarch64")]
         let k_frac = i32x4::splat_t(token, fixed.to_array()[0] & 0xffff);
         #[cfg(target_arch = "x86_64")]

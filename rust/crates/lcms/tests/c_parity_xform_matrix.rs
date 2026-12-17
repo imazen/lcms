@@ -142,8 +142,7 @@ fn packed_matrix_shaper8_matches_c() {
     }
 }
 
-#[test]
-fn packed_matrix_shaper8_matches_c_with_distinct_output_curves() {
+fn distinct_rgb_curves() -> Vec<u8> {
     use lcms::api::{CiexyY, CiexyYTriple, D65, Profile, ToneCurve};
 
     let primary = |x, y| CiexyY { x, y, Y: 1.0 };
@@ -153,21 +152,10 @@ fn packed_matrix_shaper8_matches_c_with_distinct_output_curves() {
         Blue: primary(0.15, 0.06),
     };
     let [r, g, b] = [1.8, 2.2, 2.6].map(|gamma| ToneCurve::gamma(gamma).unwrap());
-    let dst = Profile::rgb(&D65, &primaries, [&r, &g, &b])
+    Profile::rgb(&D65, &primaries, [&r, &g, &b])
         .unwrap()
         .save()
-        .unwrap();
-    let src = throughput_profiles::display_p3();
-    let input = packed_witness(4, |i| ((i * 131 + i / 7) & 255) as u8);
-    check_packed_pair(
-        &src,
-        Format::BGRA_8,
-        &dst,
-        Format::BGRA_8,
-        &input,
-        0xa7,
-        flags::COPY_ALPHA,
-    );
+        .unwrap()
 }
 
 #[test]
@@ -1119,32 +1107,65 @@ fn srgb_forced_clut() {
     assert_eq!(c_out, rust_out, "sRGB FORCED_CLUT mismatch");
 }
 
-#[test]
-fn packed_matrix_shaper8_cross_format_and_bgra_match_c() {
-    let p3 = throughput_profiles::display_p3();
-    let srgb = lcms::api::Profile::srgb().save().unwrap();
-    let in3 = packed_witness(3, |i| (i * 53 + i / 5) as u8);
-    let in4 = packed_witness(4, |i| (i * 53 + i / 5) as u8);
-    let formats = [Format::RGB_8, Format::RGBA_8, Format::BGR_8, Format::BGRA_8];
-    for src_fmt in formats {
-        let input = if matches!(src_fmt, Format::RGBA_8 | Format::BGRA_8) {
-            &in4
-        } else {
-            &in3
-        };
-        for dst_fmt in formats {
-            let both_alpha = matches!(src_fmt, Format::RGBA_8 | Format::BGRA_8)
-                && matches!(dst_fmt, Format::RGBA_8 | Format::BGRA_8);
-            let flag_list: &[u32] = if both_alpha {
-                &[0, flags::COPY_ALPHA]
-            } else {
-                &[0]
-            };
-            for &fl in flag_list {
-                check_packed_pair(&p3, src_fmt, &srgb, dst_fmt, input, 0xa7, fl);
+const RGB_LAYOUTS: &[Format] = &[
+    Format::RGB_8,
+    Format::BGR_8,
+    Format::RGBA_8,
+    Format::BGRA_8,
+    Format::ARGB_8,
+    Format::ABGR_8,
+    Format::RGB_16,
+    Format::BGR_16,
+    Format::RGBA_16,
+    Format::BGRA_16,
+    Format::ARGB_16,
+    Format::ABGR_16,
+];
+
+fn check_layouts(src: &[u8], inputs: &[Format], dst: &[u8], outputs: &[Format], options: u32) {
+    for &fi in inputs {
+        // Encode two pixels per group so even padded rows are aligned for
+        // the C word formatters. Check every byte, including extra channels.
+        let input = packed_witness(fi.pixel_size(), |i| match i / fi.pixel_size() {
+            0 => 0u16,
+            1 => u16::MAX,
+            _ => (i * 4099 + i / 3) as u16,
+        });
+        for &fo in outputs {
+            check_packed_pair(src, fi, dst, fo, &input, 0xa7a7, options);
+            if fi.extra_channels() == 1 && fo.extra_channels() == 1 {
+                check_packed_pair(
+                    src,
+                    fi,
+                    dst,
+                    fo,
+                    &input,
+                    0xa7a7,
+                    options | flags::COPY_ALPHA,
+                );
             }
         }
     }
+}
+
+#[test]
+fn packed_matrix_shaper8_cross_format_and_alpha_match_c() {
+    let p3 = throughput_profiles::display_p3();
+    let srgb = lcms::api::Profile::srgb().save().unwrap();
+    let bytes: Vec<_> = RGB_LAYOUTS
+        .iter()
+        .copied()
+        .filter(|f| f.bytes_per_channel() == 1)
+        .collect();
+    for output in [&srgb, &distinct_rgb_curves()] {
+        check_layouts(&p3, &bytes, output, RGB_LAYOUTS, 0);
+    }
+}
+
+#[test]
+fn packed_per_channel_curves_match_c() {
+    let srgb = lcms::api::Profile::srgb().save().unwrap();
+    check_layouts(&srgb, RGB_LAYOUTS, &distinct_rgb_curves(), RGB_LAYOUTS, 0);
 }
 
 #[test]
@@ -1264,6 +1285,8 @@ fn packed_gray16_matches_c_for_every_code() {
         for (dst, format) in [
             (&rgb[..], Format::RGBA_8),
             (&rgb[..], Format::RGB_16),
+            (&rgb[..], Format::ABGR_16),
+            (&cmyk[..], Format::CMYK_8),
             (&cmyk[..], Format::CMYK_16),
         ] {
             check_packed_pair(
@@ -1398,6 +1421,47 @@ fn packed_rgb_clut_bgra_and_gray_outputs_match_c() {
             (Format::BGRA_16, &in4_16),
         ] {
             check_packed_pair(&srgb, src_fmt, &gray22, Format::GRAY_16, inp, 0xa5a7, cache);
+        }
+    }
+}
+
+// Force a small grid so a difference in pipeline selection can't mask a
+// missing input/output layout. Include the destination alpha and row padding.
+#[test]
+fn packed_integer_format_matrix_matches_c() {
+    use Format as F;
+    let rgb_in = throughput_profiles::synthetic_rgb_icc();
+    let rgb_out = lcms::api::Profile::srgb().save().unwrap();
+    let cmy_out = synthetic_cmy_output();
+    let mut cmy_in = cmy_out.clone();
+    cmy_in[132..136].copy_from_slice(b"A2B0");
+    let gray = lcms::api::Profile::gray().save().unwrap();
+    let cmyk_in = throughput_profiles::synthetic_cmyk_icc();
+    let cmyk_out = include_bytes!("../../../lcms2cmyk.icc");
+    let layouts: &[(&[F], &[u8], &[u8])] = &[
+        (&[F::GRAY_8, F::GRAY_16], &gray, &gray),
+        (RGB_LAYOUTS, &rgb_in, &rgb_out),
+        (
+            &[
+                F::from_u32(5 << 16 | 3 << 3 | 1),
+                F::from_u32(5 << 16 | 3 << 3 | 2),
+            ],
+            &cmy_in,
+            &cmy_out,
+        ),
+        (&[F::CMYK_8, F::CMYK_16], &cmyk_in, cmyk_out),
+    ];
+    for &(inputs, src, _) in layouts {
+        for &(outputs, _, dst) in layouts {
+            for cache in [0, flags::NO_CACHE] {
+                check_layouts(
+                    src,
+                    inputs,
+                    dst,
+                    outputs,
+                    flags::FORCE_CLUT | flags::gridpoints(5) | cache,
+                );
+            }
         }
     }
 }
