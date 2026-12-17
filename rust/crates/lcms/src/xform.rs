@@ -969,6 +969,7 @@ fn packed_rgb8_loop<
             lines,
             stride,
             cache,
+            #[inline(always)]
             |rgb| {
                 clut.eval8_vec(token, tab, mask, rgb)
                     .to_array()
@@ -1391,6 +1392,7 @@ fn packed_cmyk8_loop<const OUT_STRIDE: usize, const OUT_CH: usize>(
             lines,
             stride,
             cache,
+            #[inline(always)]
             |cmyk| {
                 clut.eval8_vec(token, tab0, tab1, mask, cmyk)
                     .to_array()

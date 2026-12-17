@@ -182,7 +182,8 @@ impl PackedRgbClut {
     }
 
     #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
-    #[cfg_attr(target_arch = "aarch64", archmage::attune(neon))]
+    // Keep the per-pixel helper inside its NEON-enabled row loop.
+    #[cfg_attr(target_arch = "aarch64", inline(always))]
     fn load_node(token: PackedToken, node: [u16; 4]) -> i32x4<PackedToken> {
         let v = u16x8::from_array_t(token, [node[0], node[1], node[2], node[3], 0, 0, 0, 0]);
         #[cfg(target_arch = "x86_64")]
@@ -196,7 +197,7 @@ impl PackedRgbClut {
     }
 
     #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
-    #[cfg_attr(target_arch = "aarch64", archmage::attune(neon))]
+    #[cfg_attr(target_arch = "aarch64", inline(always))]
     pub(crate) fn eval8_vec(
         &self,
         token: PackedToken,
@@ -220,7 +221,7 @@ impl PackedRgbClut {
     }
 
     #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
-    #[cfg_attr(target_arch = "aarch64", archmage::attune(neon))]
+    #[cfg_attr(target_arch = "aarch64", inline(always))]
     pub(crate) fn eval16_vec(
         &self,
         token: PackedToken,
@@ -268,7 +269,7 @@ impl PackedRgbClut {
     }
 
     #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
-    #[cfg_attr(target_arch = "aarch64", archmage::attune(neon))]
+    #[cfg_attr(target_arch = "aarch64", inline(always))]
     fn eval_core(
         token: PackedToken,
         tab: &[[u16; 4]],
@@ -472,7 +473,8 @@ impl PackedCmykClut {
     }
 
     #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
-    #[cfg_attr(target_arch = "aarch64", archmage::attune(neon))]
+    // Keep the per-pixel helper inside its NEON-enabled row loop.
+    #[cfg_attr(target_arch = "aarch64", inline(always))]
     fn load_pair(
         token: PackedToken,
         tab0: &[[u16; 4]],
@@ -499,7 +501,7 @@ impl PackedCmykClut {
     }
 
     #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
-    #[cfg_attr(target_arch = "aarch64", archmage::attune(neon))]
+    #[cfg_attr(target_arch = "aarch64", inline(always))]
     pub(crate) fn eval8_vec(
         &self,
         token: PackedToken,
@@ -522,7 +524,7 @@ impl PackedCmykClut {
     }
 
     #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
-    #[cfg_attr(target_arch = "aarch64", archmage::attune(neon))]
+    #[cfg_attr(target_arch = "aarch64", inline(always))]
     pub(crate) fn eval16_vec(
         &self,
         token: PackedToken,
@@ -567,7 +569,7 @@ impl PackedCmykClut {
     }
 
     #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
-    #[cfg_attr(target_arch = "aarch64", archmage::attune(neon))]
+    #[cfg_attr(target_arch = "aarch64", inline(always))]
     #[allow(clippy::too_many_arguments)]
     fn eval_core(
         token: PackedToken,
