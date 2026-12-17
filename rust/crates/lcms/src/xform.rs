@@ -4300,19 +4300,24 @@ impl TransformPlan {
             && l.input_channels() == 3
             && (l.output_channels() == 3
                 || (cfg!(all(target_arch = "aarch64", target_endian = "little"))
-                    && l.output_channels() == 4
-                    && self.output_format == CMYK16))
+                    && matches!(
+                        (l.output_channels(), self.output_format),
+                        (4, CMYK16) | (1, GRAY16_FMT)
+                    )))
             && l.uses_compact_float_eval()
         {
             use crate::math_zen_simd::{FloatPack, FloatUnpack};
             const LAB_DBL: u32 = crate::api::Format::LAB_DBL.code();
             const XYZ_DBL: u32 = crate::api::Format::XYZ_DBL.code();
-            let cie_ink = l.output_channels() == 4
-                && self.output_format == CMYK16
-                && matches!(self.input_format, LAB_DBL | XYZ_DBL);
+            let cie_words = cfg!(all(target_arch = "aarch64", target_endian = "little"))
+                && matches!(self.input_format, LAB_DBL | XYZ_DBL)
+                && matches!(
+                    (l.output_channels(), self.output_format),
+                    (4, CMYK16) | (3, CMY16 | RGB16) | (1, GRAY16_FMT)
+                );
             let unpack_kind = match self.input_format {
                 LAB_DBL
-                    if cie_ink
+                    if cie_words
                         && std::ptr::fn_addr_eq(
                             unroll,
                             crate::pack::unroll_lab_double_to_float as crate::pack::UnpackF32Fn,
@@ -4321,7 +4326,7 @@ impl TransformPlan {
                     Some(FloatUnpack::LabDouble)
                 }
                 XYZ_DBL
-                    if cie_ink
+                    if cie_words
                         && std::ptr::fn_addr_eq(
                             unroll,
                             crate::pack::unroll_xyz_double_to_float as crate::pack::UnpackF32Fn,
@@ -4380,14 +4385,14 @@ impl TransformPlan {
                 _ => None,
             };
             let pack_kind = match self.output_format {
-                CMYK16
-                    if cie_ink
+                CMYK16 | CMY16 | RGB16 | GRAY16_FMT
+                    if cie_words
                         && std::ptr::fn_addr_eq(
                             pack,
                             crate::pack::pack_words_from_float as crate::pack::PackF32Fn,
                         ) =>
                 {
-                    Some(FloatPack::Cmyk16)
+                    Some(FloatPack::Words(l.output_channels() as usize))
                 }
                 RGB_FLT
                     if std::ptr::fn_addr_eq(

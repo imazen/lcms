@@ -57,7 +57,8 @@ fn check_packed_pair<T: bytemuck::Pod>(
     let src_stride = width * src_format.pixel_size() + 4 * size;
     let dst_stride = width * dst_format.pixel_size() + 5 * size;
     assert_eq!(size_of_val(input), src_stride * PACKED_ROWS);
-    let mut expected = vec![pad; dst_stride / size * PACKED_ROWS];
+    // A 16-bit output row need not be a whole number of input components.
+    let mut expected = vec![pad; (dst_stride * PACKED_ROWS).div_ceil(size)];
     let mut actual = expected.clone();
     unsafe {
         let src = c::cmsOpenProfileFromMem(src_bytes.as_ptr().cast(), src_bytes.len() as u32);
@@ -1197,9 +1198,18 @@ fn packed_gray8_to_cmyk16_matches_c_for_every_code_and_padded_rows() {
 }
 
 #[test]
-fn packed_pcs_doubles_to_cmyk16_match_c() {
+fn packed_pcs_doubles_to_integer_outputs_match_c() {
     use lcms::api::Profile;
     let cmyk = include_bytes!("../../../lcms2cmyk.icc");
+    let cmy = synthetic_cmy_output();
+    let rgb = Profile::srgb().save().unwrap();
+    let gray = Profile::gray().save().unwrap();
+    let outputs = [
+        (cmyk.as_slice(), Format::CMYK_16),
+        (cmy.as_slice(), Format::from_u32(5 << 16 | 3 << 3 | 2)),
+        (rgb.as_slice(), Format::RGB_16),
+        (gray.as_slice(), Format::GRAY_16),
+    ];
     for (profile, format) in [
         (Profile::lab4(), Format::LAB_DBL),
         (Profile::xyz(), Format::XYZ_DBL),
@@ -1223,21 +1233,17 @@ fn packed_pcs_doubles_to_cmyk16_match_c() {
             } else {
                 &[-0.02, 1.1, 1.9]
             });
-            check_packed_pair(
-                &bytes,
-                format,
-                cmyk,
-                Format::CMYK_16,
-                &short,
-                -1.0,
-                flags::NO_OPTIMIZE,
-            );
+            for (dest, out) in outputs {
+                check_packed_pair(&bytes, format, dest, out, &short, -1., flags::NO_OPTIMIZE);
+            }
         }
         for flags in [
             0,
             flags::HIGH_RES_PRECALC | flags::NO_CACHE | flags::BLACK_POINT_COMPENSATION,
         ] {
-            check_packed_pair(&bytes, format, cmyk, Format::CMYK_16, &input, -1.0, flags);
+            for (dest, out) in outputs {
+                check_packed_pair(&bytes, format, dest, out, &input, -1., flags);
+            }
         }
     }
 }
@@ -1273,15 +1279,20 @@ fn packed_gray16_matches_c_for_every_code() {
     }
 }
 
+// Use the fixture's three-component grid for both CMY directions.
+fn synthetic_cmy_output() -> Vec<u8> {
+    let mut cmy = throughput_profiles::synthetic_rgb_icc();
+    cmy[12..16].copy_from_slice(b"prtr");
+    cmy[16..20].copy_from_slice(b"CMY ");
+    cmy[132..136].copy_from_slice(b"B2A0");
+    cmy
+}
+
 #[test]
 fn packed_print_and_display_formats_match_c() {
-    // Use the fixture's three-component grid for both CMY directions.
-    // The oracle and the candidate see identical LUT data.
-    let mut cmy_in = throughput_profiles::synthetic_rgb_icc();
-    cmy_in[12..16].copy_from_slice(b"prtr");
-    cmy_in[16..20].copy_from_slice(b"CMY ");
-    let mut cmy_out = cmy_in.clone();
-    cmy_out[132..136].copy_from_slice(b"B2A0");
+    let cmy_out = synthetic_cmy_output();
+    let mut cmy_in = cmy_out.clone();
+    cmy_in[132..136].copy_from_slice(b"A2B0");
     let cmy16 = Format::from_u32(5 << 16 | 3 << 3 | 2);
     let rgb = lcms::api::Profile::srgb().save().unwrap();
     let clut = throughput_profiles::synthetic_rgb_icc();

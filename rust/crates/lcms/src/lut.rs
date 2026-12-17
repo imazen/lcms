@@ -1268,6 +1268,11 @@ pub fn pipeline_alloc(
 #[derive(Clone, Copy)]
 pub(crate) enum FloatStageRef<'a> {
     Curves(&'a [ToneCurve; 3]),
+    Gray {
+        matrix: [f64; 3],
+        offset: Option<f64>,
+        curve: &'a ToneCurve,
+    },
     Matrix {
         matrix: [[f64; 3]; 3],
         offset: Option<[f64; 3]>,
@@ -1295,7 +1300,7 @@ pub(crate) struct InkTail<'a> {
     token: archmage::NeonToken,
     input: &'a [ToneCurve; 3],
     clut: &'a InterpParams<'static>,
-    output: &'a [ToneCurve; 4],
+    output: &'a [ToneCurve],
 }
 
 #[cfg(all(
@@ -1306,23 +1311,31 @@ pub(crate) struct InkTail<'a> {
 ))]
 impl<'a> InkTail<'a> {
     pub fn from_stages(stages: &[FloatStageRef<'a>]) -> Option<Self> {
-        use FloatStageRef::{Curves, Raw4};
-        let [.., Curves(input), Raw4(middle), Raw4(last)] = stages else {
-            return None;
+        use FloatStageRef::{Curves, Raw3, Raw4};
+        let (input, middle, output) = match stages {
+            [.., Curves(input), Raw3(middle), Curves(last)] => (*input, *middle, last.as_slice()),
+            [.., Curves(input), Raw4(middle), Raw4(last)]
+                if std::ptr::fn_addr_eq(last.eval_ptr, evaluate_curves as StageEvalFn) =>
+            {
+                let StageData::ToneCurves(curves) = &last.data else {
+                    return None;
+                };
+                (*input, *middle, curves.as_slice())
+            }
+            _ => return None,
         };
-        if !std::ptr::fn_addr_eq(middle.eval_ptr, evaluate_clut_float_in16 as StageEvalFn)
-            || !std::ptr::fn_addr_eq(last.eval_ptr, evaluate_curves as StageEvalFn)
-        {
+        if !std::ptr::fn_addr_eq(middle.eval_ptr, evaluate_clut_float_in16 as StageEvalFn) {
             return None;
         }
-        let (StageData::CLut(data), StageData::ToneCurves(output)) = (&middle.data, &last.data)
-        else {
+        let StageData::CLut(data) = &middle.data else {
             return None;
         };
         let clut = data.params16.as_deref()?;
         if data.foreign.is_some()
             || clut.foreign.is_some()
-            || (clut.n_inputs, clut.n_outputs) != (3, 4)
+            || clut.n_inputs != 3
+            || clut.n_outputs != middle.output_channels
+            || output.len() != clut.n_outputs as usize
             || !matches!(
                 clut.kernel,
                 crate::intrp::KernelKind::Tetra3 | crate::intrp::KernelKind::Trilinear
@@ -1335,17 +1348,18 @@ impl<'a> InkTail<'a> {
             token: crate::packed_rgb_clut::token()?,
             input,
             clut,
-            output: output.as_slice().try_into().ok()?,
+            output,
         })
     }
 
     #[inline(always)]
-    pub fn eval(&self, pixel: [f32; 3]) -> [u16; 4] {
+    pub fn eval<const N: usize>(&self, pixel: [f32; 3]) -> [u16; N] {
+        debug_assert_eq!(self.output.len(), N);
         let input: [u16; 3] = core::array::from_fn(|c| {
             self.input[c].eval_linear_table(quick_saturate_word(f64::from(pixel[c]) * 65535.0))
         });
         let ink = if self.clut.kernel == crate::intrp::KernelKind::Trilinear {
-            crate::intrp::trilinear_i32x4(self.token, input, 4, self.clut)
+            crate::intrp::trilinear_i32x4(self.token, input, N, self.clut)
         } else {
             let mut out = [0; 4];
             self.clut.eval16(&input, &mut out);
@@ -1442,7 +1456,7 @@ impl Pipeline {
     pub(crate) fn float_stage_chain(&self) -> Option<([FloatStageRef<'_>; 12], usize)> {
         if !self.uses_compact_float_eval()
             || !(self.input_channels == 3 || self.input_channels == 4)
-            || !matches!(self.output_channels, 3 | 4)
+            || !matches!(self.output_channels, 1 | 3 | 4)
         {
             return None;
         }
@@ -1470,6 +1484,35 @@ impl Pipeline {
                     }
                     _ => return None,
                 }
+            } else if self.output_channels == 1 && stage.output_channels == 1 {
+                // Stock gray output ends in a three-input matrix and one tone curve.
+                let last = stage.next.as_deref()?;
+                if last.next.is_some()
+                    || (last.input_channels, last.output_channels) != (1, 1)
+                    || !std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_matrix as StageEvalFn)
+                    || !std::ptr::fn_addr_eq(last.eval_ptr, evaluate_curves as StageEvalFn)
+                {
+                    return None;
+                }
+                let StageData::Matrix { double, offset } = &stage.data else {
+                    return None;
+                };
+                let StageData::ToneCurves(curves) = &last.data else {
+                    return None;
+                };
+                let [curve] = curves.as_slice() else {
+                    return None;
+                };
+                stages[len] = FloatStageRef::Gray {
+                    matrix: double.as_slice().try_into().ok()?,
+                    offset: match offset.as_deref() {
+                        Some([v]) => Some(*v),
+                        None => None,
+                        _ => return None,
+                    },
+                    curve,
+                };
+                return Some((stages, len + 1));
             } else if self.output_channels == 4
                 && stage.output_channels == 4
                 && std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_clut_float_in16 as StageEvalFn)

@@ -1205,7 +1205,8 @@ pub(crate) enum FloatPack {
     Laba4,
     Xyz3,
     Xyza4,
-    Cmyk16,
+    /// One, three or four native-endian 16-bit output channels.
+    Words(usize),
 }
 
 impl FloatPack {
@@ -1213,14 +1214,15 @@ impl FloatPack {
     const fn channels(self) -> usize {
         match self {
             Self::Rgb3 | Self::Lab3 | Self::Xyz3 => 3,
-            Self::Rgba4 | Self::Laba4 | Self::Xyza4 | Self::Cmyk16 => 4,
+            Self::Rgba4 | Self::Laba4 | Self::Xyza4 => 4,
+            Self::Words(n) => n,
         }
     }
 
     #[inline(always)]
     const fn pixel_size(self) -> usize {
         match self {
-            Self::Cmyk16 => 8,
+            Self::Words(n) => 2 * n,
             _ => self.channels() * 4,
         }
     }
@@ -1238,8 +1240,8 @@ impl FloatPack {
         let ch = self.channels();
         let (o0, o1, o2) = match self {
             Self::Rgb3 | Self::Rgba4 => (c0, c1, c2),
-            Self::Cmyk16 => {
-                for (i, dst) in dst_chunk.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+            Self::Words(n) => {
+                for (i, dst) in dst_chunk.chunks_exact_mut(2 * n).enumerate() {
                     self.pack_1([c0[i], c1[i], c2[i], c3[i]], dst);
                 }
                 return;
@@ -1279,9 +1281,9 @@ impl FloatPack {
     #[inline(always)]
     fn pack_1(self, rgb: [f32; 4], dst_px: &mut [u8]) {
         let (o0, o1, o2) = match self {
-            Self::Cmyk16 => {
+            Self::Words(n) => {
                 let words = rgb.map(|v| crate::fixed::quick_saturate_word(f64::from(v) * 65535.));
-                dst_px.copy_from_slice(bytemuck::bytes_of(&words));
+                dst_px.copy_from_slice(bytemuck::cast_slice(&words[..n]));
                 return;
             }
             Self::Rgb3 | Self::Rgba4 => (
@@ -1314,6 +1316,12 @@ enum FastStage<'a> {
         raw: &'a [ToneCurve; 3],
     },
     TabCurves(&'a [ToneCurve; 3]),
+    Gray {
+        matrix: [f64; 3],
+        offset: Option<f64>,
+        curve: FastCurve,
+        raw: &'a ToneCurve,
+    },
     Matrix {
         matrix: [[f64; 3]; 3],
         offset: Option<[f64; 3]>,
@@ -1335,10 +1343,19 @@ struct ExactStageChain<'a> {
 }
 
 impl<'a> ExactStageChain<'a> {
-    fn from_pipeline(pipeline: &'a Pipeline) -> Option<Self> {
+    fn from_pipeline(pipeline: &'a Pipeline, pack: FloatPack) -> Option<Self> {
+        // Float packers may include an extra alpha component outside the pipeline.
+        if let FloatPack::Words(n) = pack
+            && pipeline.output_channels() as usize != n
+        {
+            return None;
+        }
         let (refs, len) = pipeline.float_stage_chain()?;
         #[cfg(target_arch = "aarch64")]
-        let ink = crate::lut::InkTail::from_stages(&refs[..len]);
+        let ink = match pack {
+            FloatPack::Words(3 | 4) => crate::lut::InkTail::from_stages(&refs[..len]),
+            _ => None,
+        };
         #[cfg(target_arch = "aarch64")]
         let len = if ink.is_some() { len - 3 } else { len };
         let mut stages = [FastStage::ClipNegatives; 12];
@@ -1358,6 +1375,19 @@ impl<'a> ExactStageChain<'a> {
                         }
                     } else {
                         FastStage::TabCurves(raw)
+                    }
+                }
+                FloatStageRef::Gray {
+                    matrix,
+                    offset,
+                    curve,
+                } => {
+                    has_pow_or_lab = true;
+                    FastStage::Gray {
+                        matrix,
+                        offset,
+                        curve: FastCurve::from_tone_curve(curve)?,
+                        raw: curve,
                     }
                 }
                 FloatStageRef::Matrix { matrix, offset } => FastStage::Matrix { matrix, offset },
@@ -1693,6 +1723,28 @@ fn eval_stage_chain_rows<T: I64x4Bitcast>(
                             c2[lane] = raw[2].eval_float(c2[lane]);
                         }
                     }
+                    FastStage::Gray {
+                        matrix,
+                        offset,
+                        curve,
+                        raw,
+                    } => {
+                        let mut v = f64x4::zero_t(token);
+                        for (ch, factor) in [c0, c1, c2].into_iter().zip(matrix) {
+                            v += f64x4::from_array_t(token, ch.map(f64::from))
+                                * f64x4::splat_t(token, factor);
+                        }
+                        if let Some(off) = offset {
+                            v += f64x4::splat_t(token, off);
+                        }
+                        c0 = eval_curve_x4(
+                            token,
+                            curve,
+                            raw,
+                            v.to_array().map(|x| x as f32),
+                            &pow_fn,
+                        );
+                    }
                     FastStage::Matrix { matrix, offset } => {
                         eval_matrix_x4(token, matrix, offset, &mut c0, &mut c1, &mut c2);
                     }
@@ -1760,9 +1812,13 @@ fn eval_stage_chain_rows<T: I64x4Bitcast>(
             }
             #[cfg(target_arch = "aarch64")]
             if let Some(ink) = &chain.ink {
-                for (i, dst) in dst_c.as_chunks_mut::<8>().0.iter_mut().enumerate() {
-                    let words = ink.eval([c0[i], c1[i], c2[i]]);
-                    *dst = bytemuck::cast(words);
+                for i in 0..4 {
+                    let pixel = [c0[i], c1[i], c2[i]];
+                    if out_bytes == 6 {
+                        dst_c.as_chunks_mut::<6>().0[i] = bytemuck::cast(ink.eval::<3>(pixel));
+                    } else {
+                        dst_c.as_chunks_mut::<8>().0[i] = bytemuck::cast(ink.eval::<4>(pixel));
+                    }
                 }
                 continue;
             }
@@ -1859,7 +1915,7 @@ fn eval_float_tail(
     }
 }
 
-/// Evaluate an exact three- or four-channel float stage chain (RGB/CMYK/XYZ/Lab
+/// Evaluate an exact float stage chain (RGB/CMYK/XYZ/Lab
 /// with CLUTs, parametric/tabulated curves, matrices, `XYZ2Lab`, `Lab2XYZ`,
 /// and negative clipping) using 4-lane SIMD `pow`, returning `true` if handled.
 #[allow(clippy::too_many_arguments)]
@@ -1874,7 +1930,7 @@ pub(crate) fn try_packed_float_stage_chain(
     lines: u32,
     stride: &Stride,
 ) -> bool {
-    if ppl < 4 && matches!(pack, FloatPack::Cmyk16) {
+    if ppl < 4 && matches!(pack, FloatPack::Words(_)) {
         for row in 0..lines as usize {
             let i = row * stride.bytes_per_line_in as usize;
             let o = row * stride.bytes_per_line_out as usize;
@@ -1888,7 +1944,7 @@ pub(crate) fn try_packed_float_stage_chain(
         }
         return true;
     }
-    let Some(chain) = ExactStageChain::from_pipeline(pipeline) else {
+    let Some(chain) = ExactStageChain::from_pipeline(pipeline, pack) else {
         return false;
     };
     attuned!(run_stage_chain(
@@ -2272,7 +2328,7 @@ mod tests {
         scale: f32,
     ) {
         assert!(
-            ExactStageChain::from_pipeline(pipe).is_some(),
+            ExactStageChain::from_pipeline(pipe, pack).is_some(),
             "{name}: expected ExactStageChain to accept pipeline"
         );
         let in_ch = unpack.channels();
@@ -2394,26 +2450,75 @@ mod tests {
         let table: Vec<u16> = (0..4 * 5 * 5 * 5)
             .map(|_| splitmix64(&mut seed) as u16)
             .collect();
-        for (last, tabulated) in [(&curve, true), (&gamma, false)] {
-            let mut pipe = pipeline_alloc(None, 3, 4).unwrap();
-            for stage in [
-                stage_alloc_xyz2lab(None),
-                stage_alloc_tone_curves(None, 3, Some(&[&curve; 3])).unwrap(),
-                stage_alloc_clut16bit(None, 5, 3, 4, Some(&table)).unwrap(),
-                stage_alloc_tone_curves(None, 4, Some(&[last; 4])).unwrap(),
-            ] {
-                assert!(pipe.insert_stage(StageLoc::AtEnd, stage));
+        for n in [3, 4] {
+            let pack = FloatPack::Words(n);
+            for (last, tabulated) in [(&curve, true), (&gamma, false)] {
+                let mut pipe = pipeline_alloc(None, 3, n as u32).unwrap();
+                for stage in [
+                    stage_alloc_xyz2lab(None),
+                    stage_alloc_tone_curves(None, 3, Some(&[&curve; 3])).unwrap(),
+                    stage_alloc_clut16bit(None, 5, 3, n as u32, Some(&table[..125 * n])).unwrap(),
+                    stage_alloc_tone_curves(None, n as u32, Some(&[last; 4][..n])).unwrap(),
+                ] {
+                    assert!(pipe.insert_stage(StageLoc::AtEnd, stage));
+                }
+                assert_eq!(
+                    ExactStageChain::from_pipeline(&pipe, pack)
+                        .unwrap()
+                        .ink
+                        .is_some(),
+                    tabulated
+                );
+                verify_stage_chain_bit_exact(
+                    "xyz_to_ink16",
+                    &pipe,
+                    FloatUnpack::XyzDouble,
+                    pack,
+                    1.,
+                );
+                if n == 3 {
+                    assert!(
+                        ExactStageChain::from_pipeline(&pipe, FloatPack::Rgb3)
+                            .unwrap()
+                            .ink
+                            .is_none()
+                    );
+                    verify_stage_chain_bit_exact(
+                        "xyz_to_rgb_float",
+                        &pipe,
+                        FloatUnpack::Xyz3,
+                        FloatPack::Rgb3,
+                        1.,
+                    );
+                }
             }
-            assert_eq!(
-                ExactStageChain::from_pipeline(&pipe).unwrap().ink.is_some(),
-                tabulated
-            );
+        }
+    }
+
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    #[test]
+    fn stage_chain_gray_matrix_with_and_without_offset_matches_scalar() {
+        let gamma = build_parametric_tone_curve(None, -1, &[2.2]).unwrap();
+        for offset in [None, Some([0.015625])] {
+            let mut pipe = pipeline_alloc(None, 3, 1).unwrap();
+            let matrix = stage_alloc_matrix(
+                None,
+                1,
+                3,
+                &[0.125, 0.8125, -0.0625],
+                offset.as_ref().map(<[_; 1]>::as_slice),
+            )
+            .unwrap();
+            assert!(pipe.insert_stage(StageLoc::AtEnd, matrix));
+            assert!(ExactStageChain::from_pipeline(&pipe, FloatPack::Words(1)).is_none());
+            let curve = stage_alloc_tone_curves(None, 1, Some(&[&gamma])).unwrap();
+            assert!(pipe.insert_stage(StageLoc::AtEnd, curve));
             verify_stage_chain_bit_exact(
-                "xyz_to_cmyk16",
+                "xyz_to_gray16",
                 &pipe,
                 FloatUnpack::XyzDouble,
-                FloatPack::Cmyk16,
-                1.0,
+                FloatPack::Words(1),
+                1.,
             );
         }
     }
