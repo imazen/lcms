@@ -1171,6 +1171,30 @@ fn packed_gray8_matches_c_across_formats_and_cache() {
 }
 
 #[test]
+fn packed_gray8_to_cmyk16_matches_c_for_every_code_and_padded_rows() {
+    let gray = lcms::api::Profile::gray().save().unwrap();
+    let cmyk = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lcms2cmyk.icc")).unwrap();
+    // Each 259-pixel row includes every input code. Five padding bytes leave
+    // the second CMYK16 row unaligned.
+    let input: Vec<_> = (0..(PACKED_WIDTH + 4) * PACKED_ROWS)
+        .map(|i| i as u8)
+        .collect();
+    for cache in [0, flags::NO_CACHE] {
+        for flags in [0, flags::HIGH_RES_PRECALC | flags::BLACK_POINT_COMPENSATION] {
+            check_packed_pair(
+                &gray,
+                Format::GRAY_8,
+                &cmyk,
+                Format::CMYK_16,
+                &input,
+                0xa7,
+                flags | cache,
+            );
+        }
+    }
+}
+
+#[test]
 fn packed_rgb_clut_bgra_and_gray_outputs_match_c() {
     let clut = throughput_profiles::synthetic_rgb_icc();
     let srgb = lcms::api::Profile::srgb().save().unwrap();
