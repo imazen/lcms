@@ -123,3 +123,113 @@ fn new_device_link_respects_8bit_flag() {
     let reopened = Profile::new_icc(&dl8).unwrap();
     assert_eq!(reopened.device_class(), ProfileClassSignature::LinkClass);
 }
+
+fn srgb_to_bgr<I: Pod, O: Pod>() -> Transform<I, O> {
+    let srgb = Profile::new_srgb();
+    Transform::new(
+        &srgb,
+        PixelFormat::RGB_8,
+        &srgb,
+        PixelFormat::BGR_8,
+        Intent::RelativeColorimetric,
+    )
+    .unwrap()
+}
+
+#[test]
+fn flat_rgb_bytes_count_pixels_for_separate_and_in_place_buffers() {
+    let xf = srgb_to_bgr::<u8, u8>();
+    let mut rgb = [13, 20, 30, 43, 55, 67];
+    let mut out = [0; 6];
+    xf.transform_pixels(&rgb, &mut out);
+    assert_eq!(out, [30, 20, 13, 67, 55, 43]);
+    xf.transform_in_place(&mut rgb);
+    assert_eq!(rgb, out);
+    xf.transform_pixels(&[], &mut []);
+    xf.transform_in_place(&mut []);
+}
+
+#[test]
+fn flat_and_typed_slices_use_the_shorter_pixel_count() {
+    let mut out = [[0xff; 3]; 2];
+    srgb_to_bgr::<u8, [u8; 3]>().transform_pixels(&[2, 4, 6], &mut out);
+    assert_eq!(out, [[6, 4, 2], [0xff; 3]]);
+    let mut bytes = [0; 3];
+    srgb_to_bgr::<[u8; 3], u8>().transform_pixels(&out, &mut bytes);
+    assert_eq!(bytes, [2, 4, 6]);
+}
+
+#[test]
+fn flat_cmyk_to_rgb_counts_input_and_output_independently() {
+    let cmyk = Profile::new_icc(include_bytes!("../../../lcms2cmyk.icc")).unwrap();
+    let srgb = Profile::new_srgb();
+    let convert = Transform::<u8, u8>::new_flags(
+        &cmyk,
+        PixelFormat::CMYK_8,
+        &srgb,
+        PixelFormat::RGB_8,
+        Intent::RelativeColorimetric,
+        Flags::NO_CACHE,
+    )
+    .unwrap();
+    let input = [[0u8, 0, 0, 0], [58, 123, 205, 39]];
+    let reference = Transform::<[u8; 4], [u8; 3]>::new_flags(
+        &cmyk,
+        PixelFormat::CMYK_8,
+        &srgb,
+        PixelFormat::RGB_8,
+        Intent::RelativeColorimetric,
+        Flags::NO_CACHE,
+    )
+    .unwrap();
+    let mut expected = [[0; 3]; 2];
+    reference.transform_pixels(&input, &mut expected);
+    let mut bytes = [0; 6];
+    convert.transform_pixels(input.as_flattened(), &mut bytes);
+    assert_eq!(bytes, expected.as_flattened());
+}
+
+#[test]
+#[should_panic(expected = "input")]
+fn flat_input_must_have_whole_pixels_even_with_empty_destination() {
+    srgb_to_bgr::<u8, u8>().transform_pixels(&[0, 1], &mut []);
+}
+
+#[test]
+#[should_panic(expected = "output")]
+fn flat_output_must_have_whole_pixels_even_with_empty_source() {
+    srgb_to_bgr::<u8, u8>().transform_pixels(&[], &mut [0, 1]);
+}
+
+#[test]
+fn flat_bytes_include_extra_channels_and_sample_width() {
+    let srgb = Profile::new_srgb();
+    let xf = Transform::<u8, u8>::new_flags(
+        &srgb,
+        PixelFormat::RGBA_8,
+        &srgb,
+        PixelFormat::RGB_16,
+        Intent::RelativeColorimetric,
+        Flags::NO_CACHE,
+    )
+    .unwrap();
+    let mut out = [0; 12];
+    xf.transform_pixels(&[12, 34, 56, 77, 78, 90, 123, 42], &mut out);
+    assert_eq!(out, [12, 12, 34, 34, 56, 56, 78, 78, 90, 90, 123, 123]);
+}
+
+#[test]
+fn flat_planar_bytes_use_the_total_sample_width_per_pixel() {
+    let srgb = Profile::new_srgb();
+    let xf = Transform::<u8, u8>::new(
+        &srgb,
+        PixelFormat::RGB_8_PLANAR,
+        &srgb,
+        PixelFormat::RGB_8,
+        Intent::RelativeColorimetric,
+    )
+    .unwrap();
+    let mut rgb = [0; 6];
+    xf.transform_pixels(&[11, 12, 21, 22, 31, 32], &mut rgb);
+    assert_eq!(rgb, [11, 21, 31, 12, 22, 32]);
+}
