@@ -1197,6 +1197,52 @@ fn packed_gray8_to_cmyk16_matches_c_for_every_code_and_padded_rows() {
 }
 
 #[test]
+fn packed_pcs_doubles_to_cmyk16_match_c() {
+    use lcms::api::Profile;
+    let cmyk = include_bytes!("../../../lcms2cmyk.icc");
+    for (profile, format) in [
+        (Profile::lab4(), Format::LAB_DBL),
+        (Profile::xyz(), Format::XYZ_DBL),
+    ] {
+        let bytes = profile.save().unwrap();
+        let input = packed_witness(3, |i| {
+            let x = ((i * 97 + i / 7) % 257) as f64 / 256.;
+            match (format, i % 3) {
+                (Format::LAB_DBL, 0) => 100. * x,
+                (Format::LAB_DBL, _) => 255. * x - 128.,
+                (_, 0) => x * 0.9642,
+                (_, 1) => x,
+                _ => x * 0.8249,
+            }
+        });
+        // Strided scalar rows, one vector, and all possible tail lengths.
+        for width in 1..=7 {
+            let mut short = input[..(width * 3 + 4) * PACKED_ROWS].to_vec();
+            short[0..3].copy_from_slice(if format == Format::LAB_DBL {
+                &[105., -140., 137.]
+            } else {
+                &[-0.02, 1.1, 1.9]
+            });
+            check_packed_pair(
+                &bytes,
+                format,
+                cmyk,
+                Format::CMYK_16,
+                &short,
+                -1.0,
+                flags::NO_OPTIMIZE,
+            );
+        }
+        for flags in [
+            0,
+            flags::HIGH_RES_PRECALC | flags::NO_CACHE | flags::BLACK_POINT_COMPENSATION,
+        ] {
+            check_packed_pair(&bytes, format, cmyk, Format::CMYK_16, &input, -1.0, flags);
+        }
+    }
+}
+
+#[test]
 fn packed_gray16_matches_c_for_every_code() {
     let gray = lcms::api::Profile::gray().save().unwrap();
     let rgb = lcms::api::Profile::srgb().save().unwrap();

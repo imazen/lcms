@@ -1277,10 +1277,82 @@ pub(crate) enum FloatStageRef<'a> {
     ClipNegatives,
     /// Arbitrary 3->3 stage (e.g., 3D CLUT).
     Raw3(&'a Stage),
-    /// Leading 4->4 stage (e.g., 4-channel CMYK input curves).
+    /// A stage producing four channels (CMYK curves or a 3D separation CLUT).
     Raw4(&'a Stage),
     /// 4->3 transition stage (e.g., 4D CMYK CLUT).
     Raw4To3(&'a Stage),
+}
+
+#[cfg(all(
+    target_arch = "aarch64",
+    feature = "math-zen",
+    not(feature = "math-rust"),
+    not(feature = "math-libm")
+))]
+/// When the final separation is entirely tabulated, every boundary between
+/// these stages is already rounded to u16 in the stock float evaluator.
+pub(crate) struct InkTail<'a> {
+    token: archmage::NeonToken,
+    input: &'a [ToneCurve; 3],
+    clut: &'a InterpParams<'static>,
+    output: &'a [ToneCurve; 4],
+}
+
+#[cfg(all(
+    target_arch = "aarch64",
+    feature = "math-zen",
+    not(feature = "math-rust"),
+    not(feature = "math-libm")
+))]
+impl<'a> InkTail<'a> {
+    pub fn from_stages(stages: &[FloatStageRef<'a>]) -> Option<Self> {
+        use FloatStageRef::{Curves, Raw4};
+        let [.., Curves(input), Raw4(middle), Raw4(last)] = stages else {
+            return None;
+        };
+        if !std::ptr::fn_addr_eq(middle.eval_ptr, evaluate_clut_float_in16 as StageEvalFn)
+            || !std::ptr::fn_addr_eq(last.eval_ptr, evaluate_curves as StageEvalFn)
+        {
+            return None;
+        }
+        let (StageData::CLut(data), StageData::ToneCurves(output)) = (&middle.data, &last.data)
+        else {
+            return None;
+        };
+        let clut = data.params16.as_deref()?;
+        if data.foreign.is_some()
+            || clut.foreign.is_some()
+            || (clut.n_inputs, clut.n_outputs) != (3, 4)
+            || !matches!(
+                clut.kernel,
+                crate::intrp::KernelKind::Tetra3 | crate::intrp::KernelKind::Trilinear
+            )
+            || input.iter().chain(output).any(|c| !c.is_stock_table())
+        {
+            return None;
+        }
+        Some(Self {
+            token: crate::packed_rgb_clut::token()?,
+            input,
+            clut,
+            output: output.as_slice().try_into().ok()?,
+        })
+    }
+
+    #[inline(always)]
+    pub fn eval(&self, pixel: [f32; 3]) -> [u16; 4] {
+        let input: [u16; 3] = core::array::from_fn(|c| {
+            self.input[c].eval_linear_table(quick_saturate_word(f64::from(pixel[c]) * 65535.0))
+        });
+        let ink = if self.clut.kernel == crate::intrp::KernelKind::Trilinear {
+            crate::intrp::trilinear_i32x4(self.token, input, 4, self.clut)
+        } else {
+            let mut out = [0; 4];
+            self.clut.eval16(&input, &mut out);
+            out
+        };
+        core::array::from_fn(|c| self.output[c].eval_linear_table(ink[c]))
+    }
 }
 
 impl Pipeline {
@@ -1370,7 +1442,7 @@ impl Pipeline {
     pub(crate) fn float_stage_chain(&self) -> Option<([FloatStageRef<'_>; 12], usize)> {
         if !self.uses_compact_float_eval()
             || !(self.input_channels == 3 || self.input_channels == 4)
-            || self.output_channels != 3
+            || !matches!(self.output_channels, 3 | 4)
         {
             return None;
         }
@@ -1398,6 +1470,13 @@ impl Pipeline {
                     }
                     _ => return None,
                 }
+            } else if self.output_channels == 4
+                && stage.output_channels == 4
+                && std::ptr::fn_addr_eq(stage.eval_ptr, evaluate_clut_float_in16 as StageEvalFn)
+                && matches!(&stage.data, StageData::CLut(d) if d.foreign.is_none())
+            {
+                cur_ch = 4;
+                FloatStageRef::Raw4(stage)
             } else {
                 if stage.output_channels != 3 {
                     return None;
@@ -1435,7 +1514,7 @@ impl Pipeline {
             len += 1;
             cur = stage.next.as_deref();
         }
-        if len == 0 || cur_ch != 3 {
+        if len == 0 || cur_ch != self.output_channels {
             return None;
         }
         Some((stages, len))

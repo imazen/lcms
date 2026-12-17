@@ -4298,11 +4298,37 @@ impl TransformPlan {
             && self.float_matrix_shaper.is_none()
             && let Some(l) = self.lut.as_ref()
             && l.input_channels() == 3
-            && l.output_channels() == 3
+            && (l.output_channels() == 3
+                || (cfg!(all(target_arch = "aarch64", target_endian = "little"))
+                    && l.output_channels() == 4
+                    && self.output_format == CMYK16))
             && l.uses_compact_float_eval()
         {
             use crate::math_zen_simd::{FloatPack, FloatUnpack};
+            const LAB_DBL: u32 = crate::api::Format::LAB_DBL.code();
+            const XYZ_DBL: u32 = crate::api::Format::XYZ_DBL.code();
+            let cie_ink = l.output_channels() == 4
+                && self.output_format == CMYK16
+                && matches!(self.input_format, LAB_DBL | XYZ_DBL);
             let unpack_kind = match self.input_format {
+                LAB_DBL
+                    if cie_ink
+                        && std::ptr::fn_addr_eq(
+                            unroll,
+                            crate::pack::unroll_lab_double_to_float as crate::pack::UnpackF32Fn,
+                        ) =>
+                {
+                    Some(FloatUnpack::LabDouble)
+                }
+                XYZ_DBL
+                    if cie_ink
+                        && std::ptr::fn_addr_eq(
+                            unroll,
+                            crate::pack::unroll_xyz_double_to_float as crate::pack::UnpackF32Fn,
+                        ) =>
+                {
+                    Some(FloatUnpack::XyzDouble)
+                }
                 RGB_FLT
                     if std::ptr::fn_addr_eq(
                         unroll,
@@ -4354,6 +4380,15 @@ impl TransformPlan {
                 _ => None,
             };
             let pack_kind = match self.output_format {
+                CMYK16
+                    if cie_ink
+                        && std::ptr::fn_addr_eq(
+                            pack,
+                            crate::pack::pack_words_from_float as crate::pack::PackF32Fn,
+                        ) =>
+                {
+                    Some(FloatPack::Cmyk16)
+                }
                 RGB_FLT
                     if std::ptr::fn_addr_eq(
                         pack,
