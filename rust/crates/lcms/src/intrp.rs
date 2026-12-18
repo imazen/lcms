@@ -1854,9 +1854,16 @@ pub(crate) fn trilinear_i32x4<T: magetypes::simd::backends::I32x4Backend>(
     let m = cell.len() - n;
     let last = cell.len() - 1;
     let w = |off: i32| {
+        let start = ((off.min(max_off)) as usize).min(m);
+        #[cfg(target_arch = "aarch64")]
+        if n_outputs == 4
+            && let Some(words) = cell[start..].first_chunk::<4>()
+        {
+            return magetypes::simd::generic::i32x4::<T>::from_array_t(token, words.map(i32::from));
+        }
         magetypes::simd::generic::i32x4::<T>::from_array_t(
             token,
-            lanes_u64(corner_u64(cell, ((off.min(max_off)) as usize).min(m), last)),
+            lanes_u64(corner_u64(cell, start, last)),
         )
     };
 

@@ -43,6 +43,21 @@ pub fn optimize_pipeline(
     output_format: &mut u32,
     dw_flags: &mut u32,
 ) -> bool {
+    optimize_pipeline_with(lut, intent, input_format, output_format, dw_flags, |_| {
+        false
+    })
+}
+
+// A frozen plan can retain the linked matrix after simplification, before
+// the standard integer strategies replace it with a sampled CLUT.
+pub(crate) fn optimize_pipeline_with(
+    lut: &mut Pipeline,
+    intent: u32,
+    input_format: &mut u32,
+    output_format: &mut u32,
+    dw_flags: &mut u32,
+    retain: impl FnOnce(&Pipeline) -> bool,
+) -> bool {
     if *dw_flags & crate::types::FLAGS_FORCE_CLUT != 0 {
         pre_optimize(lut);
         return optimize_by_resampling(lut, intent, input_format, output_format, dw_flags);
@@ -75,7 +90,8 @@ pub fn optimize_pipeline(
     if *dw_flags & crate::xform::FLAGS_NOOPTIMIZE != 0 {
         return false;
     }
-    if optimize_by_joining_curves(lut, intent, input_format, output_format, dw_flags)
+    if retain(lut)
+        || optimize_by_joining_curves(lut, intent, input_format, output_format, dw_flags)
         || optimize_matrix_shaper(lut, intent, input_format, output_format, dw_flags)
     {
         return true;

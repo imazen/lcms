@@ -1374,6 +1374,8 @@ pub mod math_abi {
     #[cfg(target_vendor = "apple")]
     #[unsafe(no_mangle)]
     pub extern "C" fn __exp10(x: f64) -> f64 {
-        pow(10.0, x)
+        // LLVM can fold a call to the exported pow(10, x) back into __exp10
+        // on Apple targets. Call the same provider without going through the ABI.
+        lcms::__cref_math::pow(10.0, x).unwrap_or_else(|| libm::pow(10.0, x))
     }
 }

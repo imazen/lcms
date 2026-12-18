@@ -1,19 +1,47 @@
-//! Prepared 3D and 4D CLUTs for packed RGB/RGBA and CMYK 8- and 16-bit plans.
+//! Prepared 3D and 4D CLUTs for packed RGB, CMY and CMYK integer plans.
 
-use crate::intrp::{
-    InterpFn16, InterpParams, InterpTable, Interpolation, eval4_inputs, tetrahedral_interp16,
-};
+use crate::intrp::{InterpParams, InterpTable, KernelKind};
+#[cfg(test)]
+use crate::intrp::{eval4_inputs, tetrahedral_interp16};
 use crate::opt::{ClutOnly, Prelin8Data};
-use magetypes::simd::generic::{i32x4, i32x8, u16x8};
+use magetypes::simd::generic::u16x8;
+use magetypes::simd::generic::{i32x4, i32x8};
+
+#[cfg(target_arch = "aarch64")]
+pub(crate) use archmage::NeonToken as PackedToken;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use archmage::X64V3Token as PackedToken;
+
+#[inline]
+pub(crate) fn token() -> Option<PackedToken> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        crate::intrp::x64v3_cached()
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        use archmage::SimdToken;
+        // The packed kernels are validated on little-endian targets.
+        if cfg!(target_endian = "little") {
+            PackedToken::summon()
+        } else {
+            None
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Axis {
     base: u32,
     // The fraction orders the axes. The low half carries the grid step
-    // (zero for a collapsed edge), so the same sort orders the steps.
+    // so the same sort orders the steps. At an upper face the fraction
+    // is zero, so this axis sorts after all nonzero terms. All later
+    // differences have weight zero and masked loads are still in bounds.
     rank: u32,
 }
 
+// Use the kernel selected by the plan. Comparing function addresses again
+// here can reject an equivalent copy emitted in a different codegen unit.
 pub(crate) struct PackedRgbClut {
     table: Box<[[u16; 4]]>,
     domains: [u32; 3],
@@ -27,7 +55,7 @@ impl PackedRgbClut {
         if p.n_inputs != 3
             || !(p.n_outputs == 1 || p.n_outputs == 3 || p.n_outputs == 4)
             || p.foreign.is_some()
-            || !is_tetrahedral(p)
+            || p.kernel != KernelKind::Tetra3
         {
             return None;
         }
@@ -46,7 +74,7 @@ impl PackedRgbClut {
                 std::array::from_fn(|code| {
                     let code16 = crate::pack::f8to16(code as u8);
                     let fixed = to_fixed_domain_fast(code16, d);
-                    Axis::new(fixed, step, code == 255)
+                    Axis::new(fixed, step)
                 })
             });
             out.bytes = Some(Box::new(axes));
@@ -55,12 +83,13 @@ impl PackedRgbClut {
         Some(out)
     }
 
+    #[cfg(target_arch = "x86_64")]
     pub(crate) fn from_stage_clut(clut: &crate::lut::CLutData) -> Option<Self> {
         let p = clut.params16.as_ref()?;
         if p.n_inputs != 3
             || !(p.n_outputs == 1 || p.n_outputs == 3 || p.n_outputs == 4)
             || p.foreign.is_some()
-            || !is_tetrahedral(p)
+            || p.kernel != KernelKind::Tetra3
         {
             return None;
         }
@@ -84,7 +113,7 @@ impl PackedRgbClut {
         let axes = std::array::from_fn(|ch| {
             std::array::from_fn(|code| {
                 let fraction = u32::from(fractions[ch][code]);
-                let step = if fraction == 0 { 0 } else { steps[ch] };
+                let step = steps[ch];
                 Axis {
                     base: bases[ch][code] / n_out,
                     rank: (fraction << 16) | step,
@@ -149,25 +178,51 @@ impl PackedRgbClut {
         ))
     }
 
+    // Tetrahedral interpolation sorts the fractional weights together with
+    // their grid steps. Permuting whole axes therefore preserves the simplex.
+    pub(crate) fn reverse_input(&mut self) {
+        self.domains.swap(0, 2);
+        self.steps.swap(0, 2);
+        if let Some(axes) = self.bytes.as_mut() {
+            axes.swap(0, 2);
+        }
+    }
+
+    pub(crate) fn reverse_output(&mut self) {
+        for node in &mut self.table {
+            node.swap(0, 2);
+        }
+    }
+
     #[inline(always)]
     pub(crate) fn table(&self) -> &[[u16; 4]] {
         &self.table
     }
 
-    #[archmage::attune(v3)]
-    fn load_node(token: archmage::X64V3Token, node: [u16; 4]) -> i32x4<archmage::X64V3Token> {
+    #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
+    // Keep the per-pixel helper inside its NEON-enabled row loop.
+    #[cfg_attr(target_arch = "aarch64", inline(always))]
+    fn load_node(token: PackedToken, node: [u16; 4]) -> i32x4<PackedToken> {
         let v = u16x8::from_array_t(token, [node[0], node[1], node[2], node[3], 0, 0, 0, 0]);
-        i32x4::from_raw_t(token, core::arch::x86_64::_mm_cvtepu16_epi32(v.raw()))
+        #[cfg(target_arch = "x86_64")]
+        {
+            i32x4::from_raw_t(token, core::arch::x86_64::_mm_cvtepu16_epi32(v.raw()))
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            v.widen_low().bitcast_to_i32()
+        }
     }
 
-    #[archmage::attune(v3)]
+    #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
+    #[cfg_attr(target_arch = "aarch64", inline(always))]
     pub(crate) fn eval8_vec(
         &self,
-        token: archmage::X64V3Token,
+        token: PackedToken,
         tab: &[[u16; 4]],
         mask: usize,
         [ri, gi, bi]: [u8; 3],
-    ) -> i32x4<archmage::X64V3Token> {
+    ) -> i32x4<PackedToken> {
         let [r, g, b] = self.bytes.as_deref().unwrap();
         let ar = r[ri as usize];
         let ag = g[gi as usize];
@@ -183,16 +238,16 @@ impl PackedRgbClut {
         )
     }
 
-    #[archmage::attune(v3)]
+    #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
+    #[cfg_attr(target_arch = "aarch64", inline(always))]
     pub(crate) fn eval16_vec(
         &self,
-        token: archmage::X64V3Token,
+        token: PackedToken,
         tab: &[[u16; 4]],
         mask: usize,
         [r, g, b]: [u16; 3],
-    ) -> i32x4<archmage::X64V3Token> {
-        let v_u16 = u16x8::from_array_t(token, [r, g, b, 0, 0, 0, 0, 0]);
-        let codes = i32x4::from_raw_t(token, core::arch::x86_64::_mm_cvtepu16_epi32(v_u16.raw()));
+    ) -> i32x4<PackedToken> {
+        let codes = Self::load_node(token, [r, g, b, 0]);
         let domains = i32x4::from_array_t(
             token,
             [
@@ -217,9 +272,7 @@ impl PackedRgbClut {
         let idx = fixed.shr_logical::<16>();
         let bases = (idx * steps).to_array();
         let base = bases[0].wrapping_add(bases[1]).wrapping_add(bases[2]) as u32;
-        let not_max = codes.simd_ne(i32x4::splat_t(token, 0xffff));
-        let edges = steps & not_max;
-        let ranks = (fixed.shl::<16>() | edges).to_array();
+        let ranks = (fixed.shl::<16>() | steps).to_array();
         Self::eval_core(
             token,
             tab,
@@ -231,16 +284,17 @@ impl PackedRgbClut {
         )
     }
 
-    #[archmage::attune(v3)]
+    #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
+    #[cfg_attr(target_arch = "aarch64", inline(always))]
     fn eval_core(
-        token: archmage::X64V3Token,
+        token: PackedToken,
         tab: &[[u16; 4]],
         mask: usize,
         base: u32,
         rx: u32,
         ry: u32,
         rz: u32,
-    ) -> i32x4<archmage::X64V3Token> {
+    ) -> i32x4<PackedToken> {
         let high = rx.max(ry).max(rz);
         let low = rx.min(ry).min(rz);
         let total = rx.wrapping_add(ry).wrapping_add(rz);
@@ -267,20 +321,12 @@ impl PackedRgbClut {
 
 impl Axis {
     #[inline(always)]
-    fn new(fixed: u32, step: u32, at_end: bool) -> Self {
-        let edge = if at_end { 0 } else { step };
+    fn new(fixed: u32, step: u32) -> Self {
         Self {
             base: (fixed >> 16) * step,
-            rank: (fixed << 16) | edge,
+            rank: (fixed << 16) | step,
         }
     }
-}
-
-fn is_tetrahedral(p: &InterpParams) -> bool {
-    matches!(
-        p.interpolation, Interpolation::Lerp16(f)
-            if std::ptr::fn_addr_eq(f, tetrahedral_interp16 as crate::intrp::InterpFn16)
-    )
 }
 
 #[derive(Clone, Copy)]
@@ -290,7 +336,7 @@ struct KAxis {
 }
 
 #[inline(always)]
-fn to_fixed_domain_fast(code: u16, domain: u32) -> u32 {
+pub(crate) fn to_fixed_domain_fast(code: u16, domain: u32) -> u32 {
     let a = u32::from(code) * domain;
     let x = a + 0x8000;
     a + ((x + (x >> 16)) >> 16)
@@ -317,6 +363,7 @@ pub(crate) struct PackedCmykClut {
 }
 
 impl PackedCmykClut {
+    #[cfg(target_arch = "x86_64")]
     pub(crate) fn from_stage_clut(clut: &crate::lut::CLutData) -> Option<Self> {
         let p = clut.params16.as_ref()?;
         let tab = clut.tab16.as_ref()?;
@@ -337,12 +384,9 @@ impl PackedCmykClut {
 
     fn build(p: &InterpParams, tab: &[u16], byte_input: bool) -> Option<Self> {
         if p.n_inputs != 4
-            || !(p.n_outputs == 3 || p.n_outputs == 4)
+            || !matches!(p.n_outputs, 1 | 3 | 4)
             || p.foreign.is_some()
-            || !matches!(
-                p.interpolation,
-                Interpolation::Lerp16(f) if std::ptr::fn_addr_eq(f, eval4_inputs as InterpFn16)
-            )
+            || p.kernel != KernelKind::Eval4
         {
             return None;
         }
@@ -396,11 +440,8 @@ impl PackedCmykClut {
                     let src_xyz = src_xy + zi * orig_step_z;
                     for ki in 0..=dk {
                         let base = (ki * orig_step_k + src_xyz) as usize * n_out_usize;
-                        table[dst_base + ki as usize] = if n_out == 3 {
-                            [tab[base], tab[base + 1], tab[base + 2], 0]
-                        } else {
-                            [tab[base], tab[base + 1], tab[base + 2], tab[base + 3]]
-                        };
+                        table[dst_base + ki as usize][..n_out_usize]
+                            .copy_from_slice(&tab[base..base + n_out_usize]);
                     }
                     table[dst_base + (dk + 1) as usize] = table[dst_base + dk as usize];
                 }
@@ -422,7 +463,7 @@ impl PackedCmykClut {
                 std::array::from_fn(|code| {
                     let c16 = crate::pack::f8to16(code as u8);
                     let fixed = to_fixed_domain_fast(c16, d);
-                    Axis::new(fixed, step, code == 255)
+                    Axis::new(fixed, step)
                 })
             });
             Some(Box::new(CmykByteAxes {
@@ -441,32 +482,55 @@ impl PackedCmykClut {
         })
     }
 
+    pub(crate) fn reverse_output(&mut self) {
+        for node in &mut self.table {
+            node.swap(0, 2);
+        }
+    }
+
     #[inline(always)]
     pub(crate) fn table_and_padded(&self) -> (&[[u16; 4]], usize) {
         (&self.table, self.padded)
     }
 
-    #[archmage::attune(v3)]
+    #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
+    // Keep the per-pixel helper inside its NEON-enabled row loop.
+    #[cfg_attr(target_arch = "aarch64", inline(always))]
     fn load_pair(
-        token: archmage::X64V3Token,
+        token: PackedToken,
         tab0: &[[u16; 4]],
         tab1: &[[u16; 4]],
         idx: usize,
-    ) -> i32x8<archmage::X64V3Token> {
+    ) -> i32x8<PackedToken> {
         let pair: [u16; 8] = bytemuck::cast([tab0[idx], tab1[idx]]);
-        let v = u16x8::from_array_t(token, pair);
-        i32x8::from_raw_t(token, core::arch::x86_64::_mm256_cvtepu16_epi32(v.raw()))
+        #[cfg(target_arch = "x86_64")]
+        {
+            let v = u16x8::from_array_t(token, pair);
+            i32x8::from_raw_t(token, core::arch::x86_64::_mm256_cvtepu16_epi32(v.raw()))
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            // Widen each plane as a vector, keeping the neighbouring nodes in
+            // registers instead of unpacking eight halfwords via scalars.
+            let v = u16x8::from_array_t(token, pair);
+            let halves = [
+                v.widen_low().bitcast_to_i32().to_array(),
+                v.widen_high().bitcast_to_i32().to_array(),
+            ];
+            i32x8::from_array_t(token, bytemuck::cast(halves))
+        }
     }
 
-    #[archmage::attune(v3)]
+    #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
+    #[cfg_attr(target_arch = "aarch64", inline(always))]
     pub(crate) fn eval8_vec(
         &self,
-        token: archmage::X64V3Token,
+        token: PackedToken,
         tab0: &[[u16; 4]],
         tab1: &[[u16; 4]],
         mask: usize,
         [c, m, y, k]: [u8; 4],
-    ) -> i32x4<archmage::X64V3Token> {
+    ) -> i32x4<PackedToken> {
         let axes = self.bytes.as_deref().unwrap();
         let kc = axes.k[c as usize];
         let [xa, ya, za] = &axes.xyz;
@@ -480,18 +544,17 @@ impl PackedCmykClut {
         )
     }
 
-    #[archmage::attune(v3)]
+    #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
+    #[cfg_attr(target_arch = "aarch64", inline(always))]
     pub(crate) fn eval16_vec(
         &self,
-        token: archmage::X64V3Token,
+        token: PackedToken,
         tab0: &[[u16; 4]],
         tab1: &[[u16; 4]],
         mask: usize,
         words: [u16; 4],
-    ) -> i32x4<archmage::X64V3Token> {
-        let v_u16 =
-            u16x8::from_array_t(token, [words[0], words[1], words[2], words[3], 0, 0, 0, 0]);
-        let codes = i32x4::from_raw_t(token, core::arch::x86_64::_mm_cvtepu16_epi32(v_u16.raw()));
+    ) -> i32x4<PackedToken> {
+        let codes = PackedRgbClut::load_node(token, words);
         let domains = i32x4::from_array_t(token, self.domains.map(|d| d as i32));
         let steps = i32x4::from_array_t(token, self.steps.map(|s| s as i32));
         let a = codes * domains;
@@ -503,9 +566,10 @@ impl PackedCmykClut {
             .wrapping_add(bases[1])
             .wrapping_add(bases[2])
             .wrapping_add(bases[3])) as u32;
-        let not_max = codes.simd_ne(i32x4::splat_t(token, 0xffff));
-        let edges = steps & not_max;
-        let ranks = (fixed.shl::<16>() | edges).to_array();
+        let ranks = (fixed.shl::<16>() | steps).to_array();
+        #[cfg(target_arch = "aarch64")]
+        let k_frac = i32x4::splat_t(token, fixed.to_array()[0] & 0xffff);
+        #[cfg(target_arch = "x86_64")]
         let k_frac = i32x4::from_raw_t(
             token,
             core::arch::x86_64::_mm_shuffle_epi32::<0>(fixed.raw()),
@@ -523,19 +587,20 @@ impl PackedCmykClut {
         )
     }
 
-    #[archmage::attune(v3)]
+    #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
+    #[cfg_attr(target_arch = "aarch64", inline(always))]
     #[allow(clippy::too_many_arguments)]
     fn eval_core(
-        token: archmage::X64V3Token,
+        token: PackedToken,
         tab0: &[[u16; 4]],
         tab1: &[[u16; 4]],
         mask: usize,
         base: u32,
-        k_frac: i32x4<archmage::X64V3Token>,
+        k_frac: i32x4<PackedToken>,
         rx: u32,
         ry: u32,
         rz: u32,
-    ) -> i32x4<archmage::X64V3Token> {
+    ) -> i32x4<PackedToken> {
         let high = rx.max(ry).max(rz);
         let low = rx.min(ry).min(rz);
         let total = rx.wrapping_add(ry).wrapping_add(rz);
@@ -557,12 +622,23 @@ impl PackedCmykClut {
         let rest = (a - start) * hv + (b - a) * mv + (c - b) * lv + i32x8::splat_t(token, 0x8001);
         let cell = (start + (rest + rest.shr_arithmetic::<16>()).shr_arithmetic::<16>())
             & i32x8::splat_t(token, 0xffff);
-        let raw = cell.raw();
-        let v0 = i32x4::from_raw_t(token, core::arch::x86_64::_mm256_castsi256_si128(raw));
-        let v1 = i32x4::from_raw_t(
-            token,
-            core::arch::x86_64::_mm256_extracti128_si256::<1>(raw),
-        );
+
+        #[cfg(target_arch = "x86_64")]
+        let [v0, v1] = {
+            let raw = cell.raw();
+            let v0 = i32x4::from_raw_t(token, core::arch::x86_64::_mm256_castsi256_si128(raw));
+            let v1 = i32x4::from_raw_t(
+                token,
+                core::arch::x86_64::_mm256_extracti128_si256::<1>(raw),
+            );
+            [v0, v1]
+        };
+        #[cfg(target_arch = "aarch64")]
+        let [v0, v1] = {
+            // The NEON backend lowers i32x8 to a pair of four-lane vectors.
+            let halves: [[i32; 4]; 2] = bytemuck::cast(cell.to_array());
+            halves.map(|v| i32x4::from_array_t(token, v))
+        };
         let dif = (v1 - v0) * k_frac + i32x4::splat_t(token, 0x8000);
         (v0 + dif.shr_logical::<16>()) & i32x4::splat_t(token, 0xffff)
     }
@@ -619,16 +695,15 @@ mod tests {
 
     #[test]
     fn packed_cmyk_clut_matches_eval4_bit_exact() {
-        let Some(token) = crate::intrp::x64v3_cached() else {
+        let Some(token) = token() else {
             return;
         };
-        #[archmage::attune(wrap)]
-        fn check(
-            token: archmage::X64V3Token,
-            packed: &PackedCmykClut,
-            p: &InterpParams,
-            byte_input: bool,
-        ) {
+        #[cfg(target_arch = "x86_64")]
+        let check = check_v3_t;
+        #[cfg(target_arch = "aarch64")]
+        let check = check_neon_t;
+        #[archmage::attune(_v3_t, _neon_t)]
+        fn check(token: Token, packed: &PackedCmykClut, p: &InterpParams, byte_input: bool) {
             let (tab, padded) = packed.table_and_padded();
             let tab0 = &tab[..padded];
             let tab1 = &tab[1..=padded];
@@ -692,7 +767,14 @@ mod tests {
             }
         }
 
-        for (dims, n_out) in [([5, 7, 9, 6], 3), ([5, 7, 9, 6], 4), ([9, 9, 9, 9], 3)] {
+        for (dims, n_out) in [
+            ([5, 7, 9, 6], 1),
+            ([5, 7, 9, 6], 3),
+            ([5, 7, 9, 6], 4),
+            ([9, 9, 9, 9], 3),
+            ([23; 4], 3),
+            ([23; 4], 4),
+        ] {
             for byte_input in [true, false] {
                 let mut clut = make_test_clut(dims, n_out);
                 let packed = PackedCmykClut::direct(&mut clut, byte_input)
@@ -829,17 +911,16 @@ mod tests {
     }
 
     #[test]
-    fn packed_rgb_clut_matches_tetrahedral_3ch_and_4ch() {
-        let Some(token) = crate::intrp::x64v3_cached() else {
+    fn packed_rgb_clut_matches_tetrahedral_1ch_3ch_and_4ch() {
+        let Some(token) = token() else {
             return;
         };
-        #[archmage::attune(wrap)]
-        fn check(
-            token: archmage::X64V3Token,
-            packed: &PackedRgbClut,
-            p: &InterpParams,
-            byte_input: bool,
-        ) {
+        #[cfg(target_arch = "x86_64")]
+        let check = check_v3_t;
+        #[cfg(target_arch = "aarch64")]
+        let check = check_neon_t;
+        #[archmage::attune(_v3_t, _neon_t)]
+        fn check(token: Token, packed: &PackedRgbClut, p: &InterpParams, byte_input: bool) {
             let tab = packed.table();
             let mask = tab.len() - 1;
             let n_out = p.n_outputs as usize;
@@ -882,7 +963,13 @@ mod tests {
             }
         }
 
-        for (dims, n_out) in [([5, 7, 9], 3), ([5, 7, 9], 4), ([17, 17, 17], 4)] {
+        for (dims, n_out) in [
+            ([5, 7, 9], 3),
+            ([5, 7, 9], 4),
+            ([17, 17, 17], 4),
+            ([49; 3], 1),
+            ([49; 3], 4),
+        ] {
             for byte_input in [true, false] {
                 let mut clut = make_test_rgb_clut(dims, n_out);
                 let packed = PackedRgbClut::direct(&mut clut, byte_input)
