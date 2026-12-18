@@ -6,6 +6,7 @@ mod curves;
 mod gray;
 mod layout;
 mod matrix;
+mod matrix16;
 use layout::{Layout, Shape};
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 mod packed;
@@ -195,11 +196,35 @@ impl Rows<'_> {
             }
         });
     }
+
+    // Issue independent matrix operations before their dependent curve
+    // lookups. Keep the tail inside this row, even when strides are odd.
+    #[inline(always)]
+    fn batches<const BLOCK: usize, const IN: usize, const OUT: usize, V>(
+        &mut self,
+        evaluate: impl Fn(&[u8; IN]) -> V,
+        write: impl Fn(&mut [u8; OUT], V),
+    ) {
+        self.for_each_row::<IN, OUT>(|src, dst| {
+            let (blocks, tail) = src.as_chunks::<BLOCK>();
+            let (output, rest) = dst.as_chunks_mut::<BLOCK>();
+            for (pixels, result) in blocks.iter().zip(output) {
+                let codes: [_; BLOCK] = std::array::from_fn(|i| evaluate(&pixels[i]));
+                for (out, code) in result.iter_mut().zip(codes) {
+                    write(out, code);
+                }
+            }
+            for (pixel, out) in tail.iter().zip(rest) {
+                write(out, evaluate(pixel));
+            }
+        });
+    }
 }
 
 enum Prepared {
     Gray8(gray::Gray8),
     Matrix(matrix::Matrix8),
+    Matrix16(Box<matrix16::Matrix16>),
     Curves(curves::Curves),
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     Gray16(gray::Gray16),
@@ -1287,7 +1312,9 @@ impl TransformPlan {
             self.prepare_float_clut();
             return;
         }
-        self.packed = Prepared::new(self);
+        if self.packed.is_none() {
+            self.packed = Prepared::new(self);
+        }
     }
 
     /// `cmsDoTransform` — n pixels, default stride
@@ -1445,6 +1472,7 @@ impl TransformPlan {
             };
             return match kernel {
                 Prepared::Gray8(gray) => gray.apply(rows, lut),
+                Prepared::Matrix16(matrix) => matrix.apply(rows),
                 Prepared::Matrix(matrix) => {
                     let Some(crate::opt::OptData::MatShaper(data)) = &lut.opt_data else {
                         unreachable!()
@@ -3483,6 +3511,34 @@ pub fn create_extended_transform(
     output_format: u32,
     dw_flags: u32,
 ) -> Option<Box<Transform>> {
+    link_transform(
+        ctx,
+        profiles,
+        bpc,
+        intents,
+        adaptation_states,
+        gamut_profile,
+        gamut_pcs_position,
+        input_format,
+        output_format,
+        dw_flags,
+        false,
+    )
+}
+
+pub(crate) fn link_transform(
+    ctx: Option<Context>,
+    profiles: &mut [Box<IccProfile>],
+    bpc: &mut [bool],
+    intents: &[u32],
+    adaptation_states: &[f64],
+    gamut_profile: Option<&mut IccProfile>,
+    gamut_pcs_position: u32,
+    input_format: u32,
+    output_format: u32,
+    dw_flags: u32,
+    direct_rgb16: bool,
+) -> Option<Box<Transform>> {
     let profile_ctx = profiles.first().and_then(|p| p.ctx.as_ref());
     let ctx = ctx.or_else(|| {
         profile_ctx
@@ -3588,16 +3644,23 @@ pub fn create_extended_transform(
     }
     // `_cmsOptimizePipeline` runs unconditionally in C's `AllocEmptyTransform`:
     // `PreOptimize` strips identity/inverse pairs even under NOOPTIMIZE.
+    let mut direct = None;
     if !exact {
         let mut infmt = input_format;
         let mut outfmt = output_format;
-        crate::opt::optimize_pipeline(
-            ctx.as_ref(),
+        crate::opt::optimize_pipeline_with(
             &mut lut,
             last_intent,
             &mut infmt,
             &mut outfmt,
             &mut flags,
+            |linked| {
+                if direct_rgb16 && profiles.iter().all(|p| crate::sm::is_matrix_shaper(p)) {
+                    direct =
+                        matrix16::Matrix16::prepare(linked, input_format, output_format, dw_flags);
+                }
+                direct.is_some()
+            },
         );
         // optimizer may rewrite the effective formats — keep ours in sync
         let _ = (infmt, outfmt);
@@ -3615,6 +3678,12 @@ pub fn create_extended_transform(
     )?;
     t.entry_color_space = entry;
     t.exit_color_space = exit;
+    if let Some(matrix) = direct
+        && matches!(t.worker, Worker::Cached | Worker::Precalculated)
+        && t.uses_stock_16_formatters()
+    {
+        t.packed = Some(Prepared::Matrix16(matrix));
+    }
     t.rendering_intent = last_intent;
     // `_cmsCreateGamutCheckPipeline` — the proof chain → a 3→1 CLUT, built from
     // the profile array + the gamut (proofing) profile (cmsxform.c:1227).

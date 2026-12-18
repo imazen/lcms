@@ -505,6 +505,35 @@ fn plan_building_stops_mid_sampling_and_recovers() {
 }
 
 #[test]
+fn direct_rgb16_can_stop_during_curve_build_and_recover() {
+    let xy = |x, y| CiexyY { x, y, Y: 1.0 };
+    let primaries = CiexyYTriple {
+        Red: xy(0.68, 0.32),
+        Green: xy(0.265, 0.69),
+        Blue: xy(0.15, 0.06),
+    };
+    let curve = ToneCurve::gamma(2.2).unwrap();
+    let src = Profile::rgb(&D65, &primaries, [&curve; 3]).unwrap();
+    let dst = Profile::srgb();
+    let build = |pulse: &dyn Pulse| {
+        Plan::with_options_with_pulse(
+            &src,
+            &dst,
+            Format::RGB_16,
+            Format::RGB_16,
+            &PlanOptions::new().direct_rgb16(true),
+            pulse,
+        )
+    };
+    let pulse = StopOnly::new(Shared(Watch::new(25)));
+    assert_eq!(
+        build(&pulse).unwrap_err().error().kind(),
+        ErrorKind::Cancelled(StopReason::Cancelled)
+    );
+    build(&NoPulse).unwrap();
+}
+
+#[test]
 fn borrowed_stop_is_checked_before_building() {
     struct Fired;
     impl Stop for Fired {

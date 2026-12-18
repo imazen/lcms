@@ -134,20 +134,5 @@ fn kernel<
     let write = |d: &mut [u8; OUT], [a, b, c]: [u16; 3]| {
         p.to.write_bytes::<N, OUT>(d, [sr[a as usize], sg[b as usize], sb[c as usize], 0]);
     };
-    // Keep several independent column loads in flight before issuing
-    // the dependent shaper lookups. A row may end at any pixel.
-    const BLOCK: usize = 8;
-    rows.for_each_row::<IN, OUT>(|src, dst| {
-        let (blocks, tail) = src.as_chunks::<BLOCK>();
-        let (output, rest) = dst.as_chunks_mut::<BLOCK>();
-        for (pixels, result) in blocks.iter().zip(output) {
-            let codes: [_; BLOCK] = std::array::from_fn(|i| indices(&pixels[i]));
-            for (out, c) in result.iter_mut().zip(codes) {
-                write(out, c);
-            }
-        }
-        for (pixel, out) in tail.iter().zip(rest) {
-            write(out, indices(pixel));
-        }
-    });
+    rows.batches::<8, IN, OUT, _>(indices, write);
 }

@@ -195,8 +195,7 @@ fn packed_component_curves_obey_channel_and_word_order() {
     }
 }
 
-#[test]
-fn packed_matrix_accepts_byte_inputs_and_word_outputs() {
+fn p3_gamma(gamma: f64) -> Profile {
     use crate::api::{CiexyY, CiexyYTriple, D65, ToneCurve};
     let xy = |x, y| CiexyY { x, y, Y: 1.0 };
     let primaries = CiexyYTriple {
@@ -204,8 +203,13 @@ fn packed_matrix_accepts_byte_inputs_and_word_outputs() {
         Green: xy(0.265, 0.69),
         Blue: xy(0.15, 0.06),
     };
-    let curve = ToneCurve::gamma(2.2).unwrap();
-    let p3 = Profile::rgb(&D65, &primaries, [&curve; 3]).unwrap();
+    let curve = ToneCurve::gamma(gamma).unwrap();
+    Profile::rgb(&D65, &primaries, [&curve; 3]).unwrap()
+}
+
+#[test]
+fn packed_matrix_accepts_byte_inputs_and_word_outputs() {
+    let p3 = p3_gamma(2.2);
     let rgb = Profile::srgb();
     for (fi, fo) in [(F::BGR_8, F::RGBA_16), (F::ARGB_8, F::ABGR_16)] {
         let plan = Plan::build(&p3, &rgb, fi, fo, Intent::RelativeColorimetric, 0).unwrap();
@@ -214,6 +218,119 @@ fn packed_matrix_accepts_byte_inputs_and_word_outputs() {
             Some(crate::opt::OptData::MatShaper(_))
         ));
         check_prepared(&plan);
+    }
+}
+
+#[test]
+fn direct_rgb16_is_opt_in_and_respects_linking_constraints() {
+    use crate::api::{BehaviorMode, PlanOptions};
+    let rgb = Profile::srgb();
+    let p3 = p3_gamma(2.2);
+    let opts = PlanOptions::new().intent(Intent::RelativeColorimetric);
+    let direct = opts.direct_rgb16(true);
+    assert_eq!(opts, direct.direct_rgb16(false));
+    assert_eq!(PlanOptions::default(), PlanOptions::new());
+    let selected = |p: &Plan| matches!(p.inner.packed, Some(super::Prepared::Matrix16(_)));
+    for (fi, fo, options) in [
+        (F::RGB_16, F::RGB_16, opts),
+        (F::RGB_8, F::RGB_16, direct),
+        (F::RGB_16, F::RGB_8, direct),
+        (F::RGB_16.planar(), F::RGB_16, direct),
+        (F::RGB_16, F::RGB_16, direct.flags(flags::NO_OPTIMIZE)),
+        (F::RGB_16, F::RGB_16, direct.flags(flags::gridpoints(7))),
+        (F::RGB_16, F::RGB_16, direct.flags(flags::FORCE_CLUT)),
+        (F::RGB_16, F::RGB_16, direct.flags(flags::NULL_TRANSFORM)),
+    ] {
+        let plan = Plan::with_options(&p3, &rgb, fi, fo, &options).unwrap();
+        assert!(!selected(&plan), "{fi:?} {fo:?} {options:?}");
+    }
+    for (src, dst) in [
+        (p3_gamma(1.0), Profile::srgb()),
+        (Profile::srgb(), p3_gamma(4.0)),
+        (p3_gamma(2.2), Profile::gray()),
+    ] {
+        let fo = if dst.color_space() == crate::api::ColorSpace::Gray {
+            F::GRAY_16
+        } else {
+            F::RGB_16
+        };
+        assert!(!selected(
+            &Plan::with_options(&src, &dst, F::RGB_16, fo, &direct).unwrap()
+        ));
+    }
+    for mode in [BehaviorMode::SpecExact, BehaviorMode::SpecDefault] {
+        let factory = Profile::with_mode(mode);
+        let src = factory.open(&p3.save().unwrap()).unwrap();
+        let plan =
+            Plan::with_options(&src, &factory.srgb(), F::RGB_16, F::RGB_16, &direct).unwrap();
+        assert!(!selected(&plan));
+    }
+    let proof = Plan::proofing_with_options(
+        &p3,
+        &rgb,
+        &p3,
+        F::RGB_16,
+        F::RGB_16,
+        Intent::RelativeColorimetric,
+        &direct.flags(flags::SOFT_PROOFING),
+    )
+    .unwrap();
+    assert!(!selected(&proof));
+}
+
+#[test]
+fn direct_rgb16_preserves_channel_order_cache_and_extra_words() {
+    use crate::api::PlanOptions;
+    let p3 = p3_gamma(2.2);
+    let rgb = Profile::srgb();
+    let options = PlanOptions::new()
+        .direct_rgb16(true)
+        .flags(flags::HIGH_RES_PRECALC | flags::BLACK_POINT_COMPENSATION);
+    let plan = Plan::with_options(&p3, &rgb, F::BGR_16, F::ARGB_16, &options).unwrap();
+    assert!(matches!(
+        plan.inner.packed,
+        Some(super::Prepared::Matrix16(_))
+    ));
+    let standard = Plan::with_options(&p3, &rgb, F::RGB_16, F::RGB_16, &options).unwrap();
+    let mut scratch = plan.inner.scratch();
+    let mut input = [0u16; 3 * 13];
+    let mut expected = [0u16; 3 * 13];
+    for round in 0..2 {
+        for (i, word) in input.iter_mut().enumerate() {
+            *word = (i * 3571 + round * 1753) as u16;
+        }
+        standard.apply(
+            &mut standard.scratch(),
+            bytemuck::cast_slice(&input),
+            bytemuck::cast_slice_mut(&mut expected),
+        );
+        for pixel in input.as_chunks_mut::<3>().0 {
+            pixel.reverse();
+        }
+        let mut actual = [0xabcd_u16; 4 * 13];
+        plan.inner.apply(
+            &mut scratch,
+            bytemuck::cast_slice(&input),
+            bytemuck::cast_slice_mut(&mut actual),
+            13,
+        );
+        for (px, color) in actual
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected.as_chunks::<3>().0)
+        {
+            assert_eq!(px[0], 0xabcd);
+            assert_eq!(&px[1..], color);
+        }
+        assert_eq!(&scratch.cache_in[..3], &[input[38], input[37], input[36]]);
+        assert_eq!(&scratch.cache_out[..3], &expected[36..]);
+        assert!(
+            scratch.cache_in[3..]
+                .iter()
+                .chain(&scratch.cache_out[3..])
+                .all(|&v| v == 0)
+        );
     }
 }
 

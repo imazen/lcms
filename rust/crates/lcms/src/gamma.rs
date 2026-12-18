@@ -107,12 +107,6 @@ impl ToneCurve {
         self.segments[0].r#type
     }
 
-    #[cfg(all(
-        any(target_arch = "aarch64", target_arch = "x86_64"),
-        feature = "math-zen",
-        not(feature = "math-rust"),
-        not(feature = "math-libm")
-    ))]
     pub(crate) fn is_stock_table(&self) -> bool {
         self.segments.is_empty()
             && !self.spec_exact
