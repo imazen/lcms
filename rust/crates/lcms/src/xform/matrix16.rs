@@ -160,20 +160,25 @@ impl Matrix16 {
     }
 
     pub fn apply(&self, rows: Rows<'_>) {
-        archmage::attuned!(run(self, rows));
+        let run: fn(&Matrix16, Rows<'_>) = match (
+            self.src.format.extra_channels(),
+            self.dst.format.extra_channels(),
+        ) {
+            (0, 0) => dispatch::<6, 6>,
+            (0, _) => dispatch::<6, 8>,
+            (_, 0) => dispatch::<8, 6>,
+            _ => dispatch::<8, 8>,
+        };
+        run(self, rows);
     }
 }
 
-#[archmage::attune(_v3_t, _neon_t, _wasm128_t, _scalar_t)]
-fn run(token: Token, p: &Matrix16, rows: Rows<'_>) {
-    let run: fn(Token, &Matrix16, Rows<'_>) =
-        match (p.src.format.extra_channels(), p.dst.format.extra_channels()) {
-            (0, 0) => kernel::<_, 6, 6>,
-            (0, _) => kernel::<_, 6, 8>,
-            (_, 0) => kernel::<_, 8, 6>,
-            _ => kernel::<_, 8, 8>,
-        };
-    run(token, p, rows)
+fn dispatch<const IN: usize, const OUT: usize>(p: &Matrix16, rows: Rows<'_>) {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(token) = crate::intrp::x64v3_cached() {
+        return kernel_v3_t::<IN, OUT>(token, p, rows);
+    }
+    archmage::attuned!(kernel::<IN, OUT>(p, rows), [_neon, _wasm128, _scalar]);
 }
 
 fn tables<T, const N: usize>(data: &[T]) -> [&[T; N]; 3] {
@@ -185,12 +190,9 @@ fn tables<T, const N: usize>(data: &[T]) -> [&[T; N]; 3] {
     }
 }
 
-#[inline(always)]
-fn kernel<T: magetypes::simd::backends::F64x4Backend, const IN: usize, const OUT: usize>(
-    token: T,
-    p: &Matrix16,
-    mut rows: Rows<'_>,
-) {
+#[archmage::attune(_v3_t, _neon_t, _wasm128_t, _scalar_t)]
+fn kernel<const IN: usize, const OUT: usize>(token: Token, p: &Matrix16, rows: Rows<'_>) {
+    let mut rows = rows;
     let [r, g, b] = tables::<_, 65536>(&p.decode);
     let [red, green, blue] = p.dst.order.reorder(tables::<_, SIZE>(&p.encode));
     let [cr, cg, cb] = p.columns.map(|col| f64x4::from_array_t(token, col));

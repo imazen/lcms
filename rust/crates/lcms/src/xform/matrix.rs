@@ -78,33 +78,41 @@ impl Matrix8 {
     }
 
     pub fn apply(&self, data: &MatShaper8Data, rows: Rows<'_>) {
-        archmage::attuned!(run(self, rows, data));
+        let run: fn(&Matrix8, Rows<'_>, &MatShaper8Data) = if self.extra {
+            three_kernel!(self.shape, dispatch, 4)
+        } else {
+            three_kernel!(self.shape, dispatch, 3)
+        };
+        run(self, rows, data);
     }
 }
 
-#[archmage::attune(_v3_t, _neon_t, _wasm128_t, _scalar_t)]
-fn run(token: Token, p: &Matrix8, rows: Rows<'_>, data: &MatShaper8Data) {
-    let f: fn(Token, &Matrix8, Rows<'_>, &MatShaper8Data) = if !p.extra {
-        three_kernel!(p.shape, kernel, _, 3)
-    } else {
-        three_kernel!(p.shape, kernel, _, 4)
-    };
-    f(token, p, rows, data);
+// Dispatch after selecting the layout. A pointer to a generic kernel would
+// lose the v3 target features and force SIMD calls inside the pixel loop.
+fn dispatch<const IN: usize, const N: usize, const OUT: usize>(
+    p: &Matrix8,
+    rows: Rows<'_>,
+    data: &MatShaper8Data,
+) {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(token) = crate::intrp::x64v3_cached() {
+        return kernel_v3_t::<IN, N, OUT>(token, p, rows, data);
+    }
+    archmage::attuned!(
+        kernel::<IN, N, OUT>(p, rows, data),
+        [_neon, _wasm128, _scalar]
+    );
 }
 
-#[inline(always)]
-fn kernel<
-    T: magetypes::simd::backends::I32x4Backend + magetypes::simd::backends::U16x8Backend,
-    const IN: usize,
-    const N: usize,
-    const OUT: usize,
->(
-    token: T,
+#[archmage::attune(_v3_t, _neon_t, _wasm128_t, _scalar_t)]
+fn kernel<const IN: usize, const N: usize, const OUT: usize>(
+    token: Token,
     p: &Matrix8,
-    mut rows: Rows<'_>,
+    rows: Rows<'_>,
     data: &MatShaper8Data,
 ) {
     use magetypes::simd::generic::i32x4;
+    let mut rows = rows;
     let [r, g, b] = p.columns.as_ref();
     let linear = |s: &[u8; IN]| {
         let [x, y, z] = p.from.read::<u8, IN, 3>(s);
