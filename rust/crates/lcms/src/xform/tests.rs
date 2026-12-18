@@ -216,3 +216,44 @@ fn packed_matrix_accepts_byte_inputs_and_word_outputs() {
         check_prepared(&plan);
     }
 }
+
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+#[test]
+fn gray16_reuse_preserves_full_precision_cache_and_row_padding() {
+    let gray = Profile::gray();
+    let rgb = Profile::srgb();
+    let input: Vec<u16> = (0..=u16::MAX).collect();
+    for dst in [F::ARGB_8, F::BGR_8, F::ABGR_16, F::RGB_16] {
+        let plan = Plan::build(
+            &gray,
+            &rgb,
+            F::GRAY_16,
+            dst,
+            Intent::RelativeColorimetric,
+            flags::FORCE_CLUT | flags::gridpoints(33),
+        )
+        .unwrap();
+        let mut scratch = plan.scratch();
+        let mut actual = vec![0x5a; input.len() * dst.pixel_size()];
+        let mut convert = || {
+            plan.apply(&mut scratch, bytemuck::cast_slice(&input), &mut actual);
+            actual.clone()
+        };
+        let first = convert();
+        // Cross the expansion threshold with independent callers and scratch.
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    let mut scratch = plan.scratch();
+                    let mut dst = vec![0x5a; first.len()];
+                    for _ in 0..5 {
+                        plan.apply(&mut scratch, bytemuck::cast_slice(&input), &mut dst);
+                        assert_eq!(dst, first);
+                    }
+                });
+            }
+        });
+        assert_eq!(convert(), first);
+        check_prepared(&plan);
+    }
+}

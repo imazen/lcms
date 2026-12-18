@@ -1590,7 +1590,7 @@ impl TransformPlan {
                 .as_ref()
                 .and_then(|lut| gray::Gray16::prepare(lut, dst))
         {
-            return gray.apply(Rows {
+            return gray.apply_once(Rows {
                 input,
                 output,
                 width: ppl as usize,

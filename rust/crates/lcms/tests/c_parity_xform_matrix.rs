@@ -1275,14 +1275,20 @@ fn packed_gray16_matches_c_for_every_code() {
     let rgb = lcms::api::Profile::srgb().save().unwrap();
     let cmyk = include_bytes!("../../../lcms2cmyk.icc");
     let mut input = Vec::new();
+    // Exercise the expanded table on a large call, including non-monotone
+    // accesses and untouched row padding.
     for _ in 0..PACKED_ROWS {
-        for code in 0..=u16::MAX {
-            input.extend(code.to_ne_bytes());
+        for step in [1, 31337, 65535] {
+            for code in 0..=u16::MAX {
+                input.extend(code.wrapping_mul(step).to_ne_bytes());
+            }
         }
         input.extend([0xa7; 4]);
     }
     for cache in [0, flags::NO_CACHE] {
         for (dst, format) in [
+            (&rgb[..], Format::BGR_8),
+            (&rgb[..], Format::ARGB_8),
             (&rgb[..], Format::RGBA_8),
             (&rgb[..], Format::RGB_16),
             (&rgb[..], Format::ABGR_16),

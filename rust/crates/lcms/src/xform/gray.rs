@@ -1,5 +1,5 @@
-//! A byte input has just 256 possible results. For words use the existing
-//! one-dimensional grid instead of allocating 65,536 expanded pixels.
+//! A byte input has just 256 possible results. Word inputs start on the
+//! original grid and expand it once a frozen plan sees enough pixels.
 use super::layout::{Layout, Order, Shape, output_kernel};
 use super::{MAX_CHANNELS, Pipeline, Rows, TransformScratch};
 
@@ -75,7 +75,9 @@ fn run8<const N: usize, const OUT: usize>(lut: &Gray8, rows: &mut Rows<'_>) {
 pub(super) struct Gray16 {
     grid: std::sync::Arc<[u16]>,
     order: Order,
-    run: fn(&Gray16, Rows<'_>),
+    run: fn(&Gray16, Rows<'_>, bool),
+    seen: std::sync::atomic::AtomicUsize,
+    table: std::sync::OnceLock<Option<Box<[u8]>>>,
 }
 
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
@@ -111,16 +113,34 @@ impl Gray16 {
             grid,
             order: dst.order,
             run: output_kernel!(dst.shape, run16),
+            seen: Default::default(),
+            table: Default::default(),
         })
     }
 
     pub fn apply(&self, rows: Rows<'_>) {
-        (self.run)(self, rows)
+        // Charge expansion (up to 512 KiB) to long or repeatedly used plans.
+        // The counter is only a sizing hint. OnceLock publishes a single
+        // table across all scratch instances, or remembers allocation failure.
+        // A full frame can pay for the table immediately. For a stream of
+        // short rows, wait until the plan has already served that much work.
+        const THRESHOLD: usize = 4 * 65536;
+        let n = rows.width.saturating_mul(rows.lines);
+        let expand = self.table.get().is_some()
+            || n >= THRESHOLD
+            || self.seen.fetch_add(n, std::sync::atomic::Ordering::Relaxed) >= THRESHOLD;
+        (self.run)(self, rows, expand)
+    }
+
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    pub fn apply_once(&self, rows: Rows<'_>) {
+        // The mutable C-style transform rebuilds this view on every call.
+        (self.run)(self, rows, false)
     }
 }
 
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-fn run16<const N: usize, const OUT: usize>(gray: &Gray16, mut rows: Rows<'_>) {
+fn run16<const N: usize, const OUT: usize>(gray: &Gray16, mut rows: Rows<'_>, expand: bool) {
     let (nodes, _) = gray.grid.as_chunks::<N>();
     let domain = (nodes.len() - 1) as u32;
     let evaluate = |code| {
@@ -139,10 +159,31 @@ fn run16<const N: usize, const OUT: usize>(gray: &Gray16, mut rows: Rows<'_>) {
         }
         result
     };
-    rows.pixels::<2, OUT>(|&word, out| {
-        let pixel = evaluate(u16::from_ne_bytes(word));
-        gray.order.write::<N, OUT>(out, pixel);
-    });
+    // Keep triples of bytes compact, pad triples of words to an 8-byte stride.
+    let entry = if OUT == 6 { 8 } else { OUT };
+    if expand
+        && let Some(table) = gray.table.get_or_init(|| {
+            let mut data = bytemuck::try_zeroed_vec::<u8>(65536 * entry).ok()?;
+            for (slot, code) in data.chunks_exact_mut(entry).zip(0..=u16::MAX) {
+                gray.order
+                    .write::<N, OUT>((&mut slot[..OUT]).try_into().unwrap(), evaluate(code));
+            }
+            Some(data.into_boxed_slice())
+        })
+    {
+        let start = gray.order.start::<N, OUT>();
+        let bytes = if OUT < 2 * N { N } else { 2 * N };
+        let table = &table[..65536 * entry];
+        rows.pixels::<2, OUT>(|&word, out| {
+            let at = usize::from(u16::from_ne_bytes(word)) * entry + start;
+            out[start..start + bytes].copy_from_slice(&table[at..at + bytes]);
+        });
+    } else {
+        rows.pixels::<2, OUT>(|&word, out| {
+            let pixel = evaluate(u16::from_ne_bytes(word));
+            gray.order.write::<N, OUT>(out, pixel);
+        });
+    }
     if let Some(scratch) = rows.cache
         && rows.width > 0
         && rows.lines > 0
