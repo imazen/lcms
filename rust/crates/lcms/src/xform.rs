@@ -171,19 +171,29 @@ impl Rows<'_> {
     // Chunk only the active part of each row. Padding and the first pixel
     // of a later row need not be aligned to a sample (or to a pixel).
     #[inline(always)]
-    fn pixels<const IN: usize, const OUT: usize>(
+    fn for_each_row<const IN: usize, const OUT: usize>(
         &mut self,
-        mut apply: impl FnMut(&[u8; IN], &mut [u8; OUT]),
+        mut apply: impl FnMut(&[[u8; IN]], &mut [[u8; OUT]]),
     ) {
         for row in 0..self.lines {
             let i = row * self.stride.bytes_per_line_in as usize;
             let o = row * self.stride.bytes_per_line_out as usize;
             let (src, _) = self.input[i..i + self.width * IN].as_chunks::<IN>();
             let (dst, _) = self.output[o..o + self.width * OUT].as_chunks_mut::<OUT>();
+            apply(src, dst);
+        }
+    }
+
+    #[inline(always)]
+    fn pixels<const IN: usize, const OUT: usize>(
+        &mut self,
+        mut apply: impl FnMut(&[u8; IN], &mut [u8; OUT]),
+    ) {
+        self.for_each_row::<IN, OUT>(|src, dst| {
             for (s, d) in src.iter().zip(dst) {
                 apply(s, d);
             }
-        }
+        });
     }
 }
 

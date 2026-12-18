@@ -1163,6 +1163,36 @@ fn packed_matrix_shaper8_cross_format_and_alpha_match_c() {
 }
 
 #[test]
+fn packed_matrix_shaper8_short_rows_and_tails_match_c() {
+    let p3 = throughput_profiles::display_p3();
+    let rgb = distinct_rgb_curves();
+    for width in [1, 2, 3, 7, 32, 33] {
+        let mut input = Vec::new();
+        for row in 0..PACKED_ROWS {
+            for i in 0..width {
+                let x = (i * 101 + row * 47) as u8;
+                input.extend([
+                    u16::from_ne_bytes([x ^ 0x5a, 255 - x]),
+                    u16::from_ne_bytes([x, x.rotate_left(3)]),
+                ]);
+            }
+            input.extend([0x5555; 4]);
+        }
+        for output in [Format::RGBA_8, Format::ARGB_8, Format::BGRA_16] {
+            check_packed_pair(
+                &p3,
+                Format::ABGR_8,
+                &rgb,
+                output,
+                &input,
+                0x6565,
+                flags::COPY_ALPHA,
+            );
+        }
+    }
+}
+
+#[test]
 fn packed_per_channel_curves_match_c() {
     let srgb = lcms::api::Profile::srgb().save().unwrap();
     check_layouts(&srgb, RGB_LAYOUTS, &distinct_rgb_curves(), RGB_LAYOUTS, 0);
