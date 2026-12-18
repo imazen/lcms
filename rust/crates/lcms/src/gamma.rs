@@ -108,7 +108,7 @@ impl ToneCurve {
     }
 
     #[cfg(all(
-        target_arch = "aarch64",
+        any(target_arch = "aarch64", target_arch = "x86_64"),
         feature = "math-zen",
         not(feature = "math-rust"),
         not(feature = "math-libm")

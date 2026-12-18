@@ -1289,7 +1289,7 @@ pub(crate) enum FloatStageRef<'a> {
 }
 
 #[cfg(all(
-    target_arch = "aarch64",
+    any(target_arch = "aarch64", target_arch = "x86_64"),
     feature = "math-zen",
     not(feature = "math-rust"),
     not(feature = "math-libm")
@@ -1297,14 +1297,13 @@ pub(crate) enum FloatStageRef<'a> {
 /// When the final separation is entirely tabulated, every boundary between
 /// these stages is already rounded to u16 in the stock float evaluator.
 pub(crate) struct InkTail<'a> {
-    token: archmage::NeonToken,
     input: &'a [ToneCurve; 3],
     clut: &'a InterpParams<'static>,
     output: &'a [ToneCurve],
 }
 
 #[cfg(all(
-    target_arch = "aarch64",
+    any(target_arch = "aarch64", target_arch = "x86_64"),
     feature = "math-zen",
     not(feature = "math-rust"),
     not(feature = "math-libm")
@@ -1345,7 +1344,6 @@ impl<'a> InkTail<'a> {
             return None;
         }
         Some(Self {
-            token: crate::packed_rgb_clut::token()?,
             input,
             clut,
             output,
@@ -1353,13 +1351,17 @@ impl<'a> InkTail<'a> {
     }
 
     #[inline(always)]
-    pub fn eval<const N: usize>(&self, pixel: [f32; 3]) -> [u16; N] {
+    pub fn eval<const N: usize>(
+        &self,
+        token: impl magetypes::simd::backends::I32x4Backend,
+        pixel: [f32; 3],
+    ) -> [u16; N] {
         debug_assert_eq!(self.output.len(), N);
         let input: [u16; 3] = core::array::from_fn(|c| {
             self.input[c].eval_linear_table(quick_saturate_word(f64::from(pixel[c]) * 65535.0))
         });
         let ink = if self.clut.kernel == crate::intrp::KernelKind::Trilinear {
-            crate::intrp::trilinear_i32x4(self.token, input, N, self.clut)
+            crate::intrp::trilinear_i32x4(token, input, N, self.clut)
         } else {
             let mut out = [0; 4];
             self.clut.eval16(&input, &mut out);

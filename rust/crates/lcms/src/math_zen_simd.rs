@@ -16,7 +16,7 @@
 #![forbid(unsafe_code)]
 
 use archmage::prelude::*;
-use magetypes::simd::backends::I64x4Bitcast;
+use magetypes::simd::backends::{I32x4Backend, I64x4Bitcast};
 use magetypes::simd::generic::{f64x4, i64x4};
 
 use crate::gamma::{MATRIX_DET_TOLERANCE, MINUS_INF, PLUS_INF, ToneCurve};
@@ -1336,7 +1336,7 @@ enum FastStage<'a> {
 
 struct ExactStageChain<'a> {
     stages: [FastStage<'a>; 12],
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     ink: Option<crate::lut::InkTail<'a>>,
     len: usize,
     cbrt_exp: PowExp,
@@ -1351,12 +1351,12 @@ impl<'a> ExactStageChain<'a> {
             return None;
         }
         let (refs, len) = pipeline.float_stage_chain()?;
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
         let ink = match pack {
             FloatPack::Words(3 | 4) => crate::lut::InkTail::from_stages(&refs[..len]),
             _ => None,
         };
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
         let len = if ink.is_some() { len - 3 } else { len };
         let mut stages = [FastStage::ClipNegatives; 12];
         let mut has_pow_or_lab = false;
@@ -1411,7 +1411,7 @@ impl<'a> ExactStageChain<'a> {
         let cbrt_exp = PowExp::new(1.0 / 3.0)?;
         Some(Self {
             stages,
-            #[cfg(target_arch = "aarch64")]
+            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
             ink,
             len,
             cbrt_exp,
@@ -1677,7 +1677,7 @@ fn eval_matrix_x4<T: I64x4Bitcast>(
 
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn eval_stage_chain_rows<T: I64x4Bitcast>(
+fn eval_stage_chain_rows<T: I64x4Bitcast + I32x4Backend>(
     token: T,
     chain: &ExactStageChain<'_>,
     pipeline: &Pipeline,
@@ -1810,14 +1810,16 @@ fn eval_stage_chain_rows<T: I64x4Bitcast>(
                     }
                 }
             }
-            #[cfg(target_arch = "aarch64")]
+            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
             if let Some(ink) = &chain.ink {
                 for i in 0..4 {
                     let pixel = [c0[i], c1[i], c2[i]];
                     if out_bytes == 6 {
-                        dst_c.as_chunks_mut::<6>().0[i] = bytemuck::cast(ink.eval::<3>(pixel));
+                        dst_c.as_chunks_mut::<6>().0[i] =
+                            bytemuck::cast(ink.eval::<3>(token, pixel));
                     } else {
-                        dst_c.as_chunks_mut::<8>().0[i] = bytemuck::cast(ink.eval::<4>(pixel));
+                        dst_c.as_chunks_mut::<8>().0[i] =
+                            bytemuck::cast(ink.eval::<4>(token, pixel));
                     }
                 }
                 continue;
@@ -1943,6 +1945,11 @@ pub(crate) fn try_packed_float_stage_chain(
             );
         }
         return true;
+    }
+    // Word outputs share the packed integer backend's process-wide override.
+    #[cfg(target_arch = "x86_64")]
+    if matches!(pack, FloatPack::Words(_)) && crate::intrp::x64v3_cached().is_none() {
+        return false;
     }
     let Some(chain) = ExactStageChain::from_pipeline(pipeline, pack) else {
         return false;
@@ -2417,7 +2424,7 @@ mod tests {
                 }
             }
 
-            if try_packed_float_stage_chain(
+            let handled = try_packed_float_stage_chain(
                 pipe,
                 FloatStageCluts::default(),
                 unpack,
@@ -2427,7 +2434,19 @@ mod tests {
                 ppl,
                 lines,
                 &stride,
-            ) {
+            );
+            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            if matches!(pack, FloatPack::Words(_)) {
+                assert_eq!(
+                    handled,
+                    ppl < 4 || crate::packed_rgb_clut::token().is_some(),
+                    "{name}: word batches must respect the selected SIMD backend"
+                );
+                if !handled {
+                    assert!(out_simd.iter().all(|&byte| byte == 0xc3));
+                }
+            }
+            if handled {
                 // Compare pixel-by-pixel treating any two quiet NaNs as equal only
                 // if their exact bit patterns match (stricter: exact byte equality!).
                 assert_eq!(
@@ -2438,7 +2457,10 @@ mod tests {
         }
     }
 
-    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    #[cfg(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little")
+    ))]
     #[test]
     fn stage_chain_separation_matches_scalar_with_and_without_tabulated_curves() {
         use crate::gamma::{build_gamma, build_tabulated_tone_curve16};
@@ -2495,7 +2517,10 @@ mod tests {
         }
     }
 
-    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    #[cfg(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little")
+    ))]
     #[test]
     fn stage_chain_gray_matrix_with_and_without_offset_matches_scalar() {
         let gamma = build_parametric_tone_curve(None, -1, &[2.2]).unwrap();
@@ -2595,6 +2620,17 @@ mod tests {
             &p_lab_rgb,
             FloatUnpack::Lab3,
             FloatPack::Rgb3,
+            100.0,
+        );
+        #[cfg(any(
+            target_arch = "x86_64",
+            all(target_arch = "aarch64", target_endian = "little")
+        ))]
+        verify_stage_chain_bit_exact(
+            "lab_double_to_rgb16",
+            &p_lab_rgb,
+            FloatUnpack::LabDouble,
+            FloatPack::Words(3),
             100.0,
         );
         verify_stage_chain_bit_exact(
