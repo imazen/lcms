@@ -674,18 +674,7 @@ mod tests {
         let crate::lut::StageData::CLut(ref clut) = stage.data else {
             unreachable!();
         };
-        let params16 = InterpParams {
-            dw_flags: clut.dw_flags,
-            n_inputs: clut.n_inputs,
-            n_outputs: clut.n_outputs,
-            n_samples: clut.n_samples,
-            domain: clut.domain,
-            opta: clut.opta,
-            table: InterpTable::U16Rc(std::sync::Arc::from(clut.tab16.as_deref().unwrap())),
-            interpolation: clut.interpolation,
-            kernel: crate::intrp::kernel_kind(clut.interpolation),
-            foreign: None,
-        };
+        let params16 = crate::opt::snapshot_clut16(clut);
         ClutOnly {
             clut: clut.as_ref().clone(),
             params16,
@@ -891,18 +880,7 @@ mod tests {
         let crate::lut::StageData::CLut(ref clut) = stage.data else {
             unreachable!();
         };
-        let params16 = InterpParams {
-            dw_flags: clut.dw_flags,
-            n_inputs: clut.n_inputs,
-            n_outputs: clut.n_outputs,
-            n_samples: clut.n_samples,
-            domain: clut.domain,
-            opta: clut.opta,
-            table: InterpTable::U16Rc(std::sync::Arc::from(clut.tab16.as_deref().unwrap())),
-            interpolation: clut.interpolation,
-            kernel: crate::intrp::kernel_kind(clut.interpolation),
-            foreign: None,
-        };
+        let params16 = crate::opt::snapshot_clut16(clut);
         ClutOnly {
             clut: clut.as_ref().clone(),
             params16,
