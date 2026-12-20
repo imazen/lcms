@@ -1584,15 +1584,22 @@ fn eval_xyz2lab_x4<T: I64x4Bitcast>(
     c2: &mut [f32; 4],
     pow_fn: &impl Fn(f64x4<T>, PowExp) -> f64x4<T>,
 ) {
-    let adj = f64x4::splat_t(token, MAX_ENCODEABLE_XYZ);
     let wp = d50_xyz();
-    let tx = (f64x4::from_array_t(token, c0.map(f64::from)) * adj) / f64x4::splat_t(token, wp.X);
-    let ty = (f64x4::from_array_t(token, c1.map(f64::from)) * adj) / f64x4::splat_t(token, wp.Y);
-    let tz = (f64x4::from_array_t(token, c2.map(f64::from)) * adj) / f64x4::splat_t(token, wp.Z);
-
-    let fx = lab_f_x4(token, tx, cbrt_exp, pow_fn);
-    let fy = lab_f_x4(token, ty, cbrt_exp, pow_fn);
-    let fz = lab_f_x4(token, tz, cbrt_exp, pow_fn);
+    let normalize = |codes: [f32; 4], white: f64| {
+        if cfg!(target_arch = "aarch64") {
+            f64x4::from_array_t(
+                token,
+                codes.map(|v| f64::from(v) * MAX_ENCODEABLE_XYZ / white),
+            )
+        } else {
+            f64x4::from_array_t(token, codes.map(f64::from))
+                * f64x4::splat_t(token, MAX_ENCODEABLE_XYZ)
+                / f64x4::splat_t(token, white)
+        }
+    };
+    let fx = lab_f_x4(token, normalize(*c0, wp.X), cbrt_exp, pow_fn);
+    let fy = lab_f_x4(token, normalize(*c1, wp.Y), cbrt_exp, pow_fn);
+    let fz = lab_f_x4(token, normalize(*c2, wp.Z), cbrt_exp, pow_fn);
 
     let l = f64x4::splat_t(token, 116.0) * fy - f64x4::splat_t(token, 16.0);
     let a = f64x4::splat_t(token, 500.0) * (fx - fy);
@@ -1643,36 +1650,36 @@ fn eval_lab2xyz_x4<T: I64x4Bitcast>(
 }
 
 #[inline(always)]
-fn eval_matrix_x4<T: I64x4Bitcast>(
+fn matrix_row_x4<T: I64x4Bitcast>(
     token: T,
-    m: [[f64; 3]; 3],
-    offset: Option<[f64; 3]>,
-    c0: &mut [f32; 4],
-    c1: &mut [f32; 4],
-    c2: &mut [f32; 4],
-) {
-    let zero_v = f64x4::zero_t(token);
-    let x = f64x4::from_array_t(token, c0.map(f64::from));
-    let y = f64x4::from_array_t(token, c1.map(f64::from));
-    let z = f64x4::from_array_t(token, c2.map(f64::from));
-
-    let mut o0 = ((zero_v + x * f64x4::splat_t(token, m[0][0]))
-        + y * f64x4::splat_t(token, m[0][1]))
-        + z * f64x4::splat_t(token, m[0][2]);
-    let mut o1 = ((zero_v + x * f64x4::splat_t(token, m[1][0]))
-        + y * f64x4::splat_t(token, m[1][1]))
-        + z * f64x4::splat_t(token, m[1][2]);
-    let mut o2 = ((zero_v + x * f64x4::splat_t(token, m[2][0]))
-        + y * f64x4::splat_t(token, m[2][1]))
-        + z * f64x4::splat_t(token, m[2][2]);
-    if let Some([f0, f1, f2]) = offset {
-        o0 += f64x4::splat_t(token, f0);
-        o1 += f64x4::splat_t(token, f1);
-        o2 += f64x4::splat_t(token, f2);
+    columns: [[f32; 4]; 3],
+    weights: [f64; 3],
+    offset: Option<f64>,
+) -> [f32; 4] {
+    if cfg!(target_arch = "aarch64") {
+        let mut result = [0.0; 4];
+        for (samples, factor) in columns.into_iter().zip(weights) {
+            for (value, sample) in result.iter_mut().zip(samples) {
+                *value += f64::from(sample) * factor;
+            }
+        }
+        if let Some(off) = offset {
+            for value in &mut result {
+                *value += off;
+            }
+        }
+        result.map(|v| v as f32)
+    } else {
+        let mut result = f64x4::zero_t(token);
+        for (samples, factor) in columns.into_iter().zip(weights) {
+            result +=
+                f64x4::from_array_t(token, samples.map(f64::from)) * f64x4::splat_t(token, factor);
+        }
+        if let Some(off) = offset {
+            result += f64x4::splat_t(token, off);
+        }
+        result.to_array().map(|v| v as f32)
     }
-    *c0 = o0.to_array().map(|v| v as f32);
-    *c1 = o1.to_array().map(|v| v as f32);
-    *c2 = o2.to_array().map(|v| v as f32);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1729,24 +1736,13 @@ fn eval_stage_chain_rows<T: I64x4Bitcast + I32x4Backend>(
                         curve,
                         raw,
                     } => {
-                        let mut v = f64x4::zero_t(token);
-                        for (ch, factor) in [c0, c1, c2].into_iter().zip(matrix) {
-                            v += f64x4::from_array_t(token, ch.map(f64::from))
-                                * f64x4::splat_t(token, factor);
-                        }
-                        if let Some(off) = offset {
-                            v += f64x4::splat_t(token, off);
-                        }
-                        c0 = eval_curve_x4(
-                            token,
-                            curve,
-                            raw,
-                            v.to_array().map(|x| x as f32),
-                            &pow_fn,
-                        );
+                        let gray = matrix_row_x4(token, [c0, c1, c2], matrix, offset);
+                        c0 = eval_curve_x4(token, curve, raw, gray, &pow_fn);
                     }
                     FastStage::Matrix { matrix, offset } => {
-                        eval_matrix_x4(token, matrix, offset, &mut c0, &mut c1, &mut c2);
+                        [c0, c1, c2] = std::array::from_fn(|row| {
+                            matrix_row_x4(token, [c0, c1, c2], matrix[row], offset.map(|o| o[row]))
+                        });
                     }
                     FastStage::Xyz2Lab => {
                         eval_xyz2lab_x4(token, chain.cbrt_exp, &mut c0, &mut c1, &mut c2, &pow_fn);

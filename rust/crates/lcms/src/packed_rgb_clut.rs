@@ -4,8 +4,9 @@ use crate::intrp::{InterpParams, InterpTable, KernelKind};
 #[cfg(test)]
 use crate::intrp::{eval4_inputs, tetrahedral_interp16};
 use crate::opt::{ClutOnly, Prelin8Data};
-use magetypes::simd::generic::u16x8;
-use magetypes::simd::generic::{i32x4, i32x8};
+use magetypes::simd::generic::i32x4;
+#[cfg(target_arch = "x86_64")]
+use magetypes::simd::generic::{i32x8, u16x8};
 
 #[cfg(target_arch = "aarch64")]
 pub(crate) use archmage::NeonToken as PackedToken;
@@ -27,6 +28,71 @@ pub(crate) fn token() -> Option<PackedToken> {
         } else {
             None
         }
+    }
+}
+
+/// The four vertices and ordered weights of one tetrahedron. A 4D
+/// cell uses the same simplex on both neighbouring planes.
+struct Simplex {
+    nodes: [usize; 4],
+    weights: [i32; 3],
+}
+
+impl Simplex {
+    #[inline(always)]
+    fn new(base: u32, mask: usize, rx: u32, ry: u32, rz: u32) -> Self {
+        // Equal fractions may visit either edge first. Their weighted
+        // differences telescope modulo 2^32 before signed rounding.
+        let high = rx.max(ry).max(rz);
+        let low = rx.min(ry).min(rz);
+        let total = rx.wrapping_add(ry).wrapping_add(rz);
+        let mid = total.wrapping_sub(high).wrapping_sub(low);
+        Self {
+            nodes: [0, high, total.wrapping_sub(low), total]
+                .map(|edge| (base + (edge & 0xffff)) as usize & mask),
+            weights: [high, mid, low].map(|rank| (rank >> 16) as i32),
+        }
+    }
+
+    #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
+    #[cfg_attr(target_arch = "aarch64", inline(always))]
+    fn interpolate(&self, token: PackedToken, table: &[[u16; 4]]) -> i32x4<PackedToken> {
+        #[cfg(target_arch = "aarch64")]
+        let (start, rest) = {
+            // Borrow each node. Passing it by value can turn one widening
+            // load into four scalar loads and shifts.
+            let load = |idx: usize| -> [i32; 4] {
+                let node = &table[idx];
+                std::array::from_fn(|i| i32::from(node[i]))
+            };
+            let [s, x, y, z] = self.nodes;
+            let [start, a, b, c] = [load(s), load(x), load(y), load(z)];
+            let [h, m, l] = self.weights;
+            let rest = std::array::from_fn(|i| {
+                (a[i] - start[i])
+                    .wrapping_mul(h)
+                    .wrapping_add((b[i] - a[i]).wrapping_mul(m))
+                    .wrapping_add((c[i] - b[i]).wrapping_mul(l))
+                    .wrapping_add(0x8001)
+            });
+            (
+                i32x4::from_array_t(token, start),
+                i32x4::from_array_t(token, rest),
+            )
+        };
+        #[cfg(target_arch = "x86_64")]
+        let (start, rest) = {
+            let [start, a, b, c] = self
+                .nodes
+                .map(|idx| PackedRgbClut::load_node(token, table[idx]));
+            let [h, m, l] = self.weights.map(|w| i32x4::splat_t(token, w));
+            let rest = (a - start) * h + (b - a) * m + (c - b) * l + i32x4::splat_t(token, 0x8001);
+            (start, rest)
+        };
+        // Vector rounding keeps even a single-channel destination from
+        // scalarizing the entire interpolation on Arm.
+        (start + (rest + rest.shr_arithmetic::<16>()).shr_arithmetic::<16>())
+            & i32x4::splat_t(token, 0xffff)
     }
 }
 
@@ -68,16 +134,7 @@ impl PackedRgbClut {
         }
         let (mut out, steps) = Self::new(tab, p.domain, p.opta, p.n_outputs)?;
         if byte_input {
-            let axes = std::array::from_fn(|ch| {
-                let d = p.domain[ch];
-                let step = steps[ch];
-                std::array::from_fn(|code| {
-                    let code16 = crate::pack::f8to16(code as u8);
-                    let fixed = to_fixed_domain_fast(code16, d);
-                    Axis::new(fixed, step)
-                })
-            });
-            out.bytes = Some(Box::new(axes));
+            out.bytes = Some(Axis::byte_tables(out.domains, steps));
         }
         clut.params16.table = InterpTable::U16Rc(tab.clone());
         Some(out)
@@ -199,19 +256,11 @@ impl PackedRgbClut {
         &self.table
     }
 
-    #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
-    // Keep the per-pixel helper inside its NEON-enabled row loop.
-    #[cfg_attr(target_arch = "aarch64", inline(always))]
-    fn load_node(token: PackedToken, node: [u16; 4]) -> i32x4<PackedToken> {
-        let v = u16x8::from_array_t(token, [node[0], node[1], node[2], node[3], 0, 0, 0, 0]);
-        #[cfg(target_arch = "x86_64")]
-        {
-            i32x4::from_raw_t(token, core::arch::x86_64::_mm_cvtepu16_epi32(v.raw()))
-        }
-        #[cfg(target_arch = "aarch64")]
-        {
-            v.widen_low().bitcast_to_i32()
-        }
+    #[cfg(target_arch = "x86_64")]
+    #[archmage::attune(v3)]
+    fn load_node(token: PackedToken, [a, b, c, d]: [u16; 4]) -> i32x4<PackedToken> {
+        let v = u16x8::from_array_t(token, [a, b, c, d, 0, 0, 0, 0]);
+        i32x4::from_raw_t(token, core::arch::x86_64::_mm_cvtepu16_epi32(v.raw()))
     }
 
     #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
@@ -221,21 +270,10 @@ impl PackedRgbClut {
         token: PackedToken,
         tab: &[[u16; 4]],
         mask: usize,
-        [ri, gi, bi]: [u8; 3],
+        codes: [u8; 3],
     ) -> i32x4<PackedToken> {
-        let [r, g, b] = self.bytes.as_deref().unwrap();
-        let ar = r[ri as usize];
-        let ag = g[gi as usize];
-        let ab = b[bi as usize];
-        Self::eval_core(
-            token,
-            tab,
-            mask,
-            ar.base + ag.base + ab.base,
-            ar.rank,
-            ag.rank,
-            ab.rank,
-        )
+        let axes = Axis::from_bytes(self.bytes.as_deref().unwrap(), codes);
+        Self::eval_core(token, tab, mask, axes)
     }
 
     #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
@@ -245,43 +283,10 @@ impl PackedRgbClut {
         token: PackedToken,
         tab: &[[u16; 4]],
         mask: usize,
-        [r, g, b]: [u16; 3],
+        words: [u16; 3],
     ) -> i32x4<PackedToken> {
-        let codes = Self::load_node(token, [r, g, b, 0]);
-        let domains = i32x4::from_array_t(
-            token,
-            [
-                self.domains[0] as i32,
-                self.domains[1] as i32,
-                self.domains[2] as i32,
-                0,
-            ],
-        );
-        let steps = i32x4::from_array_t(
-            token,
-            [
-                self.steps[0] as i32,
-                self.steps[1] as i32,
-                self.steps[2] as i32,
-                0,
-            ],
-        );
-        let a = codes * domains;
-        let x = a + i32x4::splat_t(token, 0x8000);
-        let fixed = a + (x + x.shr_logical::<16>()).shr_logical::<16>();
-        let idx = fixed.shr_logical::<16>();
-        let bases = (idx * steps).to_array();
-        let base = bases[0].wrapping_add(bases[1]).wrapping_add(bases[2]) as u32;
-        let ranks = (fixed.shl::<16>() | steps).to_array();
-        Self::eval_core(
-            token,
-            tab,
-            mask,
-            base,
-            ranks[0] as u32,
-            ranks[1] as u32,
-            ranks[2] as u32,
-        )
+        let axes = Axis::from_words(token, words, self.domains, self.steps);
+        Self::eval_core(token, tab, mask, axes)
     }
 
     #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
@@ -290,36 +295,68 @@ impl PackedRgbClut {
         token: PackedToken,
         tab: &[[u16; 4]],
         mask: usize,
-        base: u32,
-        rx: u32,
-        ry: u32,
-        rz: u32,
+        [x, y, z]: [Axis; 3],
     ) -> i32x4<PackedToken> {
-        let high = rx.max(ry).max(rz);
-        let low = rx.min(ry).min(rz);
-        let total = rx.wrapping_add(ry).wrapping_add(rz);
-        let mid = total.wrapping_sub(high).wrapping_sub(low);
-
-        let start = Self::load_node(token, tab[base as usize & mask]);
-        let a = Self::load_node(token, tab[(base + (high & 0xffff)) as usize & mask]);
-        let b = Self::load_node(
-            token,
-            tab[(base + (total.wrapping_sub(low) & 0xffff)) as usize & mask],
-        );
-        let c = Self::load_node(token, tab[(base + (total & 0xffff)) as usize & mask]);
-
-        // Ties can take either edge first. Their products telescope in
-        // wrapping i32 arithmetic, before applying the original rounding.
-        let hv = i32x4::splat_t(token, (high >> 16) as i32);
-        let mv = i32x4::splat_t(token, (mid >> 16) as i32);
-        let lv = i32x4::splat_t(token, (low >> 16) as i32);
-        let rest = (a - start) * hv + (b - a) * mv + (c - b) * lv + i32x4::splat_t(token, 0x8001);
-        (start + (rest + rest.shr_arithmetic::<16>()).shr_arithmetic::<16>())
-            & i32x4::splat_t(token, 0xffff)
+        let cell = Simplex::new(x.base + y.base + z.base, mask, x.rank, y.rank, z.rank);
+        cell.interpolate(token, tab)
     }
 }
 
 impl Axis {
+    fn byte_tables<const N: usize>(domains: [u32; N], steps: [u32; N]) -> Box<[[Self; 256]; N]> {
+        Box::new(std::array::from_fn(|ch| {
+            std::array::from_fn(|code| {
+                let word = crate::pack::f8to16(code as u8);
+                Self::new(to_fixed_domain_fast(word, domains[ch]), steps[ch])
+            })
+        }))
+    }
+
+    #[inline(always)]
+    fn from_bytes<const N: usize>(axes: &[[Axis; 256]; N], codes: [u8; N]) -> [Self; N] {
+        std::array::from_fn(|i| axes[i][codes[i] as usize])
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[inline(always)]
+    fn from_words<const N: usize>(
+        _: PackedToken,
+        words: [u16; N],
+        domains: [u32; N],
+        steps: [u32; N],
+    ) -> [Self; N] {
+        std::array::from_fn(|i| Self::new(to_fixed_domain_fast(words[i], domains[i]), steps[i]))
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[archmage::attune(v3)]
+    fn from_words<const N: usize>(
+        token: PackedToken,
+        words: [u16; N],
+        domains: [u32; N],
+        steps: [u32; N],
+    ) -> [Self; N] {
+        // Pad only the register input. Three-channel pixels do not
+        // necessarily have a fourth word we can read.
+        fn pad<T: Copy + Default, const N: usize>(values: [T; N]) -> [T; 4] {
+            let mut lanes = [T::default(); 4];
+            lanes[..N].copy_from_slice(&values);
+            lanes
+        }
+        let codes = PackedRgbClut::load_node(token, pad(words));
+        let domains = i32x4::from_array_t(token, pad(domains).map(|x| x as i32));
+        let steps = i32x4::from_array_t(token, pad(steps).map(|x| x as i32));
+        let a = codes * domains;
+        let x = a + i32x4::splat_t(token, 0x8000);
+        let fixed = a + (x + x.shr_logical::<16>()).shr_logical::<16>();
+        let bases = (fixed.shr_logical::<16>() * steps).to_array();
+        let ranks = (fixed.shl::<16>() | steps).to_array();
+        std::array::from_fn(|i| Self {
+            base: bases[i] as u32,
+            rank: ranks[i] as u32,
+        })
+    }
+
     #[inline(always)]
     fn new(fixed: u32, step: u32) -> Self {
         Self {
@@ -327,12 +364,6 @@ impl Axis {
             rank: (fixed << 16) | step,
         }
     }
-}
-
-#[derive(Clone, Copy)]
-struct KAxis {
-    base: u32,
-    frac: i32,
 }
 
 #[inline(always)]
@@ -346,20 +377,14 @@ pub(crate) fn to_fixed_domain_fast(code: u16, domain: u32) -> u32 {
 ///
 /// Transposes the outer K-dimension to the innermost axis with one duplicate
 /// tail slice (`stride_k = dk + 2`) so both K-planes of any tetrahedral corner
-/// sit contiguously as 8 `u16`s and load into `i32x8` with a single
-/// `vpmovzxwd`. Both K-planes are interpolated simultaneously in `i32x8`
-/// sharing one branchless 3D simplex sort.
-struct CmykByteAxes {
-    k: [KAxis; 256],
-    xyz: [[Axis; 256]; 3],
-}
-
+/// sit contiguously as eight `u16`s. Both K-planes are interpolated
+/// together using the same 3D simplex.
 pub(crate) struct PackedCmykClut {
     table: Box<[[u16; 4]]>,
     padded: usize,
     domains: [u32; 4],
     steps: [u32; 4],
-    bytes: Option<Box<CmykByteAxes>>,
+    bytes: Option<Box<[[Axis; 256]; 4]>>,
 }
 
 impl PackedCmykClut {
@@ -448,31 +473,7 @@ impl PackedCmykClut {
             }
         }
         let steps = [1u32, step_x, step_y, step_z];
-        let bytes = if byte_input {
-            let k_axis = std::array::from_fn(|code| {
-                let c16 = crate::pack::f8to16(code as u8);
-                let fixed = to_fixed_domain_fast(c16, dk);
-                KAxis {
-                    base: fixed >> 16,
-                    frac: (fixed & 0xffff) as i32,
-                }
-            });
-            let xyz_axis = std::array::from_fn(|ch| {
-                let d = domains[ch + 1];
-                let step = steps[ch + 1];
-                std::array::from_fn(|code| {
-                    let c16 = crate::pack::f8to16(code as u8);
-                    let fixed = to_fixed_domain_fast(c16, d);
-                    Axis::new(fixed, step)
-                })
-            });
-            Some(Box::new(CmykByteAxes {
-                k: k_axis,
-                xyz: xyz_axis,
-            }))
-        } else {
-            None
-        };
+        let bytes = byte_input.then(|| Axis::byte_tables(domains, steps));
         Some(Self {
             table: table.into_boxed_slice(),
             padded,
@@ -494,34 +495,6 @@ impl PackedCmykClut {
     }
 
     #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
-    // Keep the per-pixel helper inside its NEON-enabled row loop.
-    #[cfg_attr(target_arch = "aarch64", inline(always))]
-    fn load_pair(
-        token: PackedToken,
-        tab0: &[[u16; 4]],
-        tab1: &[[u16; 4]],
-        idx: usize,
-    ) -> i32x8<PackedToken> {
-        let pair: [u16; 8] = bytemuck::cast([tab0[idx], tab1[idx]]);
-        #[cfg(target_arch = "x86_64")]
-        {
-            let v = u16x8::from_array_t(token, pair);
-            i32x8::from_raw_t(token, core::arch::x86_64::_mm256_cvtepu16_epi32(v.raw()))
-        }
-        #[cfg(target_arch = "aarch64")]
-        {
-            // Widen each plane as a vector, keeping the neighbouring nodes in
-            // registers instead of unpacking eight halfwords via scalars.
-            let v = u16x8::from_array_t(token, pair);
-            let halves = [
-                v.widen_low().bitcast_to_i32().to_array(),
-                v.widen_high().bitcast_to_i32().to_array(),
-            ];
-            i32x8::from_array_t(token, bytemuck::cast(halves))
-        }
-    }
-
-    #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
     #[cfg_attr(target_arch = "aarch64", inline(always))]
     pub(crate) fn eval8_vec(
         &self,
@@ -529,19 +502,10 @@ impl PackedCmykClut {
         tab0: &[[u16; 4]],
         tab1: &[[u16; 4]],
         mask: usize,
-        [c, m, y, k]: [u8; 4],
+        codes: [u8; 4],
     ) -> i32x4<PackedToken> {
-        let axes = self.bytes.as_deref().unwrap();
-        let kc = axes.k[c as usize];
-        let [xa, ya, za] = &axes.xyz;
-        let xm = xa[m as usize];
-        let yy = ya[y as usize];
-        let zk = za[k as usize];
-        let base = kc.base + xm.base + yy.base + zk.base;
-        let k_frac = i32x4::splat_t(token, kc.frac);
-        Self::eval_core(
-            token, tab0, tab1, mask, base, k_frac, xm.rank, yy.rank, zk.rank,
-        )
+        let axes = Axis::from_bytes(self.bytes.as_deref().unwrap(), codes);
+        Self::eval_core(token, tab0, tab1, mask, axes)
     }
 
     #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
@@ -554,92 +518,39 @@ impl PackedCmykClut {
         mask: usize,
         words: [u16; 4],
     ) -> i32x4<PackedToken> {
-        let codes = PackedRgbClut::load_node(token, words);
-        let domains = i32x4::from_array_t(token, self.domains.map(|d| d as i32));
-        let steps = i32x4::from_array_t(token, self.steps.map(|s| s as i32));
-        let a = codes * domains;
-        let x = a + i32x4::splat_t(token, 0x8000);
-        let fixed = a + (x + x.shr_logical::<16>()).shr_logical::<16>();
-        let idx = fixed.shr_logical::<16>();
-        let bases = (idx * steps).to_array();
-        let base = (bases[0]
-            .wrapping_add(bases[1])
-            .wrapping_add(bases[2])
-            .wrapping_add(bases[3])) as u32;
-        let ranks = (fixed.shl::<16>() | steps).to_array();
-        #[cfg(target_arch = "aarch64")]
-        let k_frac = i32x4::splat_t(token, fixed.to_array()[0] & 0xffff);
-        #[cfg(target_arch = "x86_64")]
-        let k_frac = i32x4::from_raw_t(
-            token,
-            core::arch::x86_64::_mm_shuffle_epi32::<0>(fixed.raw()),
-        ) & i32x4::splat_t(token, 0xffff);
-        Self::eval_core(
-            token,
-            tab0,
-            tab1,
-            mask,
-            base,
-            k_frac,
-            ranks[1] as u32,
-            ranks[2] as u32,
-            ranks[3] as u32,
-        )
+        let axes = Axis::from_words(token, words, self.domains, self.steps);
+        Self::eval_core(token, tab0, tab1, mask, axes)
     }
 
     #[cfg_attr(target_arch = "x86_64", archmage::attune(v3))]
     #[cfg_attr(target_arch = "aarch64", inline(always))]
-    #[allow(clippy::too_many_arguments)]
     fn eval_core(
         token: PackedToken,
         tab0: &[[u16; 4]],
         tab1: &[[u16; 4]],
         mask: usize,
-        base: u32,
-        k_frac: i32x4<PackedToken>,
-        rx: u32,
-        ry: u32,
-        rz: u32,
+        [outer, x, y, z]: [Axis; 4],
     ) -> i32x4<PackedToken> {
-        let high = rx.max(ry).max(rz);
-        let low = rx.min(ry).min(rz);
-        let total = rx.wrapping_add(ry).wrapping_add(rz);
-        let mid = total.wrapping_sub(high).wrapping_sub(low);
-
-        let start = Self::load_pair(token, tab0, tab1, base as usize & mask);
-        let a = Self::load_pair(token, tab0, tab1, (base + (high & 0xffff)) as usize & mask);
-        let b = Self::load_pair(
-            token,
-            tab0,
-            tab1,
-            (base + (total.wrapping_sub(low) & 0xffff)) as usize & mask,
-        );
-        let c = Self::load_pair(token, tab0, tab1, (base + (total & 0xffff)) as usize & mask);
-
-        let hv = i32x8::splat_t(token, (high >> 16) as i32);
-        let mv = i32x8::splat_t(token, (mid >> 16) as i32);
-        let lv = i32x8::splat_t(token, (low >> 16) as i32);
-        let rest = (a - start) * hv + (b - a) * mv + (c - b) * lv + i32x8::splat_t(token, 0x8001);
-        let cell = (start + (rest + rest.shr_arithmetic::<16>()).shr_arithmetic::<16>())
-            & i32x8::splat_t(token, 0xffff);
-
+        let base = outer.base + x.base + y.base + z.base;
+        let k_frac = (outer.rank >> 16) as i32;
+        let cell = Simplex::new(base, mask, x.rank, y.rank, z.rank);
+        #[cfg(target_arch = "aarch64")]
+        let [v0, v1] = [cell.interpolate(token, tab0), cell.interpolate(token, tab1)];
         #[cfg(target_arch = "x86_64")]
         let [v0, v1] = {
-            let raw = cell.raw();
-            let v0 = i32x4::from_raw_t(token, core::arch::x86_64::_mm256_castsi256_si128(raw));
-            let v1 = i32x4::from_raw_t(
-                token,
-                core::arch::x86_64::_mm256_extracti128_si256::<1>(raw),
-            );
-            [v0, v1]
-        };
-        #[cfg(target_arch = "aarch64")]
-        let [v0, v1] = {
-            // The NEON backend lowers i32x8 to a pair of four-lane vectors.
-            let halves: [[i32; 4]; 2] = bytemuck::cast(cell.to_array());
+            let [start, a, b, c] = cell.nodes.map(|idx| {
+                let pair: [u16; 8] = bytemuck::cast([tab0[idx], tab1[idx]]);
+                let v = u16x8::from_array_t(token, pair);
+                i32x8::from_raw_t(token, core::arch::x86_64::_mm256_cvtepu16_epi32(v.raw()))
+            });
+            let [h, m, l] = cell.weights.map(|x| i32x8::splat_t(token, x));
+            let rest = (a - start) * h + (b - a) * m + (c - b) * l + i32x8::splat_t(token, 0x8001);
+            let pair = (start + (rest + rest.shr_arithmetic::<16>()).shr_arithmetic::<16>())
+                & i32x8::splat_t(token, 0xffff);
+            let halves: [[i32; 4]; 2] = bytemuck::cast(pair.to_array());
             halves.map(|v| i32x4::from_array_t(token, v))
         };
-        let dif = (v1 - v0) * k_frac + i32x4::splat_t(token, 0x8000);
+        let dif = (v1 - v0) * i32x4::splat_t(token, k_frac) + i32x4::splat_t(token, 0x8000);
         (v0 + dif.shr_logical::<16>()) & i32x4::splat_t(token, 0xffff)
     }
 }

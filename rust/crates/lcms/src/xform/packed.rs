@@ -6,10 +6,10 @@ use crate::opt::OptData;
 use crate::packed_rgb_clut::{PackedCmykClut, PackedRgbClut, PackedToken};
 use magetypes::simd::generic::i32x4;
 
-#[cfg(target_arch = "aarch64")]
-use self::{four_neon_t as four, three_neon_t as three};
 #[cfg(target_arch = "x86_64")]
 use self::{four_v3_t as four, three_v3_t as three};
+#[cfg(target_arch = "aarch64")]
+use crate::packed_rgb_clut::PackedToken as Token;
 
 type Run<C> = fn(PackedToken, &C, Rows<'_>, Order, Order);
 enum Kernel {
@@ -90,7 +90,11 @@ impl Clut {
     }
 }
 
-#[archmage::attune(_v3_t, _neon_t)]
+#[cfg_attr(
+    target_arch = "aarch64",
+    multiversion::multiversion(targets("aarch64+neon"))
+)]
+#[cfg_attr(target_arch = "x86_64", archmage::attune(_v3_t))]
 fn three<const IN: usize, const N: usize, const OUT: usize>(
     token: Token,
     clut: &PackedRgbClut,
@@ -99,7 +103,8 @@ fn three<const IN: usize, const N: usize, const OUT: usize>(
     to: Order,
 ) {
     let tab = clut.table();
-    let mask = tab.len() - 1;
+    // Check the length once so LLVM can hoist table bounds checks out of the loop.
+    let mask = tab.len().checked_sub(1).unwrap();
     debug_assert!(tab.len().is_power_of_two());
     if IN <= 4 {
         process::<u8, IN, 3, N, OUT>(
@@ -122,7 +127,11 @@ fn three<const IN: usize, const N: usize, const OUT: usize>(
     }
 }
 
-#[archmage::attune(_v3_t, _neon_t)]
+#[cfg_attr(
+    target_arch = "aarch64",
+    multiversion::multiversion(targets("aarch64+neon"))
+)]
+#[cfg_attr(target_arch = "x86_64", archmage::attune(_v3_t))]
 fn four<const IN: usize, const N: usize, const OUT: usize>(
     token: Token,
     clut: &PackedCmykClut,
@@ -134,7 +143,7 @@ fn four<const IN: usize, const N: usize, const OUT: usize>(
     debug_assert!(padded.is_power_of_two() && tab.len() > padded);
     let tab0 = &tab[..padded];
     let tab1 = &tab[1..=padded];
-    let mask = padded - 1;
+    let mask = padded.checked_sub(1).unwrap();
     if IN <= 4 {
         process::<u8, IN, 4, N, OUT>(
             token,
@@ -206,9 +215,34 @@ fn process<T: Sample, const IN: usize, const DIM: usize, const N: usize, const O
         out[start..start + bytes].copy_from_slice(&pixel[..bytes]);
     };
     let Some(scratch) = rows.cache.take() else {
+        // A document can submit individual colors. Skip row and stride
+        // traversal when converting a single word pixel without a cache.
+        if cfg!(target_arch = "aarch64")
+            && size_of::<T>() == 2
+            && rows.width == 1
+            && rows.lines == 1
+        {
+            let codes = from.read(rows.input.first_chunk::<IN>().unwrap());
+            return write(
+                rows.output.first_chunk_mut::<OUT>().unwrap(),
+                encode(eval(codes)),
+            );
+        }
         return rows.pixels::<IN, OUT>(
             #[inline(always)]
-            |px, out| write(out, encode(eval(from.read(px)))),
+            |px, out| {
+                let v = eval(from.read(px));
+                // On Arm a complete four-word pixel can use a single store.
+                // Smaller outputs can have padding to preserve.
+                if cfg!(target_arch = "aarch64") && N == 4 && OUT == 8 {
+                    let (words, _) = out.as_chunks_mut::<2>();
+                    for (word, value) in words.iter_mut().zip(v.to_array()) {
+                        *word = (value as u16).to_ne_bytes();
+                    }
+                } else {
+                    write(out, encode(v));
+                }
+            },
         );
     };
     if rows.width == 0 || rows.lines == 0 {
@@ -229,13 +263,9 @@ fn process<T: Sample, const IN: usize, const DIM: usize, const N: usize, const O
             let codes = from.read(px);
             if last != Some(codes) {
                 words = eval(codes);
-                // The interpolators already mask every lane to 16 bits.
-                // Direct truncation keeps the cached word-to-word loop small.
-                pixel = if OUT < 2 * N || size_of::<T>() == 1 {
-                    encode(words)
-                } else {
-                    bytemuck::cast(words.to_array().map(|x| x as u16))
-                };
+                // Using the same narrowing here keeps the cache-miss
+                // interpolation vectorized for word input on Arm.
+                pixel = encode(words);
                 last = Some(codes);
             }
             write(out, pixel);

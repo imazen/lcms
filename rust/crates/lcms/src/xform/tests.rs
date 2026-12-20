@@ -167,6 +167,55 @@ fn packed_layouts_share_a_prepared_clut_and_canonical_cache() {
     }
 }
 
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+#[test]
+fn packed_single_colors_match_rows_and_preserve_extra_bytes() {
+    if crate::packed_rgb_clut::token().is_none() {
+        return;
+    }
+    let cmyk = Profile::open(include_bytes!("../../../../lcms2cmyk.icc")).unwrap();
+    let rgb = Profile::srgb();
+    let gray = Profile::gray();
+    let words = [
+        0u16, 0, 0, 0, 12345, 65535, 1, 32768, 54321, 65534, 65535, 65535,
+    ];
+    let input = bytemuck::cast_slice(&words);
+    for (src, fi) in [(&cmyk, F::CMYK_16), (&rgb, F::RGB_16), (&rgb, F::ARGB_16)] {
+        for (dst, format) in [
+            (&cmyk, F::CMYK_16),
+            (&rgb, F::ARGB_16),
+            (&rgb, F::RGB_8),
+            (&gray, F::GRAY_16),
+        ] {
+            let plan = Plan::build(
+                src,
+                dst,
+                fi,
+                format,
+                Intent::RelativeColorimetric,
+                flags::NO_CACHE | flags::FORCE_CLUT | flags::gridpoints(5),
+            )
+            .unwrap();
+            assert!(plan.inner.packed.is_some());
+            let step = format.pixel_size();
+            let colors = input.chunks_exact(fi.pixel_size());
+            let mut row = vec![0xa7; colors.len() * step];
+            plan.transform(input, &mut row);
+            let mut scratch = plan.scratch();
+            for (color, expected) in colors.zip(row.chunks_exact(step)) {
+                let mut out = [0xa7; 10];
+                plan.apply_n(&mut scratch, color, &mut out[1..], 1);
+                assert_eq!(&out[1..1 + step], expected, "{fi:?} -> {format:?}");
+                if format.extra_channels() != 0 {
+                    assert_eq!(&out[1..3], &[0xa7; 2]);
+                }
+                assert_eq!(out[0], 0xa7);
+                assert!(out[1 + step..].iter().all(|&b| b == 0xa7));
+            }
+        }
+    }
+}
+
 #[test]
 fn packed_component_curves_obey_channel_and_word_order() {
     use crate::api::{ColorSpace, ToneCurve};

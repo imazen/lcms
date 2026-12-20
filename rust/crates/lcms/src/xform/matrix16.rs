@@ -7,7 +7,6 @@ use crate::float_lut::{BoundedMatrix, curves_identical};
 use crate::gamma::ToneCurve;
 use crate::lut::Pipeline;
 use crate::types::CpowExt;
-use magetypes::simd::generic::f64x4;
 
 // 256 linear pieces per octave. With |row| <= 8, input in [0, 1] and
 // |offset| <= 2, 64 consecutive exponents cover [2^-60, 16). Even for
@@ -173,12 +172,23 @@ impl Matrix16 {
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+#[multiversion::multiversion(targets("aarch64+neon"))]
+fn dispatch<const IN: usize, const OUT: usize>(p: &Matrix16, rows: Rows<'_>) {
+    let [red, green, blue] = p.columns;
+    let offset = p.offset;
+    apply::<IN, OUT>(p, rows, move |r, g, b| {
+        std::array::from_fn(|i| blue[i].mul_add(b, green[i].mul_add(g, red[i] * r)) + offset[i])
+    });
+}
+
+#[cfg(not(target_arch = "aarch64"))]
 fn dispatch<const IN: usize, const OUT: usize>(p: &Matrix16, rows: Rows<'_>) {
     #[cfg(target_arch = "x86_64")]
     if let Some(token) = crate::intrp::x64v3_cached() {
         return kernel_v3_t::<IN, OUT>(token, p, rows);
     }
-    archmage::attuned!(kernel::<IN, OUT>(p, rows), [_neon, _wasm128, _scalar]);
+    archmage::attuned!(kernel::<IN, OUT>(p, rows), [_wasm128, _scalar]);
 }
 
 fn tables<T, const N: usize>(data: &[T]) -> [&[T; N]; 3] {
@@ -190,13 +200,28 @@ fn tables<T, const N: usize>(data: &[T]) -> [&[T; N]; 3] {
     }
 }
 
-#[archmage::attune(_v3_t, _neon_t, _wasm128_t, _scalar_t)]
+#[cfg(not(target_arch = "aarch64"))]
+#[archmage::attune(_v3_t, _wasm128_t, _scalar_t)]
 fn kernel<const IN: usize, const OUT: usize>(token: Token, p: &Matrix16, rows: Rows<'_>) {
-    let mut rows = rows;
-    let [r, g, b] = tables::<_, 65536>(&p.decode);
-    let [red, green, blue] = p.dst.order.reorder(tables::<_, SIZE>(&p.encode));
+    use magetypes::simd::generic::f64x4;
     let [cr, cg, cb] = p.columns.map(|col| f64x4::from_array_t(token, col));
     let bias = f64x4::from_array_t(token, p.offset);
+    apply::<IN, OUT>(p, rows, |r, g, b| {
+        let r = f64x4::splat_t(token, r);
+        let g = f64x4::splat_t(token, g);
+        let b = f64x4::splat_t(token, b);
+        (cb.mul_add_relaxed(b, cg.mul_add_relaxed(g, cr * r)) + bias).to_array()
+    });
+}
+
+#[inline(always)]
+fn apply<const IN: usize, const OUT: usize>(
+    p: &Matrix16,
+    mut rows: Rows<'_>,
+    matrix: impl Fn(f64, f64, f64) -> [f64; 4],
+) {
+    let [r, g, b] = tables::<_, 65536>(&p.decode);
+    let [red, green, blue] = p.dst.order.reorder(tables::<_, SIZE>(&p.encode));
     let encode = |x: f64, t: &[Segment; SIZE]| {
         let x = (x as f32).max(BLACK);
         let [slope, bias] = t[index(x)];
@@ -205,10 +230,7 @@ fn kernel<const IN: usize, const OUT: usize>(token: Token, p: &Matrix16, rows: R
 
     let eval = |s: &[u8; IN]| {
         let [x, y, z] = p.src.order.reorder(p.src.order.read::<u16, IN, 3>(s));
-        let r = f64x4::splat_t(token, r[x as usize]);
-        let g = f64x4::splat_t(token, g[y as usize]);
-        let b = f64x4::splat_t(token, b[z as usize]);
-        (cb.mul_add_relaxed(b, cg.mul_add_relaxed(g, cr * r)) + bias).to_array()
+        matrix(r[x as usize], g[y as usize], b[z as usize])
     };
     let write = |d: &mut [u8; OUT], [x, y, z, _]: [f64; 4]| {
         p.dst
