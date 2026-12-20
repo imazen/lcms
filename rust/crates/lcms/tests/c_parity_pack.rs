@@ -3241,7 +3241,7 @@ fn extra_swap_flavor_arms() {
 }
 
 /// 6-channel MCH packers — a 6CLR devicelink profile transform
-/// hits Unroll6Bytes/Pack6Bytes and the MCH flavor paths.
+/// covers bytes, words, floats, byte order and channel reversal.
 #[test]
 fn mch6_packers() {
     unsafe {
@@ -3260,23 +3260,42 @@ fn mch6_packers() {
         c::cmsSetPCS(dl, 0x36434C52);
         c::cmsSetProfileVersion(dl, 4.4);
         c::cmsWriteTag(dl, 0x44324230, p as *const _); // D2B0
-        for (fmt, name) in [
-            ((20u32 << 16) | (6 << 3) | 2, "mch6-16"),
-            ((20u32 << 16) | (6 << 3) | 1, "mch6-8"),
-            (((20u32 << 16) | (6 << 3)), "mch6-float"),
-            ((20u32 << 16) | (6 << 3) | 2 | 0x0040, "mch6-16-swap"),
-            ((20u32 << 16) | (6 << 3) | 2 | 0x0200, "mch6-16-doswap"),
-        ] {
+        // Bits 6 and 9 belong to the channel and extra counts.
+        let run = |fmt: u32, input: &[u8], output: &mut [u8]| {
+            assert_eq!(input.len(), pixel_size(fmt));
+            assert_eq!(output.len(), pixel_size(fmt));
             let t = c::cmsCreateTransform(dl, fmt, dl, fmt, 0, 0);
-            eprintln!("{name} t={}", !t.is_null());
-            if !t.is_null() {
-                let ib = [0x4000u16; 6];
-                let mut ob = [0u16; 6];
-                c::cmsDoTransform(t, ib.as_ptr() as *const _, ob.as_mut_ptr() as *mut _, 1);
-                eprintln!("  ob={ob:?}");
-                c::cmsDeleteTransform(t);
-            }
-        }
+            assert!(!t.is_null(), "6CLR format {fmt:#x}");
+            c::cmsDoTransform(t, input.as_ptr().cast(), output.as_mut_ptr().cast(), 1);
+            c::cmsDeleteTransform(t);
+        };
+        let word = f(lcms::types::PT_MCH6, 6, 0, 2);
+        let convert = |fmt, pixel: [u16; 6]| {
+            let mut out = [0u16; 6];
+            run(
+                fmt,
+                bytemuck::bytes_of(&pixel),
+                bytemuck::bytes_of_mut(&mut out),
+            );
+            out
+        };
+        let input = [0x4000, 0x1234, 0x5678, 0x8000, 0, 0xffff];
+        let output = convert(word, input);
+        assert_eq!(
+            convert(e16(word), input.map(u16::swap_bytes)),
+            output.map(u16::swap_bytes)
+        );
+        let mut reverse = input;
+        reverse.reverse();
+        let mut expected = output;
+        expected.reverse();
+        assert_eq!(convert(dw(word), reverse), expected);
+        run(f(lcms::types::PT_MCH6, 6, 0, 1), &[0x40; 6], &mut [0; 6]);
+        run(
+            fl(f(lcms::types::PT_MCH6, 6, 0, 4)),
+            bytemuck::bytes_of(&[0.25f32; 6]),
+            bytemuck::bytes_of_mut(&mut [0f32; 6]),
+        );
         c::cmsCloseProfile(dl);
         c::cmsPipelineFree(p);
     }
@@ -3345,13 +3364,12 @@ fn format_flag_megasweep() {
             (0x0100, "endian16"),
             (0x0002 | 0x0200 | 0x0040 | 0x8000, "all"),
         ] {
-            // flags live in the upper/lower bits of the format word;
-            // the base is PT_RGB/4ch/16b.
             let fmt = r16 | flags;
             let t = c::cmsCreateTransform(srgb, fmt, lab, l16, 0, 0);
             eprintln!("rgb {name} t={}", !t.is_null());
             if !t.is_null() {
-                let ib = [0x4000u16; 3];
+                // Some raw masks above also set channel or extra bits.
+                let ib = vec![0x4000u16; channels(fmt)];
                 let mut ob = [0u16; 3];
                 c::cmsDoTransform(t, ib.as_ptr() as *const _, ob.as_mut_ptr() as *mut _, 1);
                 c::cmsDeleteTransform(t);
