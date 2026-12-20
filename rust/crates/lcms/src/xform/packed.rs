@@ -195,7 +195,9 @@ fn process<T: Sample, const IN: usize, const DIM: usize, const N: usize, const O
     from: Order,
     to: Order,
     eval: impl Fn([T; DIM]) -> i32x4<PackedToken>,
-) {
+) where
+    [T; DIM]: bytemuck::Pod,
+{
     let mul = i32x4::splat_t(token, 65281);
     let bias = i32x4::splat_t(token, 8388608);
     let encode = |v: i32x4<PackedToken>| -> [u8; 8] {
@@ -222,7 +224,10 @@ fn process<T: Sample, const IN: usize, const DIM: usize, const N: usize, const O
             && rows.width == 1
             && rows.lines == 1
         {
-            let codes = from.read(rows.input.first_chunk::<IN>().unwrap());
+            let first = from.start::<DIM, IN>();
+            let codes = bytemuck::pod_read_unaligned::<[T; DIM]>(
+                &rows.input[first..first + size_of::<[T; DIM]>()],
+            );
             return write(
                 rows.output.first_chunk_mut::<OUT>().unwrap(),
                 encode(eval(codes)),
@@ -279,7 +284,8 @@ fn process<T: Sample, const IN: usize, const DIM: usize, const N: usize, const O
         } else {
             bytemuck::cast(pixel)
         };
-        scratch.cache_out[..N].copy_from_slice(&to.reorder(result)[..N]);
+        let channels = *result.first_chunk::<N>().unwrap();
+        scratch.cache_out[..N].copy_from_slice(&to.reorder(channels));
         scratch.cache_out[N..].fill(0);
     }
 }

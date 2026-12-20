@@ -180,7 +180,12 @@ fn packed_single_colors_match_rows_and_preserve_extra_bytes() {
         0u16, 0, 0, 0, 12345, 65535, 1, 32768, 54321, 65534, 65535, 65535,
     ];
     let input = bytemuck::cast_slice(&words);
-    for (src, fi) in [(&cmyk, F::CMYK_16), (&rgb, F::RGB_16), (&rgb, F::ARGB_16)] {
+    for (src, fi) in [
+        (&cmyk, F::CMYK_16),
+        (&rgb, F::RGB_16),
+        (&rgb, F::ARGB_16),
+        (&rgb, F::BGRA_16),
+    ] {
         for (dst, format) in [
             (&cmyk, F::CMYK_16),
             (&rgb, F::ARGB_16),
@@ -204,7 +209,11 @@ fn packed_single_colors_match_rows_and_preserve_extra_bytes() {
             let mut scratch = plan.scratch();
             for (color, expected) in colors.zip(row.chunks_exact(step)) {
                 let mut out = [0xa7; 10];
-                plan.apply_n(&mut scratch, color, &mut out[1..], 1);
+                let mut storage = [0u16; 5];
+                let unaligned =
+                    &mut bytemuck::cast_slice_mut::<_, u8>(&mut storage)[1..1 + color.len()];
+                unaligned.copy_from_slice(color);
+                plan.apply_n(&mut scratch, unaligned, &mut out[1..], 1);
                 assert_eq!(&out[1..1 + step], expected, "{fi:?} -> {format:?}");
                 if format.extra_channels() != 0 {
                     assert_eq!(&out[1..3], &[0xa7; 2]);
