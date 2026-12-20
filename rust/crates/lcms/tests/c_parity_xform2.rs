@@ -1292,9 +1292,13 @@ fn partial_adaptation_absolute() {
 
 /// _cmsTransform2toTransformAdaptor — a transform plugin registered
 /// with ExpectedVersion < 2080 supplies a legacy _cmsTransformFn;
-/// cmsCreateTransform wraps it via the adaptor (cmsxform.c:902).
+/// cmsCreateTransformTHR wraps it via the adaptor (cmsxform.c:902).
 #[test]
 fn transform2_adaptor() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static CALLED: AtomicBool = AtomicBool::new(false);
+
     #[repr(C)]
     struct Base {
         magic: u32,
@@ -1315,14 +1319,14 @@ fn transform2_adaptor() {
             *mut u32,
         ) -> i32,
     }
-    // old-style transform fn — passthrough via wIn/wOut
     unsafe extern "C" fn legacy(
         _p: *mut std::ffi::c_void,
-        _in: *const u16,
-        _out: *mut u16,
+        _in: *const std::ffi::c_void,
+        _out: *mut std::ffi::c_void,
         _size: u32,
+        _stride: u32,
     ) {
-        // body unused — the adaptor's dispatch is what matters
+        CALLED.store(true, Ordering::Relaxed);
     }
     // factory — supplies the legacy fn, keeps the LUT
     unsafe extern "C" fn factory(
@@ -1340,9 +1344,11 @@ fn transform2_adaptor() {
         }
     }
     unsafe {
-        let i = c::cmsCreate_sRGBProfile();
-        let o = c::cmsCreate_sRGBProfile();
-        let rgb8: u32 = (4 << 16) | (3 << 3) | 1;
+        // A global factory would also intercept other tests' C reference transforms.
+        let ctx = c::cmsCreateContext(std::ptr::null_mut(), std::ptr::null_mut());
+        assert!(!ctx.is_null());
+        let i = c::cmsCreate_sRGBProfileTHR(ctx);
+        let o = c::cmsCreate_sRGBProfileTHR(ctx);
         let mut p = PTransform {
             base: Base {
                 magic: 0x61637070,
@@ -1352,20 +1358,17 @@ fn transform2_adaptor() {
             },
             factories: factory,
         };
-        let reg = c::cmsPlugin(&mut p as *mut PTransform as *mut _);
-        eprintln!("xfm plugin reg={reg}");
-        let t = c::cmsCreateTransform(i, rgb8, o, rgb8, 0, 0);
-        eprintln!("plugin xform={}", !t.is_null());
-        if !t.is_null() {
-            let inp = [1u8, 2, 3];
-            let mut out = [0u8; 3];
-            c::cmsDoTransform(t, inp.as_ptr() as _, out.as_mut_ptr() as _, 1);
-            eprintln!("adaptor out={out:?}");
-            c::cmsDeleteTransform(t);
-        }
+        assert_ne!(c::cmsPluginTHR(ctx, (&raw mut p).cast()), 0);
+        let t = c::cmsCreateTransformTHR(ctx, i, RGB8, o, RGB8, 0, 0);
+        assert!(!t.is_null());
+        let inp = [1u8, 2, 3];
+        let mut out = [0u8; 3];
+        c::cmsDoTransform(t, inp.as_ptr().cast(), out.as_mut_ptr().cast(), 1);
+        c::cmsDeleteTransform(t);
         c::cmsCloseProfile(i);
         c::cmsCloseProfile(o);
-        c::cmsUnregisterPlugins();
+        c::cmsDeleteContext(ctx);
+        assert!(CALLED.load(Ordering::Relaxed));
     }
 }
 
