@@ -2142,14 +2142,33 @@ impl<I, O, F> Transform<I, O, GlobalContext, F> {
 }
 
 impl<I: Copy + bytemuck::Pod, O: Copy + bytemuck::Pod, C, F> Transform<I, O, C, F> {
-    /// `cmsDoTransform` on typed pixel slices — `&self` like the lcms2
-    /// crate; the scratch is the locked per-transform cache.
+    /// Transform as many whole pixels as fit in both slices (up to
+    /// `u32::MAX`). As in `lcms2`, either pixel type may be `u8` for a
+    /// flat byte buffer. Its length must be a multiple of the pixel size.
     pub fn transform_pixels(&self, src: &[I], dst: &mut [O]) {
-        let n = src.len().min(dst.len()) as u32;
-        let ib: &[u8] = bytemuck::cast_slice(src);
-        let ob: &mut [u8] = bytemuck::cast_slice_mut(dst);
+        self.transform_buffers(src, dst);
+    }
+
+    fn transform_buffers<D: bytemuck::Pod>(&self, src: &[I], dst: &mut [D]) {
+        // Only a flat u8 slice needs reshaping. Typed pixels already count
+        // in pixels, and the two formats may have different channel counts.
+        fn pixels<P: bytemuck::Pod>(len: usize, format: u32, side: &str) -> usize {
+            if std::any::TypeId::of::<P>() != std::any::TypeId::of::<u8>() {
+                return len;
+            }
+            let size = PixelFormat(format).bytes_per_pixel();
+            assert!(
+                size > 0 && len.is_multiple_of(size),
+                "{side} buffer of {len} bytes must contain whole {size}-byte pixels"
+            );
+            len / size
+        }
+
         let mut xf = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        xf.do_transform(ib, ob, n);
+        let input = pixels::<I>(src.len(), xf.input_format, "input");
+        let output = pixels::<D>(dst.len(), xf.output_format, "output");
+        let n = input.min(output).min(u32::MAX as usize) as u32;
+        xf.do_transform(bytemuck::cast_slice(src), bytemuck::cast_slice_mut(dst), n);
     }
 
     /// `transform_in_place` — same buffer in/out (I == O layout).
@@ -2159,10 +2178,8 @@ impl<I: Copy + bytemuck::Pod, O: Copy + bytemuck::Pod, C, F> Transform<I, O, C, 
     /// `forbid(unsafe_code)` crate can't return `&mut [O]` over
     /// `MaybeUninit`.)
     pub fn transform_in_place(&self, buf: &mut [I]) {
-        let tmp: Vec<I> = buf.to_vec();
-        let n = buf.len() as u32;
-        let mut xf = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        xf.do_transform(bytemuck::cast_slice(&tmp), bytemuck::cast_slice_mut(buf), n);
+        let src = buf.to_vec();
+        self.transform_buffers(&src, buf);
     }
 }
 
