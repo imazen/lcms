@@ -107,6 +107,25 @@ impl ToneCurve {
         self.segments[0].r#type
     }
 
+    pub(crate) fn is_stock_table(&self) -> bool {
+        self.segments.is_empty()
+            && !self.spec_exact
+            && std::ptr::fn_addr_eq(self.interp16, crate::intrp::lin_lerp_1d as InterpFn16)
+    }
+
+    #[inline(always)]
+    pub(crate) fn eval_linear_table(&self, v: u16) -> u16 {
+        let d = self.domain0;
+        if v == 0xffff || d == 0 {
+            return crate::intrp::tbl_get16(&self.table16, d as usize) as u16;
+        }
+        let val3 = crate::fixed::to_fixed_domain(d.wrapping_mul(v as u32) as i32);
+        let cell0 = crate::fixed::fixed_to_int(val3) as usize;
+        let rest = crate::fixed::fixed_rest_to_int(val3);
+        let y0 = crate::intrp::tbl_get16(&self.table16, cell0);
+        let y1 = crate::intrp::tbl_get16(&self.table16, cell0 + 1);
+        crate::intrp::linear_interp(rest, y0, y1)
+    }
     /// `cmsEvalToneCurve16`
     pub fn eval16(&self, v: u16) -> u16 {
         if self.spec_exact {
@@ -115,16 +134,7 @@ impl ToneCurve {
         // Fast path — `LinLerp1D` over `table16`/`domain0` without building
         // a full `InterpParams` (C caches the params inside cmsToneCurve).
         if std::ptr::fn_addr_eq(self.interp16, crate::intrp::lin_lerp_1d as InterpFn16) {
-            let d = self.domain0;
-            if v == 0xffff || d == 0 {
-                return crate::intrp::tbl_get16(&self.table16, d as usize) as u16;
-            }
-            let val3 = crate::fixed::to_fixed_domain(d.wrapping_mul(v as u32) as i32);
-            let cell0 = crate::fixed::fixed_to_int(val3) as usize;
-            let rest = crate::fixed::fixed_rest_to_int(val3);
-            let y0 = crate::intrp::tbl_get16(&self.table16, cell0);
-            let y1 = crate::intrp::tbl_get16(&self.table16, cell0 + 1);
-            return crate::intrp::linear_interp(rest, y0, y1);
+            return self.eval_linear_table(v);
         }
         let p = InterpParams {
             dw_flags: LERP_FLAGS_16BITS,
@@ -153,6 +163,15 @@ impl ToneCurve {
             let i = quick_saturate_word(v as f64 * 65535.0);
             let out = self.eval16(i);
             return (out as f64 / 65535.0) as f32;
+        }
+        // Built-in PCS profiles can carry an explicit unit-gamma stage.
+        if let Some(seg) = self.stock_parametric_segment()
+            && matches!(seg.r#type, 1 | -1)
+            && seg.params[0] == 1.0
+            && v > MINUS_INF
+            && v <= PLUS_INF
+        {
+            return v;
         }
         eval_segmented_fn(self, v as f64) as f32
     }
@@ -1597,5 +1616,42 @@ pub fn estimate_gamma(t: &ToneCurve, precision: f64) -> f64 {
 impl Clone for ToneCurve {
     fn clone(&self) -> Self {
         dup_tone_curve(self, None).expect("tone curve dup")
+    }
+}
+
+#[test]
+fn unit_gamma_float_matches_segment_domain() {
+    let mut seed = 0x37a2_9445u32;
+    let samples = [
+        f32::NEG_INFINITY,
+        MINUS_INF,
+        MINUS_INF.next_up(),
+        -1.,
+        -0.,
+        0.,
+        f32::from_bits(1),
+        f32::MIN_POSITIVE,
+        0.25,
+        1.,
+        2.,
+        PLUS_INF,
+        PLUS_INF.next_up(),
+        f32::INFINITY,
+        f32::NAN,
+    ];
+    for ty in [1, -1] {
+        for g in [1.0, 1.00001] {
+            let c = build_parametric_tone_curve(None, ty, &[g]).unwrap();
+            for v in samples.into_iter().chain((0..4096).map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                f32::from_bits(seed)
+            })) {
+                assert_eq!(
+                    c.eval_float(v).to_bits(),
+                    (eval_segmented_fn(&c, f64::from(v)) as f32).to_bits(),
+                    "type {ty} gamma {g} input {v}"
+                );
+            }
+        }
     }
 }

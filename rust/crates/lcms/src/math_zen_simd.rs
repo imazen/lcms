@@ -16,7 +16,7 @@
 #![forbid(unsafe_code)]
 
 use archmage::prelude::*;
-use magetypes::simd::backends::I64x4Bitcast;
+use magetypes::simd::backends::{I32x4Backend, I64x4Bitcast};
 use magetypes::simd::generic::{f64x4, i64x4};
 
 use crate::gamma::{MATRIX_DET_TOLERANCE, MINUS_INF, PLUS_INF, ToneCurve};
@@ -742,6 +742,9 @@ fn eval_curve_x4<T: I64x4Bitcast>(
             exp,
             neg_is_identity,
         } => {
+            if exp.y == 1.0 && neg_is_identity {
+                return x;
+            }
             let zero_v = f64x4::zero_t(token);
             let neg = r_v.simd_lt(zero_v);
             let neg_res = if neg_is_identity { r_v } else { zero_v };
@@ -1066,19 +1069,38 @@ pub(crate) enum FloatUnpack {
     Xyz3,
     Xyza4,
     Cmyk4,
+    LabDouble,
+    XyzDouble,
 }
 
 impl FloatUnpack {
     #[inline(always)]
     const fn channels(self) -> usize {
         match self {
-            Self::Rgb3 | Self::Lab3 | Self::Xyz3 => 3,
+            Self::Rgb3 | Self::Lab3 | Self::Xyz3 | Self::LabDouble | Self::XyzDouble => 3,
             Self::Rgba4 | Self::Laba4 | Self::Xyza4 | Self::Cmyk4 => 4,
         }
     }
 
     #[inline(always)]
+    const fn pixel_size(self) -> usize {
+        match self {
+            Self::LabDouble | Self::XyzDouble => 24,
+            _ => self.channels() * 4,
+        }
+    }
+
+    #[inline(always)]
     fn unpack_4(self, src_chunk: &[u8]) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
+        if matches!(self, Self::LabDouble | Self::XyzDouble) {
+            let mut c0 = [0.; 4];
+            let mut c1 = [0.; 4];
+            let mut c2 = [0.; 4];
+            for (i, pixel) in src_chunk.as_chunks::<24>().0.iter().enumerate() {
+                [c0[i], c1[i], c2[i], _] = self.unpack_1(pixel);
+            }
+            return (c0, c1, c2, [0.; 4]);
+        }
         let ch = self.channels();
         let (in_f, _) = src_chunk.as_chunks::<4>();
         let mut c0 = [
@@ -1101,6 +1123,7 @@ impl FloatUnpack {
         ];
         let mut c3 = [0.0f32; 4];
         match self {
+            Self::LabDouble | Self::XyzDouble => unreachable!(),
             Self::Rgb3 | Self::Rgba4 => {}
             Self::Lab3 | Self::Laba4 => {
                 for lane in 0..4 {
@@ -1142,6 +1165,21 @@ impl FloatUnpack {
         let v2 = f32::from_le_bytes(s[2]);
         match self {
             Self::Rgb3 | Self::Rgba4 => [v0, v1, v2, 0.0],
+            Self::LabDouble | Self::XyzDouble => {
+                // Match the stock double formatter's rounding point exactly.
+                let (s, _) = src_px.as_chunks::<8>();
+                let [a, b, c] = [s[0], s[1], s[2]].map(f64::from_le_bytes);
+                if matches!(self, Self::LabDouble) {
+                    [
+                        (a / 100.) as f32,
+                        ((b + 128.) / 255.) as f32,
+                        ((c + 128.) / 255.) as f32,
+                        0.,
+                    ]
+                } else {
+                    [a, b, c, 0.].map(|v| (v / MAX_ENCODEABLE_XYZ) as f32)
+                }
+            }
             Self::Lab3 | Self::Laba4 => {
                 [v0 / 100.0, (v1 + 128.0) / 255.0, (v2 + 128.0) / 255.0, 0.0]
             }
@@ -1167,6 +1205,8 @@ pub(crate) enum FloatPack {
     Laba4,
     Xyz3,
     Xyza4,
+    /// One, three or four native-endian 16-bit output channels.
+    Words(usize),
 }
 
 impl FloatPack {
@@ -1175,6 +1215,15 @@ impl FloatPack {
         match self {
             Self::Rgb3 | Self::Lab3 | Self::Xyz3 => 3,
             Self::Rgba4 | Self::Laba4 | Self::Xyza4 => 4,
+            Self::Words(n) => n,
+        }
+    }
+
+    #[inline(always)]
+    const fn pixel_size(self) -> usize {
+        match self {
+            Self::Words(n) => 2 * n,
+            _ => self.channels() * 4,
         }
     }
 
@@ -1185,11 +1234,18 @@ impl FloatPack {
         c0: [f32; 4],
         c1: [f32; 4],
         c2: [f32; 4],
+        c3: [f32; 4],
         dst_chunk: &mut [u8],
     ) {
         let ch = self.channels();
         let (o0, o1, o2) = match self {
             Self::Rgb3 | Self::Rgba4 => (c0, c1, c2),
+            Self::Words(n) => {
+                for (i, dst) in dst_chunk.chunks_exact_mut(2 * n).enumerate() {
+                    self.pack_1([c0[i], c1[i], c2[i], c3[i]], dst);
+                }
+                return;
+            }
             Self::Lab3 | Self::Laba4 => {
                 let l = (f64x4::from_array_t(token, c0.map(f64::from))
                     * f64x4::splat_t(token, 100.0))
@@ -1225,6 +1281,11 @@ impl FloatPack {
     #[inline(always)]
     fn pack_1(self, rgb: [f32; 4], dst_px: &mut [u8]) {
         let (o0, o1, o2) = match self {
+            Self::Words(n) => {
+                let words = rgb.map(|v| crate::fixed::quick_saturate_word(f64::from(v) * 65535.));
+                dst_px.copy_from_slice(bytemuck::cast_slice(&words[..n]));
+                return;
+            }
             Self::Rgb3 | Self::Rgba4 => (
                 (f64::from(rgb[0]) * 1.0) as f32,
                 (f64::from(rgb[1]) * 1.0) as f32,
@@ -1255,6 +1316,12 @@ enum FastStage<'a> {
         raw: &'a [ToneCurve; 3],
     },
     TabCurves(&'a [ToneCurve; 3]),
+    Gray {
+        matrix: [f64; 3],
+        offset: Option<f64>,
+        curve: FastCurve,
+        raw: &'a ToneCurve,
+    },
     Matrix {
         matrix: [[f64; 3]; 3],
         offset: Option<[f64; 3]>,
@@ -1269,13 +1336,28 @@ enum FastStage<'a> {
 
 struct ExactStageChain<'a> {
     stages: [FastStage<'a>; 12],
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    ink: Option<crate::lut::InkTail<'a>>,
     len: usize,
     cbrt_exp: PowExp,
 }
 
 impl<'a> ExactStageChain<'a> {
-    fn from_pipeline(pipeline: &'a Pipeline) -> Option<Self> {
+    fn from_pipeline(pipeline: &'a Pipeline, pack: FloatPack) -> Option<Self> {
+        // Float packers may include an extra alpha component outside the pipeline.
+        if let FloatPack::Words(n) = pack
+            && pipeline.output_channels() as usize != n
+        {
+            return None;
+        }
         let (refs, len) = pipeline.float_stage_chain()?;
+        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+        let ink = match pack {
+            FloatPack::Words(3 | 4) => crate::lut::InkTail::from_stages(&refs[..len]),
+            _ => None,
+        };
+        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+        let len = if ink.is_some() { len - 3 } else { len };
         let mut stages = [FastStage::ClipNegatives; 12];
         let mut has_pow_or_lab = false;
         for i in 0..len {
@@ -1293,6 +1375,19 @@ impl<'a> ExactStageChain<'a> {
                         }
                     } else {
                         FastStage::TabCurves(raw)
+                    }
+                }
+                FloatStageRef::Gray {
+                    matrix,
+                    offset,
+                    curve,
+                } => {
+                    has_pow_or_lab = true;
+                    FastStage::Gray {
+                        matrix,
+                        offset,
+                        curve: FastCurve::from_tone_curve(curve)?,
+                        raw: curve,
                     }
                 }
                 FloatStageRef::Matrix { matrix, offset } => FastStage::Matrix { matrix, offset },
@@ -1316,6 +1411,8 @@ impl<'a> ExactStageChain<'a> {
         let cbrt_exp = PowExp::new(1.0 / 3.0)?;
         Some(Self {
             stages,
+            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            ink,
             len,
             cbrt_exp,
         })
@@ -1487,15 +1584,22 @@ fn eval_xyz2lab_x4<T: I64x4Bitcast>(
     c2: &mut [f32; 4],
     pow_fn: &impl Fn(f64x4<T>, PowExp) -> f64x4<T>,
 ) {
-    let adj = f64x4::splat_t(token, MAX_ENCODEABLE_XYZ);
     let wp = d50_xyz();
-    let tx = (f64x4::from_array_t(token, c0.map(f64::from)) * adj) / f64x4::splat_t(token, wp.X);
-    let ty = (f64x4::from_array_t(token, c1.map(f64::from)) * adj) / f64x4::splat_t(token, wp.Y);
-    let tz = (f64x4::from_array_t(token, c2.map(f64::from)) * adj) / f64x4::splat_t(token, wp.Z);
-
-    let fx = lab_f_x4(token, tx, cbrt_exp, pow_fn);
-    let fy = lab_f_x4(token, ty, cbrt_exp, pow_fn);
-    let fz = lab_f_x4(token, tz, cbrt_exp, pow_fn);
+    let normalize = |codes: [f32; 4], white: f64| {
+        if cfg!(target_arch = "aarch64") {
+            f64x4::from_array_t(
+                token,
+                codes.map(|v| f64::from(v) * MAX_ENCODEABLE_XYZ / white),
+            )
+        } else {
+            f64x4::from_array_t(token, codes.map(f64::from))
+                * f64x4::splat_t(token, MAX_ENCODEABLE_XYZ)
+                / f64x4::splat_t(token, white)
+        }
+    };
+    let fx = lab_f_x4(token, normalize(*c0, wp.X), cbrt_exp, pow_fn);
+    let fy = lab_f_x4(token, normalize(*c1, wp.Y), cbrt_exp, pow_fn);
+    let fz = lab_f_x4(token, normalize(*c2, wp.Z), cbrt_exp, pow_fn);
 
     let l = f64x4::splat_t(token, 116.0) * fy - f64x4::splat_t(token, 16.0);
     let a = f64x4::splat_t(token, 500.0) * (fx - fy);
@@ -1546,41 +1650,41 @@ fn eval_lab2xyz_x4<T: I64x4Bitcast>(
 }
 
 #[inline(always)]
-fn eval_matrix_x4<T: I64x4Bitcast>(
+fn matrix_row_x4<T: I64x4Bitcast>(
     token: T,
-    m: [[f64; 3]; 3],
-    offset: Option<[f64; 3]>,
-    c0: &mut [f32; 4],
-    c1: &mut [f32; 4],
-    c2: &mut [f32; 4],
-) {
-    let zero_v = f64x4::zero_t(token);
-    let x = f64x4::from_array_t(token, c0.map(f64::from));
-    let y = f64x4::from_array_t(token, c1.map(f64::from));
-    let z = f64x4::from_array_t(token, c2.map(f64::from));
-
-    let mut o0 = ((zero_v + x * f64x4::splat_t(token, m[0][0]))
-        + y * f64x4::splat_t(token, m[0][1]))
-        + z * f64x4::splat_t(token, m[0][2]);
-    let mut o1 = ((zero_v + x * f64x4::splat_t(token, m[1][0]))
-        + y * f64x4::splat_t(token, m[1][1]))
-        + z * f64x4::splat_t(token, m[1][2]);
-    let mut o2 = ((zero_v + x * f64x4::splat_t(token, m[2][0]))
-        + y * f64x4::splat_t(token, m[2][1]))
-        + z * f64x4::splat_t(token, m[2][2]);
-    if let Some([f0, f1, f2]) = offset {
-        o0 += f64x4::splat_t(token, f0);
-        o1 += f64x4::splat_t(token, f1);
-        o2 += f64x4::splat_t(token, f2);
+    columns: [[f32; 4]; 3],
+    weights: [f64; 3],
+    offset: Option<f64>,
+) -> [f32; 4] {
+    if cfg!(target_arch = "aarch64") {
+        let mut result = [0.0; 4];
+        for (samples, factor) in columns.into_iter().zip(weights) {
+            for (value, sample) in result.iter_mut().zip(samples) {
+                *value += f64::from(sample) * factor;
+            }
+        }
+        if let Some(off) = offset {
+            for value in &mut result {
+                *value += off;
+            }
+        }
+        result.map(|v| v as f32)
+    } else {
+        let mut result = f64x4::zero_t(token);
+        for (samples, factor) in columns.into_iter().zip(weights) {
+            result +=
+                f64x4::from_array_t(token, samples.map(f64::from)) * f64x4::splat_t(token, factor);
+        }
+        if let Some(off) = offset {
+            result += f64x4::splat_t(token, off);
+        }
+        result.to_array().map(|v| v as f32)
     }
-    *c0 = o0.to_array().map(|v| v as f32);
-    *c1 = o1.to_array().map(|v| v as f32);
-    *c2 = o2.to_array().map(|v| v as f32);
 }
 
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn eval_stage_chain_rows<T: I64x4Bitcast>(
+fn eval_stage_chain_rows<T: I64x4Bitcast + I32x4Backend>(
     token: T,
     chain: &ExactStageChain<'_>,
     pipeline: &Pipeline,
@@ -1595,10 +1699,10 @@ fn eval_stage_chain_rows<T: I64x4Bitcast>(
     clut3_fn: impl Fn(&Stage, &mut [f32; 4], &mut [f32; 4], &mut [f32; 4]) -> bool,
     clut4_fn: impl Fn(&Stage, &mut [f32; 4], &mut [f32; 4], &mut [f32; 4], &[f32; 4]) -> bool,
 ) {
-    let in_ch = unpack.channels();
-    let out_ch = pack.channels();
-    let in_row_bytes = ppl as usize * in_ch * 4;
-    let out_row_bytes = ppl as usize * out_ch * 4;
+    let in_bytes = unpack.pixel_size();
+    let out_bytes = pack.pixel_size();
+    let in_row_bytes = ppl as usize * in_bytes;
+    let out_row_bytes = ppl as usize * out_bytes;
     let stages = &chain.stages[..chain.len];
 
     for row in 0..lines as usize {
@@ -1607,8 +1711,8 @@ fn eval_stage_chain_rows<T: I64x4Bitcast>(
         let src_row = &input[i..i + in_row_bytes];
         let dst_row = &mut output[o..o + out_row_bytes];
 
-        let mut src_chunks = src_row.chunks_exact(in_ch * 16);
-        let mut dst_chunks = dst_row.chunks_exact_mut(out_ch * 16);
+        let mut src_chunks = src_row.chunks_exact(in_bytes * 4);
+        let mut dst_chunks = dst_row.chunks_exact_mut(out_bytes * 4);
 
         for (src_c, dst_c) in src_chunks.by_ref().zip(dst_chunks.by_ref()) {
             let (mut c0, mut c1, mut c2, mut c3) = unpack.unpack_4(src_c);
@@ -1626,8 +1730,19 @@ fn eval_stage_chain_rows<T: I64x4Bitcast>(
                             c2[lane] = raw[2].eval_float(c2[lane]);
                         }
                     }
+                    FastStage::Gray {
+                        matrix,
+                        offset,
+                        curve,
+                        raw,
+                    } => {
+                        let gray = matrix_row_x4(token, [c0, c1, c2], matrix, offset);
+                        c0 = eval_curve_x4(token, curve, raw, gray, &pow_fn);
+                    }
                     FastStage::Matrix { matrix, offset } => {
-                        eval_matrix_x4(token, matrix, offset, &mut c0, &mut c1, &mut c2);
+                        [c0, c1, c2] = std::array::from_fn(|row| {
+                            matrix_row_x4(token, [c0, c1, c2], matrix[row], offset.map(|o| o[row]))
+                        });
                     }
                     FastStage::Xyz2Lab => {
                         eval_xyz2lab_x4(token, chain.cbrt_exp, &mut c0, &mut c1, &mut c2, &pow_fn);
@@ -1691,18 +1806,30 @@ fn eval_stage_chain_rows<T: I64x4Bitcast>(
                     }
                 }
             }
-            pack.pack_4(token, c0, c1, c2, dst_c);
+            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            if let Some(ink) = &chain.ink {
+                for i in 0..4 {
+                    let pixel = [c0[i], c1[i], c2[i]];
+                    if out_bytes == 6 {
+                        dst_c.as_chunks_mut::<6>().0[i] =
+                            bytemuck::cast(ink.eval::<3>(token, pixel));
+                    } else {
+                        dst_c.as_chunks_mut::<8>().0[i] =
+                            bytemuck::cast(ink.eval::<4>(token, pixel));
+                    }
+                }
+                continue;
+            }
+            pack.pack_4(token, c0, c1, c2, c3, dst_c);
         }
 
-        // Tail (< 4 pixels): exact scalar evaluator.
-        let src_rem = src_chunks.remainder().chunks_exact(in_ch * 4);
-        let dst_rem = dst_chunks.into_remainder().chunks_exact_mut(out_ch * 4);
-        for (src_px, dst_px) in src_rem.zip(dst_rem) {
-            let pixel = unpack.unpack_1(src_px);
-            let mut out = [0.0f32; 4];
-            pipeline.eval_float_compact(&pixel, &mut out);
-            pack.pack_1(out, dst_px);
-        }
+        eval_float_tail(
+            pipeline,
+            unpack,
+            pack,
+            src_chunks.remainder(),
+            dst_chunks.into_remainder(),
+        );
     }
 }
 
@@ -1766,7 +1893,27 @@ fn run_stage_chain_scalar_t(
     false
 }
 
-/// Evaluate an exact 3- or 4-to-3-channel float stage chain (RGB/CMYK/XYZ/Lab
+/// Keep short rows and the remainder on the compact scalar evaluator.
+#[inline]
+fn eval_float_tail(
+    pipeline: &Pipeline,
+    unpack: FloatUnpack,
+    pack: FloatPack,
+    input: &[u8],
+    output: &mut [u8],
+) {
+    for (src_px, dst_px) in input
+        .chunks_exact(unpack.pixel_size())
+        .zip(output.chunks_exact_mut(pack.pixel_size()))
+    {
+        let pixel = unpack.unpack_1(src_px);
+        let mut out = [0.0f32; 4];
+        pipeline.eval_float_compact(&pixel, &mut out);
+        pack.pack_1(out, dst_px);
+    }
+}
+
+/// Evaluate an exact float stage chain (RGB/CMYK/XYZ/Lab
 /// with CLUTs, parametric/tabulated curves, matrices, `XYZ2Lab`, `Lab2XYZ`,
 /// and negative clipping) using 4-lane SIMD `pow`, returning `true` if handled.
 #[allow(clippy::too_many_arguments)]
@@ -1781,7 +1928,26 @@ pub(crate) fn try_packed_float_stage_chain(
     lines: u32,
     stride: &Stride,
 ) -> bool {
-    let Some(chain) = ExactStageChain::from_pipeline(pipeline) else {
+    if ppl < 4 && matches!(pack, FloatPack::Words(_)) {
+        for row in 0..lines as usize {
+            let i = row * stride.bytes_per_line_in as usize;
+            let o = row * stride.bytes_per_line_out as usize;
+            eval_float_tail(
+                pipeline,
+                unpack,
+                pack,
+                &input[i..i + ppl as usize * unpack.pixel_size()],
+                &mut output[o..o + ppl as usize * pack.pixel_size()],
+            );
+        }
+        return true;
+    }
+    // Word outputs share the packed integer backend's process-wide override.
+    #[cfg(target_arch = "x86_64")]
+    if matches!(pack, FloatPack::Words(_)) && crate::intrp::x64v3_cached().is_none() {
+        return false;
+    }
+    let Some(chain) = ExactStageChain::from_pipeline(pipeline, pack) else {
         return false;
     };
     attuned!(run_stage_chain(
@@ -2165,11 +2331,11 @@ mod tests {
         scale: f32,
     ) {
         assert!(
-            ExactStageChain::from_pipeline(pipe).is_some(),
+            ExactStageChain::from_pipeline(pipe, pack).is_some(),
             "{name}: expected ExactStageChain to accept pipeline"
         );
         let in_ch = unpack.channels();
-        let out_ch = pack.channels();
+        let component_bytes = unpack.pixel_size() / in_ch;
         let edge_vals: &[f32] = &[
             0.0,
             -0.0,
@@ -2206,8 +2372,8 @@ mod tests {
             (13, 2, 8, 4),
             (257, 2, 0, 12),
         ] {
-            let in_row_bytes = ppl as usize * in_ch * 4;
-            let out_row_bytes = ppl as usize * out_ch * 4;
+            let in_row_bytes = ppl as usize * unpack.pixel_size();
+            let out_row_bytes = ppl as usize * pack.pixel_size();
             let stride = Stride {
                 bytes_per_line_in: in_row_bytes as u32 + pad_in,
                 bytes_per_line_out: out_row_bytes as u32 + pad_out,
@@ -2226,8 +2392,12 @@ mod tests {
                             let r = splitmix64(&mut seed);
                             ((((r >> 40) as f32) / 16_777_216.0) * 2.0 - 0.5) * scale
                         };
-                        let off = base + (px * in_ch + c) * 4;
-                        input[off..off + 4].copy_from_slice(&v.to_le_bytes());
+                        let off = base + (px * in_ch + c) * component_bytes;
+                        if component_bytes == 8 {
+                            input[off..off + 8].copy_from_slice(&f64::from(v).to_le_bytes());
+                        } else {
+                            input[off..off + 4].copy_from_slice(&v.to_le_bytes());
+                        }
                     }
                 }
             }
@@ -2240,8 +2410,8 @@ mod tests {
                 let i = row * stride.bytes_per_line_in as usize;
                 let o = row * stride.bytes_per_line_out as usize;
                 for (src_px, dst_px) in input[i..i + in_row_bytes]
-                    .chunks_exact(in_ch * 4)
-                    .zip(out_scalar[o..o + out_row_bytes].chunks_exact_mut(out_ch * 4))
+                    .chunks_exact(unpack.pixel_size())
+                    .zip(out_scalar[o..o + out_row_bytes].chunks_exact_mut(pack.pixel_size()))
                 {
                     let px = unpack.unpack_1(src_px);
                     let mut rgb = [0.0f32; 4];
@@ -2250,7 +2420,7 @@ mod tests {
                 }
             }
 
-            if try_packed_float_stage_chain(
+            let handled = try_packed_float_stage_chain(
                 pipe,
                 FloatStageCluts::default(),
                 unpack,
@@ -2260,7 +2430,19 @@ mod tests {
                 ppl,
                 lines,
                 &stride,
-            ) {
+            );
+            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            if matches!(pack, FloatPack::Words(_)) {
+                assert_eq!(
+                    handled,
+                    ppl < 4 || crate::packed_rgb_clut::token().is_some(),
+                    "{name}: word batches must respect the selected SIMD backend"
+                );
+                if !handled {
+                    assert!(out_simd.iter().all(|&byte| byte == 0xc3));
+                }
+            }
+            if handled {
                 // Compare pixel-by-pixel treating any two quiet NaNs as equal only
                 // if their exact bit patterns match (stricter: exact byte equality!).
                 assert_eq!(
@@ -2268,6 +2450,97 @@ mod tests {
                     "{name} ppl={ppl} lines={lines} pad=({pad_in},{pad_out}): SIMD != scalar"
                 );
             }
+        }
+    }
+
+    #[cfg(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little")
+    ))]
+    #[test]
+    fn stage_chain_separation_matches_scalar_with_and_without_tabulated_curves() {
+        use crate::gamma::{build_gamma, build_tabulated_tone_curve16};
+        use crate::lut::{stage_alloc_clut16bit, stage_alloc_xyz2lab};
+        let points = [0, 32768, 200, 65535];
+        let curve = build_tabulated_tone_curve16(None, points.len() as u32, Some(&points)).unwrap();
+        let gamma = build_gamma(None, 1.8).unwrap();
+        let mut seed = 314159u64;
+        let table: Vec<u16> = (0..4 * 5 * 5 * 5)
+            .map(|_| splitmix64(&mut seed) as u16)
+            .collect();
+        for n in [3, 4] {
+            let pack = FloatPack::Words(n);
+            for (last, tabulated) in [(&curve, true), (&gamma, false)] {
+                let mut pipe = pipeline_alloc(None, 3, n as u32).unwrap();
+                for stage in [
+                    stage_alloc_xyz2lab(None),
+                    stage_alloc_tone_curves(None, 3, Some(&[&curve; 3])).unwrap(),
+                    stage_alloc_clut16bit(None, 5, 3, n as u32, Some(&table[..125 * n])).unwrap(),
+                    stage_alloc_tone_curves(None, n as u32, Some(&[last; 4][..n])).unwrap(),
+                ] {
+                    assert!(pipe.insert_stage(StageLoc::AtEnd, stage));
+                }
+                assert_eq!(
+                    ExactStageChain::from_pipeline(&pipe, pack)
+                        .unwrap()
+                        .ink
+                        .is_some(),
+                    tabulated
+                );
+                verify_stage_chain_bit_exact(
+                    "xyz_to_ink16",
+                    &pipe,
+                    FloatUnpack::XyzDouble,
+                    pack,
+                    1.,
+                );
+                if n == 3 {
+                    assert!(
+                        ExactStageChain::from_pipeline(&pipe, FloatPack::Rgb3)
+                            .unwrap()
+                            .ink
+                            .is_none()
+                    );
+                    verify_stage_chain_bit_exact(
+                        "xyz_to_rgb_float",
+                        &pipe,
+                        FloatUnpack::Xyz3,
+                        FloatPack::Rgb3,
+                        1.,
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little")
+    ))]
+    #[test]
+    fn stage_chain_gray_matrix_with_and_without_offset_matches_scalar() {
+        let gamma = build_parametric_tone_curve(None, -1, &[2.2]).unwrap();
+        for offset in [None, Some([0.015625])] {
+            let mut pipe = pipeline_alloc(None, 3, 1).unwrap();
+            let matrix = stage_alloc_matrix(
+                None,
+                1,
+                3,
+                &[0.125, 0.8125, -0.0625],
+                offset.as_ref().map(<[_; 1]>::as_slice),
+            )
+            .unwrap();
+            assert!(pipe.insert_stage(StageLoc::AtEnd, matrix));
+            assert!(ExactStageChain::from_pipeline(&pipe, FloatPack::Words(1)).is_none());
+            let curve = stage_alloc_tone_curves(None, 1, Some(&[&gamma])).unwrap();
+            assert!(pipe.insert_stage(StageLoc::AtEnd, curve));
+            verify_stage_chain_bit_exact(
+                "xyz_to_gray16",
+                &pipe,
+                FloatUnpack::XyzDouble,
+                FloatPack::Words(1),
+                1.,
+            );
         }
     }
 
@@ -2343,6 +2616,17 @@ mod tests {
             &p_lab_rgb,
             FloatUnpack::Lab3,
             FloatPack::Rgb3,
+            100.0,
+        );
+        #[cfg(any(
+            target_arch = "x86_64",
+            all(target_arch = "aarch64", target_endian = "little")
+        ))]
+        verify_stage_chain_bit_exact(
+            "lab_double_to_rgb16",
+            &p_lab_rgb,
+            FloatUnpack::LabDouble,
+            FloatPack::Words(3),
             100.0,
         );
         verify_stage_chain_bit_exact(

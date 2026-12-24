@@ -43,6 +43,21 @@ pub fn optimize_pipeline(
     output_format: &mut u32,
     dw_flags: &mut u32,
 ) -> bool {
+    optimize_pipeline_with(lut, intent, input_format, output_format, dw_flags, |_| {
+        false
+    })
+}
+
+// A frozen plan can retain the linked matrix after simplification, before
+// the standard integer strategies replace it with a sampled CLUT.
+pub(crate) fn optimize_pipeline_with(
+    lut: &mut Pipeline,
+    intent: u32,
+    input_format: &mut u32,
+    output_format: &mut u32,
+    dw_flags: &mut u32,
+    retain: impl FnOnce(&Pipeline) -> bool,
+) -> bool {
     if *dw_flags & crate::types::FLAGS_FORCE_CLUT != 0 {
         pre_optimize(lut);
         return optimize_by_resampling(lut, intent, input_format, output_format, dw_flags);
@@ -75,7 +90,8 @@ pub fn optimize_pipeline(
     if *dw_flags & crate::xform::FLAGS_NOOPTIMIZE != 0 {
         return false;
     }
-    if optimize_by_joining_curves(lut, intent, input_format, output_format, dw_flags)
+    if retain(lut)
+        || optimize_by_joining_curves(lut, intent, input_format, output_format, dw_flags)
         || optimize_matrix_shaper(lut, intent, input_format, output_format, dw_flags)
     {
         return true;
@@ -801,6 +817,30 @@ pub(crate) fn prelin_eval16(input: &[u16], output: &mut [u16], d: &OptData) -> b
     true
 }
 
+// Preserve the kernel selected by the stage. Different codegen units can
+// give the same built-in interpolator different function addresses.
+pub(crate) fn snapshot_clut16(
+    clut_data: &crate::lut::CLutData,
+) -> crate::intrp::InterpParams<'static> {
+    crate::intrp::InterpParams {
+        dw_flags: clut_data.dw_flags,
+        n_inputs: clut_data.n_inputs,
+        n_outputs: clut_data.n_outputs,
+        n_samples: clut_data.n_samples,
+        domain: clut_data.domain,
+        opta: clut_data.opta,
+        table: crate::intrp::InterpTable::U16Rc(std::sync::Arc::from(
+            clut_data.tab16.as_deref().unwrap_or(&[]),
+        )),
+        interpolation: clut_data.interpolation,
+        kernel: clut_data.params16.as_deref().map_or_else(
+            || crate::intrp::kernel_kind(clut_data.interpolation),
+            |p| p.kernel,
+        ),
+        foreign: clut_data.foreign.clone(),
+    }
+}
+
 /// `CLUTEval16` — bare CLUT eval (no curves)
 fn clut_eval16(input: &[u16], output: &mut [u16], d: &OptData) -> bool {
     let OptData::ClutOnly(c) = d else {
@@ -1363,20 +1403,7 @@ fn optimize_by_computing_linearization(
             }
         };
     } else {
-        let params16 = crate::intrp::InterpParams {
-            dw_flags: clut_data.dw_flags,
-            n_inputs: clut_data.n_inputs,
-            n_outputs: clut_data.n_outputs,
-            n_samples: clut_data.n_samples,
-            domain: clut_data.domain,
-            opta: clut_data.opta,
-            table: crate::intrp::InterpTable::U16Rc(std::sync::Arc::from(
-                clut_data.tab16.as_deref().unwrap_or(&[]),
-            )),
-            interpolation: clut_data.interpolation,
-            kernel: crate::intrp::kernel_kind(clut_data.interpolation),
-            foreign: clut_data.foreign.clone(),
-        };
+        let params16 = snapshot_clut16(&clut_data);
         optimized.opt_data = Some(OptData::Prelin16(Box::new(Prelin16Data {
             n_inputs: 3,
             n_outputs: 3,
@@ -1562,20 +1589,7 @@ fn optimize_by_resampling(
         })
         .unwrap_or_default();
     if data_in.is_empty() && data_out.is_empty() {
-        let params16 = crate::intrp::InterpParams {
-            dw_flags: clut_data.dw_flags,
-            n_inputs: clut_data.n_inputs,
-            n_outputs: clut_data.n_outputs,
-            n_samples: clut_data.n_samples,
-            domain: clut_data.domain,
-            opta: clut_data.opta,
-            table: crate::intrp::InterpTable::U16Rc(std::sync::Arc::from(
-                clut_data.tab16.as_deref().unwrap_or(&[]),
-            )),
-            interpolation: clut_data.interpolation,
-            kernel: crate::intrp::kernel_kind(clut_data.interpolation),
-            foreign: clut_data.foreign.clone(),
-        };
+        let params16 = snapshot_clut16(&clut_data);
         let params_f = clut_data
             .tab_float
             .as_deref()
@@ -1602,20 +1616,7 @@ fn optimize_by_resampling(
             }
         };
     } else {
-        let params16 = crate::intrp::InterpParams {
-            dw_flags: clut_data.dw_flags,
-            n_inputs: clut_data.n_inputs,
-            n_outputs: clut_data.n_outputs,
-            n_samples: clut_data.n_samples,
-            domain: clut_data.domain,
-            opta: clut_data.opta,
-            table: crate::intrp::InterpTable::U16Rc(std::sync::Arc::from(
-                clut_data.tab16.as_deref().unwrap_or(&[]),
-            )),
-            interpolation: clut_data.interpolation,
-            kernel: crate::intrp::kernel_kind(clut_data.interpolation),
-            foreign: clut_data.foreign.clone(),
-        };
+        let params16 = snapshot_clut16(&clut_data);
         dest.opt_data = Some(OptData::Prelin16(Box::new(Prelin16Data {
             n_inputs: dest.input_channels,
             n_outputs: dest.output_channels,
