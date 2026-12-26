@@ -36,9 +36,11 @@ writable cases, typed refusals and unimplemented semantics in
    `pow`/`sin`/... (and `sincos`, Apple's `__sincos_stret`/`__exp10`) so C
    resolves them to the same deterministic provider `lcms` uses (`math-zen`
    by default, or `math-libm` when opted in).
-   Not on Windows (MSVC CRT link collisions). Verified 2026-12-02: Linux
-   aarch64 (glibc) and macOS arm64 run the full parity suite with one
-   documented non-ASCII MLU difference each; CI gates Linux x64 only.
+   On Windows, stamp v8 force-includes `shims/windows_math.h` in the C
+   oracle so it calls private `lcms_cref_*` symbols without colliding with
+   the CRT. `LCMS_CREF_MATH=sys` keeps the system math calls intact.
+   Linux x64 runs the full parity suite in CI. Linux aarch64 (glibc) and
+   macOS arm64 each have one documented non-ASCII MLU difference.
    - **aarch64 Linux** (`text_and_desc_mlu`): `char` and `wchar_t` are
      unsigned there, signed on x86_64. `cmsMLUsetASCII` widens each byte
      with `(wchar_t)c` and `cmsMLUgetASCII` keeps `wc < 0xff`, so a v2
@@ -48,10 +50,10 @@ writable cases, typed refusals and unimplemented semantics in
    - **macOS** (`mlu_multi_entry`): upstream's `#if (WCHAR_MAX > 0xFFFF)` in
      cmstypes.c is false under glibc (header not included) and true on
      macOS, so C writes '?' for astral MLU characters there.
-   The port follows x86_64 glibc in both. Windows x64 (MSVC, 2026-12-02):
-   the CI matrix targets pass; `api_c_parity` is 7/8 because the oracle
-   uses the UCRT math library there (`device_link_bytes_match_c`), so
-   Windows is not a parity platform.
+   The port follows x86_64 glibc in both. Windows x64 CI runs
+   `api_c_parity`, `lcms2_shim_c_parity` and `c_parity_pcs`. Keep the ICC
+   platform field in byte comparisons. New profiles use `MSFT` on Windows
+   and `APPL` elsewhere, following `cmsCreateProfilePlaceholder`.
 
 ## Known Bugs
 
