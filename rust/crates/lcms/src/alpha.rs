@@ -334,21 +334,26 @@ fn compute_component_increments(
     }
 }
 
-fn copy_packed_alpha<const PIXEL: usize, const SAMPLE: usize>(
+// One extra channel with three interleaved colors. Place it independently
+// on each side. Only the two sample widths specialize the row loop.
+fn copy_packed_alpha<const IN: usize, const OUT: usize>(
     input: &[u8],
     output: &mut [u8],
     ppl: u32,
     lines: u32,
     stride: &Stride,
+    offsets: [u32; 2],
+    convert: impl Fn(&mut [u8], &[u8]),
 ) {
-    let bytes = ppl as usize * PIXEL;
+    let from = if offsets[0] == 0 { 0 } else { IN * 3 / 4 };
+    let to = if offsets[1] == 0 { 0 } else { OUT * 3 / 4 };
     for row in 0..lines as usize {
         let i = row * stride.bytes_per_line_in as usize;
         let o = row * stride.bytes_per_line_out as usize;
-        let (src, _) = input[i..i + bytes].as_chunks::<PIXEL>();
-        let (dst, _) = output[o..o + bytes].as_chunks_mut::<PIXEL>();
+        let (src, _) = input[i..i + ppl as usize * IN].as_chunks::<IN>();
+        let (dst, _) = output[o..o + ppl as usize * OUT].as_chunks_mut::<OUT>();
         for (src, dst) in src.iter().zip(dst) {
-            dst[PIXEL - SAMPLE..].copy_from_slice(&src[PIXEL - SAMPLE..]);
+            convert(&mut dst[to..], &src[from..]);
         }
     }
 }
@@ -399,14 +404,26 @@ pub fn handle_extra_channels(
         return;
     };
     if n_extra == 1 {
-        if ppl != 0 && src_order[0] == dst_order[0] && src_inc[0] == dst_inc[0] {
-            match (src_order[0], src_inc[0]) {
-                (3, 4) if std::ptr::fn_addr_eq(copy_value, copy8 as FormatterAlphaFn) => {
-                    return copy_packed_alpha::<4, 1>(input, output, ppl, lines, stride);
-                }
-                (12, 16) if std::ptr::fn_addr_eq(copy_value, copy32 as FormatterAlphaFn) => {
-                    return copy_packed_alpha::<16, 4>(input, output, ppl, lines, stride);
-                }
+        if ppl != 0
+            && t_planar(in_fmt) == 0
+            && t_planar(out_fmt) == 0
+            && t_channels(in_fmt) == 3
+            && t_channels(out_fmt) == 3
+        {
+            let offsets = [src_order[0], dst_order[0]];
+            macro_rules! copy {
+                ($input:literal, $output:literal, $convert:ident) => {
+                    return copy_packed_alpha::<$input, $output>(
+                        input, output, ppl, lines, stride, offsets, $convert,
+                    )
+                };
+            }
+            match (formatter_pos(in_fmt), formatter_pos(out_fmt)) {
+                (0, 0) => copy!(4, 4, copy8),
+                (0, 1) => copy!(4, 8, from8to16),
+                (1, 0) => copy!(8, 4, from16to8),
+                (1, 1) => copy!(8, 8, copy16),
+                (4, 4) => copy!(16, 16, copy32),
                 _ => {}
             }
         }

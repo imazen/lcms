@@ -53,9 +53,12 @@ fn check_packed_pair<T: bytemuck::Pod>(
     )
     .unwrap();
     let size = size_of::<T>();
-    let src_stride = PACKED_WIDTH * src_format.pixel_size() + 4 * size;
-    let dst_stride = PACKED_WIDTH * dst_format.pixel_size() + 5 * size;
-    let mut expected = vec![pad; dst_stride / size * PACKED_ROWS];
+    let width = (size_of_val(input) / PACKED_ROWS - 4 * size) / src_format.pixel_size();
+    let src_stride = width * src_format.pixel_size() + 4 * size;
+    let dst_stride = width * dst_format.pixel_size() + 5 * size;
+    assert_eq!(size_of_val(input), src_stride * PACKED_ROWS);
+    // A 16-bit output row need not be a whole number of input components.
+    let mut expected = vec![pad; (dst_stride * PACKED_ROWS).div_ceil(size)];
     let mut actual = expected.clone();
     unsafe {
         let src = c::cmsOpenProfileFromMem(src_bytes.as_ptr().cast(), src_bytes.len() as u32);
@@ -68,7 +71,7 @@ fn check_packed_pair<T: bytemuck::Pod>(
             transform,
             input.as_ptr().cast(),
             expected.as_mut_ptr().cast(),
-            PACKED_WIDTH as u32,
+            width as u32,
             PACKED_ROWS as u32,
             src_stride as u32,
             dst_stride as u32,
@@ -85,7 +88,7 @@ fn check_packed_pair<T: bytemuck::Pod>(
         src_stride,
         bytemuck::cast_slice_mut(&mut actual),
         dst_stride,
-        PACKED_WIDTH,
+        width,
         PACKED_ROWS,
     );
     for (i, (ours, oracle)) in bytemuck::cast_slice::<T, u8>(&actual)
@@ -139,8 +142,7 @@ fn packed_matrix_shaper8_matches_c() {
     }
 }
 
-#[test]
-fn packed_matrix_shaper8_matches_c_with_distinct_output_curves() {
+fn distinct_rgb_curves() -> Vec<u8> {
     use lcms::api::{CiexyY, CiexyYTriple, D65, Profile, ToneCurve};
 
     let primary = |x, y| CiexyY { x, y, Y: 1.0 };
@@ -150,21 +152,96 @@ fn packed_matrix_shaper8_matches_c_with_distinct_output_curves() {
         Blue: primary(0.15, 0.06),
     };
     let [r, g, b] = [1.8, 2.2, 2.6].map(|gamma| ToneCurve::gamma(gamma).unwrap());
-    let dst = Profile::rgb(&D65, &primaries, [&r, &g, &b])
+    Profile::rgb(&D65, &primaries, [&r, &g, &b])
         .unwrap()
         .save()
+        .unwrap()
+}
+
+#[test]
+fn direct_rgb16_tracks_unresampled_c_with_alpha_and_padding() {
+    use lcms::api::{Intent, Plan, PlanOptions, Profile};
+    let p3 = throughput_profiles::display_p3();
+    let rgb = Profile::srgb().save().unwrap();
+    let distinct = distinct_rgb_curves();
+    const WIDTH: usize = 65537;
+    const STRIDE: usize = WIDTH * 4 + 5;
+    let mut input = vec![0x7878u16; STRIDE * PACKED_ROWS];
+    for (row, words) in input.as_chunks_mut::<STRIDE>().0.iter_mut().enumerate() {
+        for (i, px) in words[..WIDTH * 4]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            let x = i as u16;
+            *px = match row {
+                0 => [!x, x, x, x],
+                1 => [x, x.wrapping_mul(1777), x.rotate_left(7), x],
+                _ => [x ^ 0xaaaa, x / 32, (x >> 4) & 255, x & 1023],
+            };
+        }
+    }
+    for (src, dst) in [(&p3, &rgb), (&rgb, &p3), (&p3, &distinct), (&distinct, &p3)] {
+        let fi = Format::ABGR_16;
+        let fo = Format::RGBA_16;
+        let flags = flags::COPY_ALPHA | flags::NO_CACHE | flags::HIGH_RES_PRECALC;
+        let mut expected = vec![0xabab_u16; STRIDE * PACKED_ROWS];
+        let mut actual = expected.clone();
+        unsafe {
+            let s = c::cmsOpenProfileFromMem(src.as_ptr().cast(), src.len() as u32);
+            let d = c::cmsOpenProfileFromMem(dst.as_ptr().cast(), dst.len() as u32);
+            assert!(!s.is_null() && !d.is_null());
+            let t =
+                c::cmsCreateTransform(s, fi.code(), d, fo.code(), 1, flags | flags::NO_OPTIMIZE);
+            assert!(!t.is_null());
+            c::cmsDoTransformLineStride(
+                t,
+                input.as_ptr().cast(),
+                expected.as_mut_ptr().cast(),
+                WIDTH as u32,
+                PACKED_ROWS as u32,
+                (2 * STRIDE) as u32,
+                (2 * STRIDE) as u32,
+                0,
+                0,
+            );
+            c::cmsDeleteTransform(t);
+            c::cmsCloseProfile(s);
+            c::cmsCloseProfile(d);
+        }
+        let plan = Plan::with_options(
+            &Profile::open(src).unwrap(),
+            &Profile::open(dst).unwrap(),
+            fi,
+            fo,
+            &PlanOptions::new()
+                .intent(Intent::RelativeColorimetric)
+                .flags(flags)
+                .direct_rgb16(true),
+        )
         .unwrap();
-    let src = throughput_profiles::display_p3();
-    let input = packed_witness(4, |i| ((i * 131 + i / 7) & 255) as u8);
-    check_packed_pair(
-        &src,
-        Format::BGRA_8,
-        &dst,
-        Format::BGRA_8,
-        &input,
-        0xa7,
-        flags::COPY_ALPHA,
-    );
+        plan.apply_strided(
+            &mut plan.scratch(),
+            bytemuck::cast_slice(&input),
+            2 * STRIDE,
+            bytemuck::cast_slice_mut(&mut actual),
+            2 * STRIDE,
+            WIDTH,
+            PACKED_ROWS,
+        );
+        let mut error = 0usize;
+        for (i, (&ours, &reference)) in actual.iter().zip(&expected).enumerate() {
+            let delta = ours.abs_diff(reference);
+            if i % STRIDE >= WIDTH * 4 || i % STRIDE % 4 == 3 {
+                assert_eq!(delta, 0, "alpha or padding at {i}");
+            } else {
+                assert!(delta <= 1, "word {i}: got {ours}, expected {reference}");
+                error += usize::from(delta);
+            }
+        }
+        assert!(error * 20 < WIDTH * PACKED_ROWS * 3, "{error} codes");
+    }
 }
 
 #[test]
@@ -1116,32 +1193,95 @@ fn srgb_forced_clut() {
     assert_eq!(c_out, rust_out, "sRGB FORCED_CLUT mismatch");
 }
 
-#[test]
-fn packed_matrix_shaper8_cross_format_and_bgra_match_c() {
-    let p3 = throughput_profiles::display_p3();
-    let srgb = lcms::api::Profile::srgb().save().unwrap();
-    let in3 = packed_witness(3, |i| (i * 53 + i / 5) as u8);
-    let in4 = packed_witness(4, |i| (i * 53 + i / 5) as u8);
-    let formats = [Format::RGB_8, Format::RGBA_8, Format::BGR_8, Format::BGRA_8];
-    for src_fmt in formats {
-        let input = if matches!(src_fmt, Format::RGBA_8 | Format::BGRA_8) {
-            &in4
-        } else {
-            &in3
-        };
-        for dst_fmt in formats {
-            let both_alpha = matches!(src_fmt, Format::RGBA_8 | Format::BGRA_8)
-                && matches!(dst_fmt, Format::RGBA_8 | Format::BGRA_8);
-            let flag_list: &[u32] = if both_alpha {
-                &[0, flags::COPY_ALPHA]
-            } else {
-                &[0]
-            };
-            for &fl in flag_list {
-                check_packed_pair(&p3, src_fmt, &srgb, dst_fmt, input, 0xa7, fl);
+const RGB_LAYOUTS: &[Format] = &[
+    Format::RGB_8,
+    Format::BGR_8,
+    Format::RGBA_8,
+    Format::BGRA_8,
+    Format::ARGB_8,
+    Format::ABGR_8,
+    Format::RGB_16,
+    Format::BGR_16,
+    Format::RGBA_16,
+    Format::BGRA_16,
+    Format::ARGB_16,
+    Format::ABGR_16,
+];
+
+fn check_layouts(src: &[u8], inputs: &[Format], dst: &[u8], outputs: &[Format], options: u32) {
+    for &fi in inputs {
+        // Encode two pixels per group so even padded rows are aligned for
+        // the C word formatters. Check every byte, including extra channels.
+        let input = packed_witness(fi.pixel_size(), |i| match i / fi.pixel_size() {
+            0 => 0u16,
+            1 => u16::MAX,
+            _ => (i * 4099 + i / 3) as u16,
+        });
+        for &fo in outputs {
+            check_packed_pair(src, fi, dst, fo, &input, 0xa7a7, options);
+            if fi.extra_channels() == 1 && fo.extra_channels() == 1 {
+                check_packed_pair(
+                    src,
+                    fi,
+                    dst,
+                    fo,
+                    &input,
+                    0xa7a7,
+                    options | flags::COPY_ALPHA,
+                );
             }
         }
     }
+}
+
+#[test]
+fn packed_matrix_shaper8_cross_format_and_alpha_match_c() {
+    let p3 = throughput_profiles::display_p3();
+    let srgb = lcms::api::Profile::srgb().save().unwrap();
+    let bytes: Vec<_> = RGB_LAYOUTS
+        .iter()
+        .copied()
+        .filter(|f| f.bytes_per_channel() == 1)
+        .collect();
+    for output in [&srgb, &distinct_rgb_curves()] {
+        check_layouts(&p3, &bytes, output, RGB_LAYOUTS, 0);
+    }
+}
+
+#[test]
+fn packed_matrix_shaper8_short_rows_and_tails_match_c() {
+    let p3 = throughput_profiles::display_p3();
+    let rgb = distinct_rgb_curves();
+    for width in [1, 2, 3, 7, 32, 33] {
+        let mut input = Vec::new();
+        for row in 0..PACKED_ROWS {
+            for i in 0..width {
+                let x = (i * 101 + row * 47) as u8;
+                input.extend([
+                    u16::from_ne_bytes([x ^ 0x5a, 255 - x]),
+                    u16::from_ne_bytes([x, x.rotate_left(3)]),
+                ]);
+            }
+            input.extend([0x5555; 4]);
+        }
+        for output in [Format::RGBA_8, Format::ARGB_8, Format::BGRA_16] {
+            check_packed_pair(
+                &p3,
+                Format::ABGR_8,
+                &rgb,
+                output,
+                &input,
+                0x6565,
+                flags::COPY_ALPHA,
+            );
+        }
+    }
+}
+
+#[test]
+fn packed_per_channel_curves_match_c() {
+    let srgb = lcms::api::Profile::srgb().save().unwrap();
+    check_layouts(&srgb, RGB_LAYOUTS, &distinct_rgb_curves(), RGB_LAYOUTS, 0);
 }
 
 #[test]
@@ -1167,6 +1307,182 @@ fn packed_gray8_matches_c_across_formats_and_cache() {
         for dst_fmt in [Format::RGB_8, Format::RGBA_8, Format::BGR_8, Format::BGRA_8] {
             check_packed_pair(&gray22, Format::GRAY_8, &srgb, dst_fmt, &input, 0xa7, fl);
         }
+    }
+}
+
+#[test]
+fn packed_gray8_to_cmyk16_matches_c_for_every_code_and_padded_rows() {
+    let gray = lcms::api::Profile::gray().save().unwrap();
+    let cmyk = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lcms2cmyk.icc")).unwrap();
+    // Each 259-pixel row includes every input code. Five padding bytes leave
+    // the second CMYK16 row unaligned.
+    let input: Vec<_> = (0..(PACKED_WIDTH + 4) * PACKED_ROWS)
+        .map(|i| i as u8)
+        .collect();
+    for cache in [0, flags::NO_CACHE] {
+        for flags in [0, flags::HIGH_RES_PRECALC | flags::BLACK_POINT_COMPENSATION] {
+            check_packed_pair(
+                &gray,
+                Format::GRAY_8,
+                &cmyk,
+                Format::CMYK_16,
+                &input,
+                0xa7,
+                flags | cache,
+            );
+        }
+    }
+}
+
+#[test]
+fn packed_pcs_doubles_to_integer_outputs_match_c() {
+    use lcms::api::Profile;
+    let cmyk = include_bytes!("../../../lcms2cmyk.icc");
+    let cmy = synthetic_cmy_output();
+    let rgb = Profile::srgb().save().unwrap();
+    let gray = Profile::gray().save().unwrap();
+    let outputs = [
+        (cmyk.as_slice(), Format::CMYK_16),
+        (cmy.as_slice(), Format::from_u32(5 << 16 | 3 << 3 | 2)),
+        (rgb.as_slice(), Format::RGB_16),
+        (gray.as_slice(), Format::GRAY_16),
+    ];
+    for (profile, format) in [
+        (Profile::lab4(), Format::LAB_DBL),
+        (Profile::xyz(), Format::XYZ_DBL),
+    ] {
+        let bytes = profile.save().unwrap();
+        let input = packed_witness(3, |i| {
+            let x = ((i * 97 + i / 7) % 257) as f64 / 256.;
+            match (format, i % 3) {
+                (Format::LAB_DBL, 0) => 100. * x,
+                (Format::LAB_DBL, _) => 255. * x - 128.,
+                (_, 0) => x * 0.9642,
+                (_, 1) => x,
+                _ => x * 0.8249,
+            }
+        });
+        // Strided scalar rows, one vector, and all possible tail lengths.
+        for width in 1..=7 {
+            let mut short = input[..(width * 3 + 4) * PACKED_ROWS].to_vec();
+            short[0..3].copy_from_slice(if format == Format::LAB_DBL {
+                &[105., -140., 137.]
+            } else {
+                &[-0.02, 1.1, 1.9]
+            });
+            for (dest, out) in outputs {
+                check_packed_pair(&bytes, format, dest, out, &short, -1., flags::NO_OPTIMIZE);
+            }
+        }
+        for flags in [
+            0,
+            flags::HIGH_RES_PRECALC | flags::NO_CACHE | flags::BLACK_POINT_COMPENSATION,
+        ] {
+            for (dest, out) in outputs {
+                check_packed_pair(&bytes, format, dest, out, &input, -1., flags);
+            }
+        }
+    }
+}
+
+#[test]
+fn packed_gray16_matches_c_for_every_code() {
+    let gray = lcms::api::Profile::gray().save().unwrap();
+    let rgb = lcms::api::Profile::srgb().save().unwrap();
+    let cmyk = include_bytes!("../../../lcms2cmyk.icc");
+    let mut input = Vec::new();
+    // Exercise the expanded table on a large call, including non-monotone
+    // accesses and untouched row padding.
+    for _ in 0..PACKED_ROWS {
+        for step in [1, 31337, 65535] {
+            for code in 0..=u16::MAX {
+                input.extend(code.wrapping_mul(step).to_ne_bytes());
+            }
+        }
+        input.extend([0xa7; 4]);
+    }
+    for cache in [0, flags::NO_CACHE] {
+        for (dst, format) in [
+            (&rgb[..], Format::BGR_8),
+            (&rgb[..], Format::ARGB_8),
+            (&rgb[..], Format::RGBA_8),
+            (&rgb[..], Format::RGB_16),
+            (&rgb[..], Format::ABGR_16),
+            (&cmyk[..], Format::CMYK_8),
+            (&cmyk[..], Format::CMYK_16),
+        ] {
+            check_packed_pair(
+                &gray,
+                Format::GRAY_16,
+                dst,
+                format,
+                &input,
+                0xa7,
+                flags::HIGH_RES_PRECALC | flags::BLACK_POINT_COMPENSATION | cache,
+            );
+        }
+    }
+}
+
+// Use the fixture's three-component grid for both CMY directions.
+fn synthetic_cmy_output() -> Vec<u8> {
+    let mut cmy = throughput_profiles::synthetic_rgb_icc();
+    cmy[12..16].copy_from_slice(b"prtr");
+    cmy[16..20].copy_from_slice(b"CMY ");
+    cmy[132..136].copy_from_slice(b"B2A0");
+    cmy
+}
+
+#[test]
+fn packed_print_and_display_formats_match_c() {
+    let cmy_out = synthetic_cmy_output();
+    let mut cmy_in = cmy_out.clone();
+    cmy_in[132..136].copy_from_slice(b"A2B0");
+    let cmy16 = Format::from_u32(5 << 16 | 3 << 3 | 2);
+    let rgb = lcms::api::Profile::srgb().save().unwrap();
+    let clut = throughput_profiles::synthetic_rgb_icc();
+    let cmyk = throughput_profiles::synthetic_cmyk_icc();
+    let gray = lcms::api::Profile::gray().save().unwrap();
+    let input = |n| packed_witness(n, |i| (i * 73 + i / 7) as u8);
+    for flags in [0, flags::NO_CACHE] {
+        for (src, fmt) in [
+            (&gray, Format::GRAY_8),
+            (&gray, Format::GRAY_16),
+            (&rgb, Format::RGB_8),
+            (&rgb, Format::RGBA_8),
+            (&rgb, Format::RGB_16),
+            (&rgb, Format::RGBA_16),
+            (&cmyk, Format::CMYK_8),
+            (&cmyk, Format::CMYK_16),
+        ] {
+            check_packed_pair(
+                src,
+                fmt,
+                &cmy_out,
+                cmy16,
+                &input(fmt.pixel_size()),
+                0xa7,
+                flags,
+            );
+        }
+        for (src, fmt) in [
+            (&clut, Format::RGB_16),
+            (&cmy_in, cmy16),
+            (&gray, Format::GRAY_16),
+        ] {
+            for out in [Format::RGB_8, Format::RGBA_8] {
+                check_packed_pair(src, fmt, &rgb, out, &input(fmt.pixel_size()), 0xa7, flags);
+            }
+        }
+        check_packed_pair(
+            &cmyk,
+            Format::CMYK_16,
+            &gray,
+            Format::GRAY_16,
+            &input(8),
+            0xa7,
+            flags,
+        );
     }
 }
 
@@ -1227,6 +1543,47 @@ fn packed_rgb_clut_bgra_and_gray_outputs_match_c() {
             (Format::BGRA_16, &in4_16),
         ] {
             check_packed_pair(&srgb, src_fmt, &gray22, Format::GRAY_16, inp, 0xa5a7, cache);
+        }
+    }
+}
+
+// Force a small grid so a difference in pipeline selection can't mask a
+// missing input/output layout. Include the destination alpha and row padding.
+#[test]
+fn packed_integer_format_matrix_matches_c() {
+    use Format as F;
+    let rgb_in = throughput_profiles::synthetic_rgb_icc();
+    let rgb_out = lcms::api::Profile::srgb().save().unwrap();
+    let cmy_out = synthetic_cmy_output();
+    let mut cmy_in = cmy_out.clone();
+    cmy_in[132..136].copy_from_slice(b"A2B0");
+    let gray = lcms::api::Profile::gray().save().unwrap();
+    let cmyk_in = throughput_profiles::synthetic_cmyk_icc();
+    let cmyk_out = include_bytes!("../../../lcms2cmyk.icc");
+    let layouts: &[(&[F], &[u8], &[u8])] = &[
+        (&[F::GRAY_8, F::GRAY_16], &gray, &gray),
+        (RGB_LAYOUTS, &rgb_in, &rgb_out),
+        (
+            &[
+                F::from_u32(5 << 16 | 3 << 3 | 1),
+                F::from_u32(5 << 16 | 3 << 3 | 2),
+            ],
+            &cmy_in,
+            &cmy_out,
+        ),
+        (&[F::CMYK_8, F::CMYK_16], &cmyk_in, cmyk_out),
+    ];
+    for &(inputs, src, _) in layouts {
+        for &(outputs, _, dst) in layouts {
+            for cache in [0, flags::NO_CACHE] {
+                check_layouts(
+                    src,
+                    inputs,
+                    dst,
+                    outputs,
+                    flags::FORCE_CLUT | flags::gridpoints(5) | cache,
+                );
+            }
         }
     }
 }

@@ -2126,7 +2126,7 @@ pub enum FloatCurveMode {
 
 /// How [`Plan::with_options`] links profiles: rendering intent, `cmsFLAGS_*`
 /// (black-point compensation is [`flags::BLACK_POINT_COMPENSATION`]),
-/// [`FloatCurveMode`], and the chromatic adaptation state. The default is
+/// [`FloatCurveMode`], [`PlanOptions::direct_rgb16`] and the chromatic adaptation state. The default is
 /// `cmsCreateTransform(.., INTENT_PERCEPTUAL, 0)`.
 ///
 /// ```
@@ -2147,6 +2147,7 @@ pub struct PlanOptions {
     flags: u32,
     adaptation_state: Option<f64>,
     float_curve_mode: FloatCurveMode,
+    direct_rgb16: bool,
 }
 
 impl PlanOptions {
@@ -2157,6 +2158,7 @@ impl PlanOptions {
             flags: 0,
             adaptation_state: None,
             float_curve_mode: FloatCurveMode::Exact,
+            direct_rgb16: false,
         }
     }
     /// Set the rendering intent.
@@ -2188,6 +2190,24 @@ impl PlanOptions {
         } else {
             FloatCurveMode::Exact
         };
+        self
+    }
+    /// Prefer a direct matrix over a resampled 3D CLUT for packed, native-endian
+    /// 16-bit RGB to RGB transforms. Disabled by default.
+    ///
+    /// With two eligible matrix-shaper profiles, this evaluates all 65,536 input
+    /// codes, applies the linked matrix in double precision and interpolates
+    /// the output curves. This can reduce interpolation error near gamut edges.
+    /// Results can differ from both the default and unoptimized Little CMS paths.
+    /// [`flags::HIGH_RES_PRECALC`] still applies if the plan needs a CLUT.
+    /// Tables use 640 KiB when the channels share both curves, and up to
+    /// 1,920 KiB for distinct curves. Reuse the plan across calls.
+    ///
+    /// ICC specification modes, proofing, explicit grid sizes,
+    /// [`flags::FORCE_CLUT`], [`flags::NO_OPTIMIZE`] and unsupported curves
+    /// or layouts retain the standard path.
+    pub const fn direct_rgb16(mut self, enable: bool) -> PlanOptions {
+        self.direct_rgb16 = enable;
         self
     }
     /// Replace the `cmsFLAGS_*` bits ([`flags`]).
@@ -2472,6 +2492,7 @@ impl Plan {
             profiles.iter().map(|p| p.icc.clone()).collect();
         let mut gamut = gamut.map(|g| g.icc.clone());
         let n = profs.len();
+        let direct = options.direct_rgb16 && n == 2 && gamut.is_none() && per_profile.is_none();
         let (intents, mut bpc) =
             per_profile.unwrap_or_else(|| (vec![options.intent.code(); n], vec![options.bpc(); n]));
         let states = vec![options.adaptation(); n];
@@ -2479,7 +2500,7 @@ impl Plan {
         // The CLUT sampling below checks a shared view of the pulse.
         let scope = crate::cancel::scope_for(pulse);
         let built = attempt(types::ERROR_NOT_SUITABLE, "create_transform", || {
-            xform::create_extended_transform(
+            xform::link_transform(
                 mode.context(),
                 &mut profs,
                 &mut bpc,
@@ -2490,6 +2511,7 @@ impl Plan {
                 fmt_in.code(),
                 fmt_out.code(),
                 options.flags,
+                direct,
             )
         });
         let stopped = scope.as_ref().and_then(crate::cancel::Scope::stopped);

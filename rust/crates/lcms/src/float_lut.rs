@@ -275,7 +275,7 @@ impl TableCurve {
     }
 }
 
-fn curves_identical(a: &ToneCurve, b: &ToneCurve) -> bool {
+pub(crate) fn curves_identical(a: &ToneCurve, b: &ToneCurve) -> bool {
     if let (Some(sa), Some(sb)) = (a.stock_parametric_segment(), b.stock_parametric_segment()) {
         return sa.r#type == sb.r#type
             && sa.params.map(f64::to_bits) == sb.params.map(f64::to_bits);
@@ -660,6 +660,43 @@ fn eval_curve_scalar(curve: &CurveImpl, raw: &ToneCurve, x: f32) -> f32 {
     }
 }
 
+// These bounds also limit the required output curve domain for direct RGB16.
+pub(crate) struct BoundedMatrix {
+    pub rows: [[f64; 3]; 3],
+    pub offset: Option<[f64; 3]>,
+}
+
+impl BoundedMatrix {
+    pub fn new(matrix: &crate::lut::Stage) -> Option<Self> {
+        let StageData::Matrix { double, offset } = &matrix.data else {
+            return None;
+        };
+        let (rows, remainder) = double.as_chunks::<3>();
+        let matrix_f64: [[f64; 3]; 3] = rows.try_into().ok()?;
+        if !remainder.is_empty()
+            || matrix_f64
+                .iter()
+                .any(|row| row.iter().map(|x| x.abs()).sum::<f64>() > 8.0)
+            || matrix_f64.as_flattened().iter().any(|x| !x.is_finite())
+        {
+            return None;
+        }
+        let offset = if let Some(offset) = offset {
+            if offset.iter().any(|x| !(-2.0..=2.0).contains(x)) {
+                return None;
+            }
+            let arr: [f64; 3] = offset.as_slice().try_into().ok()?;
+            Some(arr)
+        } else {
+            None
+        };
+        Some(Self {
+            rows: matrix_f64,
+            offset,
+        })
+    }
+}
+
 pub(crate) struct FloatMatrixShaper {
     decode: ChannelCurves,
     encode: ChannelCurves,
@@ -693,29 +730,9 @@ impl FloatMatrixShaper {
         strict_unit_input: bool,
     ) -> Option<Box<Self>> {
         let (decode, matrix, encode) = pipeline.float_matrix_shaper()?;
-        let StageData::Matrix { double, offset } = &matrix.data else {
-            return None;
-        };
-        let (rows, remainder) = double.as_chunks::<3>();
-        let matrix_f64: [[f64; 3]; 3] = rows.try_into().ok()?;
-        if !remainder.is_empty()
-            || matrix_f64
-                .iter()
-                .any(|row| row.iter().map(|x| x.abs()).sum::<f64>() > 8.0)
-            || matrix_f64.as_flattened().iter().any(|x| !x.is_finite())
-        {
-            return None;
-        }
-        let offset = if let Some(offset) = offset {
-            if offset.iter().any(|x| !(-2.0..=2.0).contains(x)) {
-                return None;
-            }
-            let arr: [f64; 3] = offset.as_slice().try_into().ok()?;
-            Some(arr.map(|v| v as f32))
-        } else {
-            None
-        };
-        let matrix = matrix_f64.map(|row| row.map(|v| v as f32));
+        let bounded = BoundedMatrix::new(matrix)?;
+        let offset = bounded.offset.map(|row| row.map(|v| v as f32));
+        let matrix = bounded.rows.map(|row| row.map(|v| v as f32));
         Some(Box::new(Self {
             decode: ChannelCurves::from_curves(decode, false, max_decode, strict_unit_input)?,
             encode: ChannelCurves::from_curves(encode, true, max_encode, false)?,
