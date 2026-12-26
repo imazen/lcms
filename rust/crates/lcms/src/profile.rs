@@ -784,8 +784,8 @@ pub(crate) fn date_time_from_unix(secs: u64) -> DateTimeNumber {
 }
 
 /// `cmsCreateProfilePlaceholder` — an empty write-side profile with C's
-/// defaults: CMM/creator 'lcms', platform 'APPL' (non-Windows), class
-/// Display, version 2.1, created now (UTC), as `_cmsGetTime` stamps it.
+/// defaults: CMM/creator 'lcms', platform 'MSFT' on Windows and 'APPL'
+/// elsewhere, class Display, version 2.1, created now (UTC).
 pub fn create_profile_placeholder(ctx: Option<Context>) -> Box<IccProfile> {
     let mut icc = Box::new(IccProfile::default());
     icc.ctx = ctx;
@@ -794,7 +794,11 @@ pub fn create_profile_placeholder(ctx: Option<Context>) -> Box<IccProfile> {
     icc.color_space = 0;
     icc.pcs = crate::signatures::colorspace::SigXYZData;
     icc.rendering_intent = 0;
-    icc.platform = 0x4150504C; // 'APPL' = cmsSigMacintosh
+    icc.platform = if cfg!(windows) {
+        crate::signatures::platform::SigMicrosoft
+    } else {
+        crate::signatures::platform::SigMacintosh
+    };
     icc.cmm = 0x6C636D73; // 'lcms'
     icc.creator = 0x6C636D73;
     icc.version = 0x02100000;
