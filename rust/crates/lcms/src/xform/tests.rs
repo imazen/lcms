@@ -167,6 +167,53 @@ fn packed_layouts_share_a_prepared_clut_and_canonical_cache() {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn packed_strides_touch_only_active_pixels() {
+    if crate::packed_rgb_clut::token().is_none() {
+        return;
+    }
+    let rgb = Profile::srgb();
+    for cache in [0, flags::NO_CACHE] {
+        let plan = Plan::build(
+            &rgb,
+            &rgb,
+            F::RGB_16,
+            F::RGB_8,
+            Intent::RelativeColorimetric,
+            flags::FORCE_CLUT | flags::gridpoints(5) | cache,
+        )
+        .unwrap();
+        assert!(plan.inner.packed.is_some());
+        let mut scratch = plan.inner.scratch();
+        let before = scratch.clone();
+        let mut out = [0xa7];
+        plan.inner
+            .apply_line_stride(&mut scratch, &[], &mut out, 0, 3, 17, 11, 0, 0);
+        assert_eq!(out, [0xa7]);
+        assert_eq!(scratch.cache_in, before.cache_in);
+        assert_eq!(scratch.cache_out, before.cache_out);
+
+        // Reuse one black/white input row. Only the first output row has padding.
+        let input = [0u16, 0, 0, 65535, 65535, 65535];
+        let mut out = [0xa7; 15];
+        plan.inner.apply_line_stride(
+            &mut scratch,
+            bytemuck::cast_slice(&input),
+            &mut out,
+            2,
+            2,
+            0,
+            9,
+            0,
+            0,
+        );
+        assert_eq!(&out[..6], &[0, 0, 0, 255, 255, 255]);
+        assert_eq!(&out[6..9], &[0xa7; 3]);
+        assert_eq!(&out[9..], &out[..6]);
+    }
+}
+
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 #[test]
 fn packed_single_colors_match_rows_and_preserve_extra_bytes() {

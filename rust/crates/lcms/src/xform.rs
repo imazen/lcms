@@ -176,6 +176,27 @@ impl Rows<'_> {
         &mut self,
         mut apply: impl FnMut(&[[u8; IN]], &mut [[u8; OUT]]),
     ) {
+        if cfg!(target_arch = "x86_64") {
+            if self.width == 0 || self.lines == 0 {
+                return;
+            }
+            // Chunk at the start of each row so LLVM sees the same nonzero
+            // pixel count on both sides. Single-row calls need no strides.
+            let mut input = self.input;
+            let mut output = &mut *self.output;
+            let mut left = self.lines;
+            loop {
+                let (src, _) = input.as_chunks::<IN>();
+                let (dst, _) = output.as_chunks_mut::<OUT>();
+                apply(&src[..self.width], &mut dst[..self.width]);
+                left -= 1;
+                if left == 0 {
+                    return;
+                }
+                input = &input[self.stride.bytes_per_line_in as usize..];
+                output = &mut output[self.stride.bytes_per_line_out as usize..];
+            }
+        }
         for row in 0..self.lines {
             let i = row * self.stride.bytes_per_line_in as usize;
             let o = row * self.stride.bytes_per_line_out as usize;
