@@ -102,6 +102,24 @@ fn profile_constructors() {
 }
 
 #[test]
+fn new_profiles_use_the_host_platform_and_preserve_imported_headers() {
+    let (host, foreign) = if cfg!(windows) {
+        (b"MSFT", b"APPL")
+    } else {
+        (b"APPL", b"MSFT")
+    };
+    let profile = Profile::srgb();
+    assert_eq!(&profile.platform().to_be_bytes(), host);
+    let mut bytes = profile.save().unwrap();
+    assert_eq!(&bytes[40..44], host);
+
+    bytes[40..44].copy_from_slice(foreign);
+    let imported = Profile::open(&bytes).unwrap();
+    assert_eq!(&imported.platform().to_be_bytes(), foreign);
+    assert_eq!(&imported.save().unwrap()[40..44], foreign);
+}
+
+#[test]
 fn save_open_roundtrip() {
     let mut p = Profile::srgb();
     p.set_info(InfoType::Copyright, "test copyright").unwrap();

@@ -54,8 +54,8 @@ jobs:
       - name: Doc tests
         run: cargo test -p lcms --doc --features "little-cms-api lcms2-api"
 
-  # The supported surface (lcms::api and the lcms2 layer) on every required
-  # platform: pure-Rust test targets only (api_c_parity runs in `parity`).
+  # The supported surface on each platform, plus the C comparisons that
+  # exercise Windows profile headers and the Windows math bridge.
   test:
     name: Test (${{ matrix.name }})
     if: github.repository_owner == 'imazen'
@@ -88,6 +88,11 @@ jobs:
         run: cargo test -p lcms --doc
       - name: lcms2 compatibility layer
         run: cargo test -p lcms --features lcms2-api --test lcms2_compat
+      - name: Compare Windows ICC headers and color math with Little CMS
+        if: runner.os == 'Windows' && runner.arch == 'X64'
+        run: >-
+          cargo test -p lcms --features little-cms-api,lcms2-api
+          --test api_c_parity --test lcms2_shim_c_parity --test c_parity_pcs
       - name: Tests (math-rust provider)
         run: cargo test -p lcms --no-default-features --features math-rust --lib --test api --test api_pulse
 

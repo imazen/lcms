@@ -172,6 +172,13 @@ mod math_zen_tables;
 /// Not part of the public API.
 #[doc(hidden)]
 pub mod __cref_math {
+    // Private C names on Windows let the oracle use the selected provider
+    // directly, including the host functions when math-rust is selected.
+    #[cfg(windows)]
+    pub mod windows {
+        pub use crate::math::imp::{atan, atan2, cos, exp, ln as log, log10, pow, sin};
+    }
+
     #[inline(always)]
     pub fn pow(x: f64, y: f64) -> Option<f64> {
         #[cfg(all(

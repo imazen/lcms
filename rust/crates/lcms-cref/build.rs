@@ -53,7 +53,8 @@ fn main() {
     // 32-bit x86 compiles with SSE2 math (below); the target is part of the
     // key so a cached archive built with other flags is never reused.
     let target = env::var("TARGET").unwrap_or_default();
-    let mut stamp_key = format!("lcms-cref-v7:{math_mode}:{target}:");
+    // v8 redirects the Windows oracle's math calls to private symbols.
+    let mut stamp_key = format!("lcms-cref-v8:{math_mode}:{target}:");
     if submodule_head.exists() {
         println!("cargo:rerun-if-changed={}", submodule_head.display());
         stamp_key.push_str(&fs::read_to_string(&submodule_head).unwrap_or_default());
@@ -70,6 +71,7 @@ fn main() {
             .collect();
         shim_files.sort();
         for f in &shim_files {
+            println!("cargo:rerun-if-changed={}", f.display());
             stamp_key.push_str(&fs::read_to_string(f).unwrap_or_default());
         }
     }
@@ -113,6 +115,15 @@ fn main() {
         .warnings(false)
         .flag_if_supported("-fno-strict-aliasing") // the half-float union trick
         .out_dir(&out_dir);
+    // The Windows CRT owns the public math symbols. Redirect only our C
+    // translation units, leaving the stock-C benchmark and the CRT alone.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") && math_mode != "sys" {
+        if b.get_compiler().is_like_msvc() {
+            b.flag("/FIwindows_math.h");
+        } else {
+            b.flag("-include").flag("windows_math.h");
+        }
+    }
     // On 32-bit x86, C compilers default to x87 math with 80-bit
     // intermediates, while Rust's i686 targets use SSE2: the oracle would
     // round differently from the port (seen as one-code differences in

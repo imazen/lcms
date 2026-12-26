@@ -253,11 +253,10 @@ The integer transform loop selects its available SIMD tier automatically.
   determinism`): 12 serialization resaves, u16+f32 transforms across
   profile pairs/intents/devicelinks/mAB/mPET/CICP, 13 scalar cells —
   every cell `C == R` byte-for-byte.
-- **Canonical-math oracle**: the `lcms-cref` test crate's `extern "C"`
-  `pow`/`sin`/… exports interpose the C oracle's own libm calls, so the
-  oracle runs the *same* `math-zen` / `libm` code the port uses — parity is
-  exact on every platform by construction. `LCMS_CREF_MATH=sys` restores the
-  system-libm oracle for math-delta documentation.
+- The `lcms-cref` test crate routes the C oracle's math calls to the same
+  provider as the Rust port. Windows uses private `lcms_cref_*` symbols
+  to avoid CRT conflicts. Other targets use symbol interposition.
+  Set `LCMS_CREF_MATH=sys` to compare against the system math library.
 - **Cross-platform**: `Rust == C` verified on glibc 2.35/2.39, aarch64,
   macOS arm64, musl, and Windows MSVC (wine).
 - `just determinism-gate` runs the CI parity+confinement gate;

@@ -33,7 +33,7 @@
     dead_code,
     reason = "the full libm surface lcms2 calls, kept complete so a newly ported call site uses the glibc-exact wrapper instead of std"
 )]
-mod imp {
+pub(super) mod imp {
     #[inline]
     pub fn cos(x: f64) -> f64 {
         x.cos()
@@ -133,7 +133,7 @@ mod imp {
     dead_code,
     reason = "the full libm surface lcms2 calls, kept complete so a newly ported call site uses the glibc-exact wrapper instead of std"
 )]
-mod imp {
+pub(super) mod imp {
     #[inline]
     pub fn cos(x: f64) -> f64 {
         libm::cos(x)
@@ -232,7 +232,7 @@ mod imp {
     dead_code,
     reason = "the full libm surface lcms2 calls, kept complete so a newly ported call site uses the glibc-exact wrapper instead of std"
 )]
-mod imp {
+pub(super) mod imp {
     // `math-zen`: table-driven `pow`/`exp`/`exp2`/`ln`/`log2` ported from Arm
     // Optimized Routines (Full-FMA canonical oracle; fast non-FMA fallback on
     // non-FMA ISAs unless `precise-portable` is enabled), plus the pure-Rust

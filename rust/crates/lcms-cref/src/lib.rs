@@ -1294,6 +1294,29 @@ unsafe extern "C" {
     ) -> *mut c_void;
 }
 
+// Windows cannot interpose public CRT symbols (LNK2005). The C oracle
+// includes windows_math.h and calls these private names instead.
+#[cfg(all(windows, not(math_sys)))]
+mod windows_math {
+    macro_rules! bridge {
+        ($name:ident($($arg:ident),+)) => {
+            #[unsafe(export_name = concat!("lcms_cref_", stringify!($name)))]
+            pub extern "C" fn $name($($arg: f64),+) -> f64 {
+                lcms::__cref_math::windows::$name($($arg),+)
+            }
+        };
+    }
+
+    bridge!(atan(x));
+    bridge!(atan2(y, x));
+    bridge!(cos(x));
+    bridge!(exp(x));
+    bridge!(log(x));
+    bridge!(log10(x));
+    bridge!(pow(x, y));
+    bridge!(sin(x));
+}
+
 // Canonical-math interposition: symbols named exactly like the libm
 // functions lcms2 calls. A static-linked oracle resolves `pow`/`sin`/
 // ... to THESE definitions (the executable's own symbols win over
@@ -1303,8 +1326,6 @@ unsafe extern "C" {
 // defines, no unsafe on the lcms side.
 // `LCMS_CREF_MATH=sys` (cfg math_sys) restores the real system libm
 // oracle for math-delta documentation and stock-C benchmarks.
-// Not on Windows: the MSVC CRT defines these symbols too, and its linker
-// reports duplicates (LNK2005) instead of letting the program's own win.
 #[cfg(all(not(math_sys), not(windows)))]
 pub mod math_abi {
     macro_rules! m {
