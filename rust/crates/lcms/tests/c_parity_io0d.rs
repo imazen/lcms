@@ -29580,9 +29580,7 @@ fn internal_final67_arms() {
             std::fs::write(vpath, &buf[..n as usize]).unwrap();
         }
         // stream + NULL handlers
-        let f2 = std::fs::File::open(fpath).unwrap();
-        use std::os::unix::io::AsRawFd;
-        let _ = f2.as_raw_fd();
+        let _stream = std::fs::File::open(fpath).unwrap();
         let io2 = c::cmsOpenIOhandlerFromNULL(std::ptr::null_mut());
         eprintln!("null-io={}", !io2.is_null());
         if !io2.is_null() {
