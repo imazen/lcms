@@ -6,29 +6,29 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: lcms.txt 1086 lines (supported surface) | lcms.features.txt 2249 added (features: lcms2-api,little-cms-api,math-zen,precise-portable) | lcms.internal.txt 95 lines (95 hidden + 0 excluded-feature)
+# files: lcms.txt 1177 lines (supported surface) | lcms.features.txt 2253 added (features: lcms2-api,little-cms-api,math-zen,precise-portable) | lcms.internal.txt 111 lines (111 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                17
-#   pub types (struct/enum/trait/alias)        70
-#   pub consts/statics                        474
+#   pub types (struct/enum/trait/alias)        80
+#   pub consts/statics                        490
 #   free functions                             30
-#   inherent methods                          218
-#   struct fields                             103
-#   enum variants                             115
+#   inherent methods                          242
+#   struct fields                             120
+#   enum variants                             129
 #   re-exports                                  8
-#   trait roster entries (type × trait)       240
-#   auto-trait-complete types                  49
+#   trait roster entries (type × trait)       282
+#   auto-trait-complete types                  59
 #   auto-trait exceptions                       1
 #
 # per-module pub lines:
-#   (root)                           36
-#   api                             607
+#   (root)                           51
+#   api                             673
 #   signatures                      249
 #   types                           143
 
-## items (1027 lines)
+## items (1108 lines)
 
 pub mod lcms
 pub mod api
@@ -66,6 +66,10 @@ pub fn api::flags::gridpoints(u32) -> u32
 pub api::BehaviorMode::Lcms2Exact
 pub api::BehaviorMode::SpecDefault
 pub api::BehaviorMode::SpecExact
+#[non_exhaustive] pub enum api::CicpPolicy
+pub api::CicpPolicy::HdrColorSpaceOnly
+pub api::CicpPolicy::Ignore
+pub api::CicpPolicy::PreferCicp
 pub enum api::ColorSpace
 pub api::ColorSpace::Cmy
 pub api::ColorSpace::Cmyk
@@ -106,6 +110,28 @@ pub api::ErrorKind::Write
 pub api::FloatCurveMode::Exact
 pub api::FloatCurveMode::SampledHdr
 pub api::FloatCurveMode::SampledSdr
+#[non_exhaustive] pub enum api::HagcChromaticities
+pub api::HagcChromaticities::Bt2020
+pub api::HagcChromaticities::Bt709
+pub api::HagcChromaticities::Custom([f32; 8])
+pub api::HagcChromaticities::DisplayP3
+pub const fn api::HagcChromaticities::xy_coords_f64(self) -> [f64; 8]
+#[non_exhaustive] pub enum api::HagcComponentMixing
+pub api::HagcComponentMixing::Custom
+pub api::HagcComponentMixing::Custom::blue: f32
+pub api::HagcComponentMixing::Custom::component: f32
+pub api::HagcComponentMixing::Custom::green: f32
+pub api::HagcComponentMixing::Custom::max: f32
+pub api::HagcComponentMixing::Custom::min: f32
+pub api::HagcComponentMixing::Custom::red: f32
+pub api::HagcComponentMixing::MaxAndMean
+pub api::HagcComponentMixing::MaxRgb
+pub api::HagcComponentMixing::PerComponent
+#[non_exhaustive] pub enum api::HdrToneMap
+pub api::HdrToneMap::FallbackTags
+pub api::HdrToneMap::None
+pub api::HdrToneMap::TargetHeadroom
+pub api::HdrToneMap::TargetHeadroom::stops: f32
 pub enum api::InfoType
 pub api::InfoType::Copyright
 pub api::InfoType::Description
@@ -212,6 +238,16 @@ pub fn api::TagValue<'a>::as_stage(&self) -> core::option::Option<&'a api::Stage
 pub fn api::TagValue<'a>::as_text(&self) -> core::option::Option<&'a api::Mlu>
 pub fn api::TagValue<'a>::as_xyz(&self) -> core::option::Option<&'a types::CieXyz>
 pub fn api::TagValue<'a>::is_other(&self) -> bool
+pub struct api::CicpInfo
+pub api::CicpInfo::chromaticities: core::option::Option<[f64; 8]>
+pub api::CicpInfo::signal: api::VideoSignal
+pub fn api::CicpInfo::bradford_to_d50(&self) -> core::option::Option<[[f64; 3]; 3]>
+pub const fn api::CicpInfo::is_hdr_transfer(&self) -> bool
+pub fn api::CicpInfo::native_luma_weights(&self) -> core::option::Option<[f64; 3]>
+pub const fn api::CicpInfo::new(api::VideoSignal) -> Self
+pub const fn api::CicpInfo::primaries_xy(&self) -> core::option::Option<[f64; 8]>
+pub fn api::CicpInfo::to_xyz_d50_matrix(&self) -> core::option::Option<[[f64; 3]; 3]>
+pub const fn api::CicpInfo::with_chromaticities(api::VideoSignal, [f64; 8]) -> Self
 #[repr(C)] pub struct api::CieLCh [also: types]
 pub api::CieLCh::C: f64
 pub api::CieLCh::L: f64
@@ -303,6 +339,41 @@ pub const fn api::Format::is_planar(self) -> bool
 pub const fn api::Format::pixel_size(self) -> usize
 pub const fn api::Format::planar(self) -> api::Format
 pub const fn api::Format::total_channels(self) -> usize
+pub struct api::HagcAlternate
+pub api::HagcAlternate::curve: api::HagcGainCurve
+pub api::HagcAlternate::hdr_headroom: f32
+pub api::HagcAlternate::mixing: api::HagcComponentMixing
+pub struct api::HagcControlPoint
+pub api::HagcControlPoint::m: f32
+pub api::HagcControlPoint::x: f32
+pub api::HagcControlPoint::y: f32
+pub struct api::HagcGainCurve
+pub fn api::HagcGainCurve::eval(&self, f32) -> f32
+pub fn api::HagcGainCurve::from_pchip_points(&[(f32, f32)]) -> core::result::Result<Self, &'static str>
+pub fn api::HagcGainCurve::new(alloc::vec::Vec<api::HagcControlPoint>) -> core::result::Result<Self, &'static str>
+pub fn api::HagcGainCurve::points(&self) -> &[api::HagcControlPoint]
+pub struct api::HagcMetadata
+pub fn api::HagcMetadata::alternates(&self) -> &[api::HagcAlternate]
+pub const fn api::HagcMetadata::baseline_hdr_headroom(&self) -> f32
+pub const fn api::HagcMetadata::chromaticities(&self) -> api::HagcChromaticities
+pub fn api::HagcMetadata::from_icc_tag_bytes(&[u8]) -> core::result::Result<Self, &'static str>
+pub fn api::HagcMetadata::from_st2094_50_bytes(&[u8]) -> core::result::Result<Self, &'static str>
+pub const fn api::HagcMetadata::hdr_reference_white(&self) -> f32
+pub fn api::HagcMetadata::new(f32, api::HagcChromaticities, alloc::vec::Vec<api::HagcAlternate>) -> core::result::Result<Self, &'static str>
+pub fn api::HagcMetadata::reference_white_tone_map(f32) -> core::result::Result<Self, &'static str>
+pub fn api::HagcMetadata::to_icc_tag_bytes(&self) -> alloc::vec::Vec<u8>
+pub fn api::HagcMetadata::to_st2094_50_bytes(&self) -> alloc::vec::Vec<u8>
+pub const fn api::HagcMetadata::tone_map_enabled(&self) -> bool
+pub const fn api::HagcMetadata::uses_reference_white_tone_mapping(&self) -> bool
+pub fn api::HagcMetadata::with_hdr_reference_white(self, f32) -> core::result::Result<Self, &'static str>
+#[non_exhaustive] pub struct api::HdrImageMetadata
+pub api::HdrImageMetadata::content_reference_white_nits: core::option::Option<f32>
+pub api::HdrImageMetadata::mastering_display_max_nits: core::option::Option<f32>
+pub fn api::HdrImageMetadata::effective_mastering_max_nits(&self) -> f32
+pub fn api::HdrImageMetadata::effective_reference_white_nits(&self) -> f32
+pub const fn api::HdrImageMetadata::new() -> Self
+pub const fn api::HdrImageMetadata::with_content_reference_white_nits(self, f32) -> Self
+pub const fn api::HdrImageMetadata::with_mastering_display_max_nits(self, f32) -> Self
 pub struct api::IccData
 pub fn api::IccData::as_str(&self) -> core::option::Option<&str>
 pub fn api::IccData::binary(alloc::vec::Vec<u8>) -> api::IccData
@@ -423,14 +494,17 @@ pub struct api::PlanOptions
 pub const fn api::PlanOptions::adaptation_state(self, f64) -> api::PlanOptions
 pub const fn api::PlanOptions::approximate_float_curves(self, bool) -> api::PlanOptions
 pub const fn api::PlanOptions::black_point_compensation(self, bool) -> api::PlanOptions
+pub const fn api::PlanOptions::cicp_policy(self, api::CicpPolicy) -> api::PlanOptions
 pub const fn api::PlanOptions::flags(self, u32) -> api::PlanOptions
 pub const fn api::PlanOptions::float_curve_mode(self, api::FloatCurveMode) -> api::PlanOptions
+pub const fn api::PlanOptions::hdr_tone_map(self, api::HdrToneMap) -> api::PlanOptions
 pub const fn api::PlanOptions::intent(self, api::Intent) -> api::PlanOptions
 pub const fn api::PlanOptions::new() -> api::PlanOptions
 pub struct api::Profile
 pub fn api::Profile::bchsw_abstract(u32, f64, f64, f64, f64, u32, u32) -> api::Result<Self>
 pub fn api::Profile::behavior_mode(&self) -> api::BehaviorMode
 pub fn api::Profile::cicp_chromaticities(&self) -> core::option::Option<[i32; 8]>
+pub fn api::Profile::cicp_info(&self) -> core::option::Option<api::CicpInfo>
 pub fn api::Profile::color_space(&self) -> api::ColorSpace
 pub fn api::Profile::creation_date(&self) -> types::DateTimeNumber
 pub fn api::Profile::device_class(&self) -> api::ProfileClass
@@ -438,7 +512,10 @@ pub fn api::Profile::freeze(&mut self)
 pub fn api::Profile::get(&self, impl core::convert::Into<api::Tag>) -> core::option::Option<api::TagValue<'_>>
 pub fn api::Profile::gray() -> Self
 pub fn api::Profile::gray_curve(&types::CiexyY, &api::ToneCurve) -> api::Result<Self>
+pub fn api::Profile::hagc(&self) -> core::option::Option<api::HagcMetadata>
 pub fn api::Profile::has_tag(&self, impl core::convert::Into<api::Tag>) -> bool
+pub fn api::Profile::hdr_colorspace(&str, &api::CicpInfo, core::option::Option<&api::HagcMetadata>, core::option::Option<&api::HdrImageMetadata>, bool) -> api::Result<Self>
+pub fn api::Profile::hdr_image_metadata(&self) -> api::HdrImageMetadata
 pub fn api::Profile::header_attributes(&self) -> u64
 pub fn api::Profile::header_creator(&self) -> u32
 pub fn api::Profile::header_flags(&self) -> u32
@@ -448,6 +525,7 @@ pub fn api::Profile::header_model(&self) -> u32
 pub fn api::Profile::info(&self, api::InfoType) -> core::option::Option<alloc::string::String>
 pub fn api::Profile::info_in(&self, api::InfoType, api::Locale) -> core::option::Option<alloc::string::String>
 pub fn api::Profile::ink_limiting_device_link(api::ColorSpace, f64) -> api::Result<Self>
+pub fn api::Profile::is_hdr_colorspace(&self) -> bool
 pub fn api::Profile::lab2() -> Self
 pub fn api::Profile::lab4() -> Self
 pub fn api::Profile::lab4_with_white_point(&types::CiexyY) -> api::Result<Self>
@@ -483,12 +561,14 @@ pub fn api::Profile::version(&self) -> u32
 pub fn api::Profile::white_point(&self) -> core::option::Option<&types::CieXyz>
 pub const fn api::Profile::with_mode(api::BehaviorMode) -> api::ProfileFactory
 pub fn api::Profile::write_cicp_with_chromaticities(&mut self, api::VideoSignal, [i32; 8]) -> api::Result<()>
+pub fn api::Profile::write_hagc(&mut self, &api::HagcMetadata) -> api::Result<()>
 pub fn api::Profile::write_tag<'a>(&mut self, impl core::convert::Into<api::Tag>, impl core::convert::Into<api::TagData<'a>>) -> api::Result<()>
 pub fn api::Profile::xyz() -> Self
 pub struct api::ProfileFactory
 pub fn api::ProfileFactory::bchsw_abstract(self, u32, f64, f64, f64, f64, u32, u32) -> api::Result<api::Profile>
 pub fn api::ProfileFactory::gray(self) -> api::Profile
 pub fn api::ProfileFactory::gray_curve(self, &types::CiexyY, &api::ToneCurve) -> api::Result<api::Profile>
+pub fn api::ProfileFactory::hdr_colorspace(self, &str, &api::CicpInfo, core::option::Option<&api::HagcMetadata>, core::option::Option<&api::HdrImageMetadata>, bool) -> api::Result<api::Profile>
 pub fn api::ProfileFactory::ink_limiting_device_link(self, api::ColorSpace, f64) -> api::Result<api::Profile>
 pub fn api::ProfileFactory::lab2(self) -> api::Profile
 pub fn api::ProfileFactory::lab4(self) -> api::Profile
@@ -577,6 +657,7 @@ pub const api::Tag::GAMUT: api::Tag
 pub const api::Tag::GRAY_TRC: api::Tag
 pub const api::Tag::GREEN_COLORANT: api::Tag
 pub const api::Tag::GREEN_TRC: api::Tag
+pub const api::Tag::HEADROOM_ADAPTIVE_GAIN_CURVE: api::Tag
 pub const api::Tag::LUMINANCE: api::Tag
 pub const api::Tag::MEASUREMENT: api::Tag
 pub const api::Tag::MEDIA_BLACK_POINT: api::Tag
@@ -1058,18 +1139,28 @@ pub type types::Signature = u32
 pub type types::U16Fixed16 = u32
 pub type types::U8Fixed8 = u16
 
-## trait impls (57 types)
+## trait impls (67 types)
 
 &'a api::NamedColorList: IntoIterator
 &'a api::Pipeline: IntoIterator
 &'a api::ProfileSeqDesc: IntoIterator
 api::BehaviorMode: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+api::CicpInfo: Clone, Copy, Debug, PartialEq
+api::CicpPolicy: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 api::ColorSpace: Clone, Copy, Debug, Display, Eq, From<u32>, Hash, PartialEq
 api::Dict: Clone, Debug, Default
 api::Error: Clone, Debug, Display, Eq, Error, From<enough::reason::StopReason>, PartialEq, enough::reason::AsStopReason
 api::ErrorKind: Clone, Copy, Debug, Eq, Hash, PartialEq
 api::FloatCurveMode: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 api::Format: Clone, Copy, Debug, Display, Eq, From<u32>, Hash, PartialEq
+api::HagcAlternate: Clone, Debug, PartialEq
+api::HagcChromaticities: Clone, Copy, Debug, PartialEq
+api::HagcComponentMixing: Clone, Copy, Debug, PartialEq
+api::HagcControlPoint: Clone, Copy, Debug, PartialEq
+api::HagcGainCurve: Clone, Debug, PartialEq
+api::HagcMetadata: Clone, Debug, PartialEq
+api::HdrImageMetadata: Clone, Copy, Debug, Default, PartialEq
+api::HdrToneMap: Clone, Copy, Debug, Default, PartialEq
 api::IccData: Clone, Debug
 api::IccViewingConditions: Clone, Debug
 api::InfoType: Clone, Copy, Debug, Eq, Hash, PartialEq
@@ -1120,5 +1211,5 @@ u32: From<api::ColorSpace>, From<api::Format>, From<api::Intent>, From<api::Prof
 
 ## auto traits
 
-49 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+59 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 api::Plan: !Freeze !RefUnwindSafe !UnwindSafe

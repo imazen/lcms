@@ -204,7 +204,12 @@ pub(crate) fn read_cicp(icc: &IccProfile, bytes: &[u8]) -> Option<VideoSignal> {
         video_full_range_flag: bytes[11],
     };
     let extended = bytes.len() == 44;
-    (icc.version >= 0x04400000
+    let version_ok = if BehaviorMode::of(icc.ctx.as_ref()) == BehaviorMode::SpecDefault {
+        icc.version >= 0x04000000
+    } else {
+        icc.version >= 0x04400000
+    };
+    (version_ok
         && matches!(&icc.device_class.to_be_bytes(), b"scnr" | b"mntr" | b"spac")
         && (matches!(&icc.color_space.to_be_bytes(), b"RGB " | b"YCbr")
             || !extended && &icc.color_space.to_be_bytes() == b"XYZ ")

@@ -54,11 +54,13 @@ pub fn optimize_pipeline(
         };
         return true;
     }
-    // named-color stages can't be optimized
+    // named-color and CICP HDR stages can't be resampled into 16-bit integer LUTs
     {
         let mut st = lut.elements.as_deref();
         while let Some(s) = st {
-            if s.stage_type() == ssig::SigNamedColorElemType {
+            if s.stage_type() == ssig::SigNamedColorElemType
+                || matches!(s.data, StageData::CicpEval(_))
+            {
                 return false;
             }
             st = s.next.as_deref();

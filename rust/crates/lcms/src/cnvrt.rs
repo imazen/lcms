@@ -409,14 +409,55 @@ fn default_icc_intents(
                 return None;
             }
         } else {
+            let (cicp_policy, hdr_tone_map, is_16_in, is_16_out) = ctx.map_or(
+                (
+                    crate::cicp_hdr::CicpPolicy::Ignore,
+                    crate::cicp_hdr::HdrToneMap::None,
+                    false,
+                    false,
+                ),
+                |c| {
+                    (
+                        c.cicp_policy,
+                        c.hdr_tone_map,
+                        c.cicp_input_is_16bit,
+                        c.cicp_output_is_16bit,
+                    )
+                },
+            );
             if is_input {
-                lut = io1::read_input_lut(&mut profiles[i], intent);
-                lut.as_ref()?;
-                next_absolute_pcs = io1::uses_absolute_pcs(&profiles[i], intent, true);
+                let dst_uses_lab = profiles[i].pcs == cs::SigLabData
+                    || (i + 1 < n && profiles[i + 1].pcs == cs::SigLabData);
+                let cicp_lut = crate::cicp_hdr::try_build_cicp_input_pipeline(
+                    &mut profiles[i],
+                    cicp_policy,
+                    hdr_tone_map,
+                    dst_uses_lab,
+                    is_16_in,
+                );
+                if cicp_lut.is_some() {
+                    lut = cicp_lut;
+                    next_absolute_pcs = false;
+                } else {
+                    lut = io1::read_input_lut(&mut profiles[i], intent);
+                    lut.as_ref()?;
+                    next_absolute_pcs = io1::uses_absolute_pcs(&profiles[i], intent, true);
+                }
             } else {
-                lut = io1::read_output_lut(&mut profiles[i], intent);
-                lut.as_ref()?;
-                let direct = io1::uses_absolute_pcs(&profiles[i], intent, false);
+                let cicp_lut = crate::cicp_hdr::try_build_cicp_output_pipeline(
+                    &mut profiles[i],
+                    cicp_policy,
+                    hdr_tone_map,
+                    is_16_out,
+                );
+                let direct = if cicp_lut.is_some() {
+                    lut = cicp_lut;
+                    false
+                } else {
+                    lut = io1::read_output_lut(&mut profiles[i], intent);
+                    lut.as_ref()?;
+                    io1::uses_absolute_pcs(&profiles[i], intent, false)
+                };
                 if !compute_conversion(
                     i,
                     profiles,

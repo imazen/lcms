@@ -2764,3 +2764,64 @@ fn spec_default_checks_open_link_and_save_independently() {
     let bad_white = spec_with_tag(&canonical, b"wtpt", b"XYZ \x01\0\0\0");
     assert!(usual.open(&bad_white).is_err());
 }
+
+#[test]
+fn hdr_colorspace_profiles_pass_icc_spec_checker() {
+    use lcms::api::{BehaviorMode, CicpInfo, HagcMetadata, HdrImageMetadata, Profile, VideoSignal};
+
+    let pq = CicpInfo::new(VideoSignal {
+        colour_primaries: 9,
+        transfer_characteristics: 16,
+        matrix_coefficients: 0,
+        video_full_range_flag: 1,
+    });
+    let hagc = HagcMetadata::reference_white_tone_map(2.3).unwrap();
+    let meta = HdrImageMetadata::new()
+        .with_content_reference_white_nits(203.0)
+        .with_mastering_display_max_nits(1000.0);
+    let hlg = CicpInfo::new(VideoSignal {
+        colour_primaries: 9,
+        transfer_characteristics: 18,
+        matrix_coefficients: 0,
+        video_full_range_flag: 1,
+    });
+    let aces = CicpInfo::with_chromaticities(
+        VideoSignal {
+            colour_primaries: 2,
+            transfer_characteristics: 8,
+            matrix_coefficients: 0,
+            video_full_range_flag: 1,
+        },
+        [0.7347, 0.2653, 0.0, 1.0, 0.0001, -0.077, 0.32168, 0.33767],
+    );
+
+    let spec = Profile::with_mode(BehaviorMode::SpecExact);
+    for (name, p) in [
+        (
+            "BT.2100 PQ + HAGC + meta",
+            spec.hdr_colorspace("BT.2100 PQ", &pq, Some(&hagc), Some(&meta), true)
+                .unwrap(),
+        ),
+        (
+            "BT.2100 HLG",
+            spec.hdr_colorspace("BT.2100 HLG", &hlg, None, None, false)
+                .unwrap(),
+        ),
+        (
+            "ACES AP0 44-byte custom primaries",
+            spec.hdr_colorspace("ACES AP0", &aces, Some(&hagc), None, false)
+                .unwrap(),
+        ),
+    ] {
+        let bytes = p.save().unwrap();
+        let report = icc_spec::check(&bytes);
+        let shalls: Vec<_> = report
+            .iter()
+            .filter(|f| matches!(f.level, icc_spec::Level::Shall))
+            .collect();
+        assert!(
+            shalls.is_empty(),
+            "{name} failed ICC.1 clause checker: {shalls:#?}"
+        );
+    }
+}

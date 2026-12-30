@@ -84,6 +84,7 @@ pub mod cgats;
 #[cfg(not(feature = "little-cms-api"))]
 #[allow(dead_code)]
 pub(crate) mod cgats;
+pub(crate) mod cicp_hdr;
 #[cfg(feature = "little-cms-api")]
 pub mod context;
 #[cfg(not(feature = "little-cms-api"))]
@@ -110,6 +111,7 @@ pub mod gbd;
 #[allow(dead_code)]
 pub(crate) mod gbd;
 pub(crate) mod gmath;
+pub(crate) mod hagc;
 #[cfg(feature = "little-cms-api")]
 pub mod half;
 #[cfg(not(feature = "little-cms-api"))]

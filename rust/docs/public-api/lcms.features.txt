@@ -11,20 +11,20 @@
 #
 #   pub modules                                30
 #   pub types (struct/enum/trait/alias)       181
-#   pub consts/statics                        261
+#   pub consts/statics                        263
 #   free functions                            394
 #   inherent methods                          521
-#   struct fields                             398
-#   enum variants                             352
+#   struct fields                             399
+#   enum variants                             353
 #   re-exports                                  3
 #   trait roster entries (type × trait)       321
 #   auto-trait-complete types                  98
 #   auto-trait exceptions                      10
 #
 # per-module pub lines:
-#   (root)                           62
+#   (root)                           64
 #   alpha                             3
-#   api                              94
+#   api                              95
 #   cam02                             4
 #   cgats                           111
 #   cnvrt                            13
@@ -39,7 +39,7 @@
 #   io                               47
 #   io1                              12
 #   lcms2                           617
-#   lut                             162
+#   lut                             163
 #   md5                               6
 #   mtrx                             13
 #   named                           162
@@ -55,7 +55,7 @@
 #   wtpnt                             7
 #   xform                            74
 
-## items (2125 lines)
+## items (2129 lines)
 
 pub mod alpha
 pub fn alpha::get_formatter_alpha(core::option::Option<&context::Context>, u32, u32) -> core::option::Option<alpha::FormatterAlphaFn>
@@ -95,6 +95,9 @@ pub fn api::TagValue<'a>::as_pipeline(&self) -> core::option::Option<&'a lut::Pi
 pub fn api::TagValue<'a>::as_seq(&self) -> core::option::Option<&'a named::ProfileSeqDesc>
 pub fn api::TagValue<'a>::as_stage(&self) -> core::option::Option<&'a lut::Stage>
 pub fn api::TagValue<'a>::as_text(&self) -> core::option::Option<&'a named::Mlu>
+pub api::CicpInfo::signal: tagtypes::VideoSignal
+pub const fn api::CicpInfo::new(tagtypes::VideoSignal) -> Self
+pub const fn api::CicpInfo::with_chromaticities(tagtypes::VideoSignal, [f64; 8]) -> Self
 pub fn types::CieXyz::d50() -> Self
 pub fn types::CiexyY::d50() -> Self
 pub api::Dict::entries: alloc::vec::Vec<named::DictEntry>
@@ -1369,6 +1372,7 @@ pub type lcms2::VideoSignalType = tagtypes::VideoSignal
 pub mod lut
 pub enum lut::StageData
 pub lut::StageData::CLut(alloc::boxed::Box<lut::CLutData>)
+pub lut::StageData::CicpEval(alloc::boxed::Box<crate::cicp_hdr::CicpStage>)
 pub lut::StageData::ForeignEval
 pub lut::StageData::ForeignEval::ctx: usize
 pub lut::StageData::ForeignEval::data: usize
@@ -2313,7 +2317,7 @@ profile::IccProfile: !Freeze
 xform::Transform: !Freeze !RefUnwindSafe !UnwindSafe
 xform::TransformPlan: !Freeze !RefUnwindSafe !UnwindSafe
 
-## removed by features (363 lines)
+## removed by features (366 lines)
 
 pub api::TagData::Curve(api::ToneCurve)
 pub api::TagData::Data(api::IccData)
@@ -2359,6 +2363,9 @@ pub fn api::TagValue<'a>::as_pipeline(&self) -> core::option::Option<&'a api::Pi
 pub fn api::TagValue<'a>::as_seq(&self) -> core::option::Option<&'a api::ProfileSeqDesc>
 pub fn api::TagValue<'a>::as_stage(&self) -> core::option::Option<&'a api::Stage>
 pub fn api::TagValue<'a>::as_text(&self) -> core::option::Option<&'a api::Mlu>
+pub api::CicpInfo::signal: api::VideoSignal
+pub const fn api::CicpInfo::new(api::VideoSignal) -> Self
+pub const fn api::CicpInfo::with_chromaticities(api::VideoSignal, [f64; 8]) -> Self
 impl api::Dict
 pub fn api::Dict::add(&mut self, &str, &str) -> api::Result<()>
 pub fn api::Dict::get(&self, &str) -> core::option::Option<alloc::string::String>

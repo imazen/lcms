@@ -13,22 +13,24 @@
 #   pub consts/statics                          1
 #   free functions                              9
 #   inherent methods                           13
-#   struct fields                               2
-#   trait roster entries (type × trait)        69
+#   struct fields                              10
+#   enum variants                               1
+#   trait roster entries (type × trait)        76
 #
 # per-module pub lines:
 #   (root)                            1
 #   __cref_math                       5
 #   api                               8
 #   cnvrt                             2
-#   context                           1
+#   context                           5
 #   err                               1
 #   gamma                             1
 #   lcms2                             5
-#   types                             1
+#   lut                               1
+#   types                             5
 #   xform                             1
 
-## items (26 lines)
+## items (35 lines)
 
 pub fn __cref_math::exp(f64) -> core::option::Option<f64>
 pub fn __cref_math::exp2(f64) -> core::option::Option<f64>
@@ -53,17 +55,33 @@ pub fn lcms2::PixelFormat::assert_fields_are_eq(&self)
 pub fn lcms2::PixelType::assert_fields_are_eq(&self)
 pub fn xform::dbg_detect_rgb_profile_gamma(&mut profile::IccProfile, f64) -> f64
 pub context::Context::behavior_mode: api::BehaviorMode
+pub context::Context::cicp_input_is_16bit: bool
+pub context::Context::cicp_output_is_16bit: bool
+pub context::Context::cicp_policy: api::CicpPolicy
+pub context::Context::hdr_tone_map: api::HdrToneMap
+pub lut::StageData::CicpEval(alloc::boxed::Box<cicp_hdr::CicpStage>)
 pub types::Context::behavior_mode: api::BehaviorMode
+pub types::Context::cicp_input_is_16bit: bool
+pub types::Context::cicp_output_is_16bit: bool
+pub types::Context::cicp_policy: api::CicpPolicy
+pub types::Context::hdr_tone_map: api::HdrToneMap
 pub mod __cref_math
 pub static err::GLOBAL_LOG_HOOK: std::sync::poison::mutex::Mutex<core::option::Option<context::LogErrorHandler>>
 
-## trait impls (69 types)
+## trait impls (76 types)
 
 api::BehaviorMode: TrivialClone
+api::CicpInfo: TrivialClone
+api::CicpPolicy: TrivialClone
 api::ColorSpace: TrivialClone
 api::ErrorKind: TrivialClone
 api::FloatCurveMode: TrivialClone
 api::Format: TrivialClone
+api::HagcChromaticities: TrivialClone
+api::HagcComponentMixing: TrivialClone
+api::HagcControlPoint: TrivialClone
+api::HdrImageMetadata: TrivialClone
+api::HdrToneMap: TrivialClone
 api::InfoType: TrivialClone
 api::Intent: TrivialClone
 api::Locale: TrivialClone
