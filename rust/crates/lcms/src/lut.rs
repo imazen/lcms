@@ -89,6 +89,7 @@ pub enum StageData {
     CLut(Box<CLutData>),
     NamedColor(crate::named::NamedColorList),
     /// ICC.1 CICP (+ optional HAGC / RWTMO) transform stage.
+    #[cfg(feature = "hdr")]
     CicpEval(Box<crate::cicp_hdr::CicpStage>),
     /// `_cmsStageAllocPlaceholder` — a C plugin's eval/dup/free callbacks +
     /// opaque `Data`. `eval`/`dup`/`free` are raw C fn ptrs (`0` = NULL).
@@ -1092,6 +1093,7 @@ pub fn stage_alloc_xyz2lab(ctx: Option<&Context>) -> Stage {
 }
 
 /// Allocate a 3→3 CICP (+ optional HAGC / RWTMO) pipeline stage.
+#[cfg(feature = "hdr")]
 pub(crate) fn stage_alloc_cicp(stage: crate::cicp_hdr::CicpStage) -> Stage {
     stage_alloc_placeholder(
         None,

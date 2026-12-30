@@ -307,6 +307,7 @@ fn mat_shaper_cross_fmt_kernel<T: magetypes::simd::backends::I32x4Backend>(
 
 #[allow(clippy::too_many_arguments)]
 #[archmage::attune(_v3_t, _neon_t, _wasm128_t, _scalar_t)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn packed_mat_shaper8_run(
     token: Token,
     prepared: &PackedMatShaper8,
@@ -371,6 +372,7 @@ fn packed_mat_shaper8_run(
     }
 }
 
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn apply_packed_gray8(
     prepared: &PackedGray8,
     input: &[u8],
@@ -435,6 +437,7 @@ fn apply_packed_gray8(
 }
 
 #[inline]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn mat_shaper8_loop<const PIXEL: usize, const REVERSE: bool>(
     p: &crate::opt::MatShaper8Data,
     input: &[u8],
@@ -539,6 +542,7 @@ fn cmyk_word_to_float(value: u16) -> f32 {
 /// Packed float I/O around an exact u16 CLUT. RGBA routes leave the
 /// extra channel to the caller's alpha handling.
 #[inline]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn packed_float_clut<const IN: usize, const OUT: usize, const INK: bool>(
     input: &[u8],
     output: &mut [u8],
@@ -614,6 +618,7 @@ fn clutflt_eval4_loop_v3<const OUT: usize>(
 /// Fused 4D CLUT for packed CMYK input and packed RGB(A) or CMYK output.
 /// The caller has already handled extras, so write only the color samples.
 #[inline]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn clut_eval4_packed<const BYTES: usize>(
     input: &[u8],
     output: &mut [u8],
@@ -855,6 +860,7 @@ fn write_rgb8_px<
 #[cfg(target_arch = "x86_64")]
 #[archmage::attune(v3)]
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn packed_rgb8_loop<
     const IN_STRIDE: usize,
     const OUT_STRIDE: usize,
@@ -1011,6 +1017,7 @@ fn write_rgb16_px<
 #[cfg(target_arch = "x86_64")]
 #[archmage::attune(v3)]
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn packed_rgb16_loop<
     const IN_STRIDE_B: usize,
     const OUT_STRIDE_B: usize,
@@ -1236,6 +1243,7 @@ fn apply_packed_rgb_clut_v3(
 #[cfg(target_arch = "x86_64")]
 #[archmage::attune(v3)]
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn packed_cmyk8_loop<const OUT_STRIDE: usize, const OUT_CH: usize>(
     token: archmage::X64V3Token,
     clut: &crate::packed_rgb_clut::PackedCmykClut,
@@ -1334,6 +1342,7 @@ fn packed_cmyk8_loop<const OUT_STRIDE: usize, const OUT_CH: usize>(
 #[cfg(target_arch = "x86_64")]
 #[archmage::attune(v3)]
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn packed_cmyk16_loop<const OUT_STRIDE_B: usize, const OUT_CH: usize>(
     token: archmage::X64V3Token,
     clut: &crate::packed_rgb_clut::PackedCmykClut,
@@ -1613,6 +1622,7 @@ fn clut16_tetra_loop_scalar(
 /// so the compiler can inline them. The shared path uses formatter pointers.
 #[allow(clippy::too_many_arguments)]
 #[archmage::attune(dispatch)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn xform16_eval_loop<E, U, P>(
     unroll: U,
     pack: P,
@@ -1765,6 +1775,7 @@ fn xform16_run<E: Fn(&[u16], &mut [u16])>(
 /// Float twin of `xform16_eval_loop` — `OptData` arm evals monomorphized.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(target_arch = "wasm32"), archmage::autoversion)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn xform_f32_eval_loop<E, U, P>(
     unroll: U,
     pack: P,
@@ -4510,6 +4521,7 @@ fn detect_rgb_profile_gamma(icc: &mut IccProfile, threshold: f64) -> f64 {
 }
 
 /// `cmsCreateExtendedTransform` — link + colorspace checks + alloc
+#[cfg_attr(has_optimize_attr, optimize(size))]
 pub fn create_extended_transform(
     ctx: Option<Context>,
     profiles: &mut [Box<IccProfile>],

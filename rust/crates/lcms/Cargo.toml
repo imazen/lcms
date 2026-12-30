@@ -9,7 +9,7 @@ keywords = ["icc", "color", "color-management", "lcms", "profile"]
 categories = ["multimedia::images", "graphics"]
 # The crate itself: sources, license texts, the crates.io README and the
 # changelog. Tests, examples, benches and docs stay in the repository.
-include = ["/src", "LICENSE-MIT", "LICENSE-APACHE", "LICENSE-LCMS2-MIT", "LICENSE-ARM-MIT", "README.crates.md", "CHANGELOG.md"]
+include = ["/src", "build.rs", "LICENSE-MIT", "LICENSE-APACHE", "LICENSE-LCMS2-MIT", "LICENSE-ARM-MIT", "README.crates.md", "CHANGELOG.md"]
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -38,10 +38,15 @@ repository.workspace = true
 #   compat under lcms2-api).
 # - lcms2-api: lcms::lcms2 — a drop-in API shim matching the `lcms2`
 #   crate's shape (Transform<I,O> + Pod pixels) for easy migrations.
+# - hdr: opt-in ICC.1 CICP HDR transform execution, 44-byte custom primaries,
+#   SMPTE ST 2094-50:2026 / ICC 'HAGC' & ISO 22028-5 RWTMO (`lcms::hagc`),
+#   HDR Image 'meta' (CRWL/MDCV/CLL/CCV), and Clause 8.7.1 HDR ColorSpace
+#   Profile authoring (default off to keep default API and WASM minimal).
 default = ["math-zen"]
 precise-portable = []
 little-cms-api = []
 lcms2-api = []
+hdr = []
 math-rust = []
 math-zen = ["dep:libm"]
 math-libm = ["dep:libm"]
@@ -551,3 +556,6 @@ required-features = ["little-cms-api"]
 
 [lints]
 workspace = true
+
+[package.metadata.docs.rs]
+features = ["hdr", "lcms2-api"]

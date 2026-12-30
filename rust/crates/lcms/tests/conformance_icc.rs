@@ -2765,9 +2765,11 @@ fn spec_default_checks_open_link_and_save_independently() {
     assert!(usual.open(&bad_white).is_err());
 }
 
+#[cfg(feature = "hdr")]
 #[test]
 fn hdr_colorspace_profiles_pass_icc_spec_checker() {
-    use lcms::api::{BehaviorMode, CicpInfo, HagcMetadata, HdrImageMetadata, Profile, VideoSignal};
+    use lcms::api::{BehaviorMode, CicpInfo, HdrImageMetadata, Profile, VideoSignal};
+    use lcms::hagc::Metadata as HagcMetadata;
 
     let pq = CicpInfo::new(VideoSignal {
         colour_primaries: 9,

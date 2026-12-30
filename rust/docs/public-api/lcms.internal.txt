@@ -12,10 +12,10 @@
 #   pub modules                                 1
 #   pub consts/statics                          1
 #   free functions                              9
-#   inherent methods                           13
+#   inherent methods                           14
 #   struct fields                              10
 #   enum variants                               1
-#   trait roster entries (type × trait)        76
+#   trait roster entries (type × trait)        77
 #
 # per-module pub lines:
 #   (root)                            1
@@ -25,12 +25,13 @@
 #   context                           5
 #   err                               1
 #   gamma                             1
+#   hagc                              1
 #   lcms2                             5
 #   lut                               1
 #   types                             5
 #   xform                             1
 
-## items (35 lines)
+## items (36 lines)
 
 pub fn __cref_math::exp(f64) -> core::option::Option<f64>
 pub fn __cref_math::exp2(f64) -> core::option::Option<f64>
@@ -48,6 +49,7 @@ pub fn api::Tag::assert_fields_are_eq(&self)
 pub fn cnvrt::dbg_default_icc_intents(core::option::Option<&context::Context>, &mut [alloc::boxed::Box<profile::IccProfile>], &[u32], &mut [bool], &[f64], u32) -> core::option::Option<lut::Pipeline>
 pub fn cnvrt::dbg_detect_tac(&mut profile::IccProfile) -> f64
 pub fn gamma::dbg_allocate_tone_curve_struct(core::option::Option<&context::Context>, u32, u32, core::option::Option<&[gamma::CurveSegment]>, core::option::Option<&[u16]>) -> core::option::Option<gamma::ToneCurve>
+pub fn hagc::Error::assert_fields_are_eq(&self)
 pub fn lcms2::Flags<F>::assert_fields_are_eq(&self)
 pub fn lcms2::Locale::assert_fields_are_eq(&self)
 pub fn lcms2::NamedColorInfo::assert_fields_are_eq(&self)
@@ -59,7 +61,7 @@ pub context::Context::cicp_input_is_16bit: bool
 pub context::Context::cicp_output_is_16bit: bool
 pub context::Context::cicp_policy: api::CicpPolicy
 pub context::Context::hdr_tone_map: api::HdrToneMap
-pub lut::StageData::CicpEval(alloc::boxed::Box<cicp_hdr::CicpStage>)
+pub lut::StageData::CicpEval(alloc::boxed::Box<cicp_hdr::stage::CicpStage>)
 pub types::Context::behavior_mode: api::BehaviorMode
 pub types::Context::cicp_input_is_16bit: bool
 pub types::Context::cicp_output_is_16bit: bool
@@ -68,7 +70,7 @@ pub types::Context::hdr_tone_map: api::HdrToneMap
 pub mod __cref_math
 pub static err::GLOBAL_LOG_HOOK: std::sync::poison::mutex::Mutex<core::option::Option<context::LogErrorHandler>>
 
-## trait impls (76 types)
+## trait impls (77 types)
 
 api::BehaviorMode: TrivialClone
 api::CicpInfo: TrivialClone
@@ -77,9 +79,6 @@ api::ColorSpace: TrivialClone
 api::ErrorKind: TrivialClone
 api::FloatCurveMode: TrivialClone
 api::Format: TrivialClone
-api::HagcChromaticities: TrivialClone
-api::HagcComponentMixing: TrivialClone
-api::HagcControlPoint: TrivialClone
 api::HdrImageMetadata: TrivialClone
 api::HdrToneMap: TrivialClone
 api::InfoType: TrivialClone
@@ -101,6 +100,10 @@ context::TagTypeHooks: TrivialClone
 gbd::GdbPoint: TrivialClone
 gbd::GdbPointType: TrivialClone
 gbd::Spherical: TrivialClone
+hagc::Chromaticities: TrivialClone
+hagc::ComponentMixing: TrivialClone
+hagc::ControlPoint: TrivialClone
+hagc::Error: TrivialClone
 intrp::ForeignHooks: TrivialClone
 intrp::Interpolation: TrivialClone
 intrp::KernelKind: TrivialClone

@@ -1031,6 +1031,7 @@ fn run_rgba4_scalar_t(
 /// Evaluate an exact packed `RGB_FLT -> RGB_FLT` (`CH = 3`) or
 /// `RGBA_FLT -> RGBA_FLT` (`CH = 4`) matrix-shaper transform using 4-lane
 /// SIMD `pow`, returning `true` if handled.
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 pub(crate) fn try_packed_float_matrix_shaper<const CH: usize>(
     pipeline: &Pipeline,
     input: &[u8],
@@ -1770,6 +1771,7 @@ fn run_stage_chain_scalar_t(
 /// with CLUTs, parametric/tabulated curves, matrices, `XYZ2Lab`, `Lab2XYZ`,
 /// and negative clipping) using 4-lane SIMD `pow`, returning `true` if handled.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 pub(crate) fn try_packed_float_stage_chain(
     pipeline: &Pipeline,
     cluts: FloatStageCluts<'_>,

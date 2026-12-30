@@ -35,6 +35,7 @@ pub enum OptData {
 
 /// `_cmsOptimizePipeline` — exact C flow: FORCE_CLUT→resample, empty→identity,
 /// named-color→bail, PreOptimize, NOOPTIMIZE, then strategy chain in order.
+#[cfg_attr(has_optimize_attr, optimize(size))]
 pub fn optimize_pipeline(
     _ctx: Option<&Context>,
     lut: &mut Pipeline,
@@ -58,9 +59,11 @@ pub fn optimize_pipeline(
     {
         let mut st = lut.elements.as_deref();
         while let Some(s) = st {
-            if s.stage_type() == ssig::SigNamedColorElemType
-                || matches!(s.data, StageData::CicpEval(_))
-            {
+            #[cfg(feature = "hdr")]
+            let is_cicp = matches!(s.data, StageData::CicpEval(_));
+            #[cfg(not(feature = "hdr"))]
+            let is_cicp = false;
+            if s.stage_type() == ssig::SigNamedColorElemType || is_cicp {
                 return false;
             }
             st = s.next.as_deref();
@@ -277,6 +280,7 @@ pub struct Curves16Data {
 }
 
 /// `FastEvaluateCurves8` — 8-bit quantized index
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn fast_eval_curves8(input: &[u16], output: &mut [u16], data: &OptData) -> bool {
     let OptData::Curves16(c) = data else {
         return false;
@@ -289,6 +293,7 @@ fn fast_eval_curves8(input: &[u16], output: &mut [u16], data: &OptData) -> bool 
 /// `FastEvaluateCurves16` — direct index; the curve is indexed by scaling
 /// the 16-bit input into the table width (`In16[i]>>4` for 4096-pt,
 /// `>>8` for 256-pt in C — `*len >> 16` covers both).
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 pub(crate) fn fast_eval_curves16(input: &[u16], output: &mut [u16], data: &OptData) -> bool {
     let OptData::Curves16(c) = data else {
         return false;
@@ -322,6 +327,7 @@ fn all_curves_are_linear(stage: &Stage) -> bool {
     curves.iter().all(crate::gamma::is_tone_curve_linear)
 }
 
+#[cfg_attr(has_optimize_attr, optimize(size))]
 fn optimize_by_joining_curves(
     lut: &mut Pipeline,
     _intent: u32,
@@ -439,6 +445,7 @@ pub struct MatShaper8Data {
 }
 
 /// `MatShaperEval16`
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 pub(crate) fn mat_shaper_eval16(input: &[u16], output: &mut [u16], d: &OptData) -> bool {
     let OptData::MatShaper(p) = d else {
         return false;
@@ -593,6 +600,7 @@ fn set_mat_shaper(
 }
 
 /// `OptimizeMatrixShaper` — curves(+matrix)+curves → fused shaper
+#[cfg_attr(has_optimize_attr, optimize(size))]
 fn optimize_matrix_shaper(
     lut: &mut Pipeline,
     intent: u32,
@@ -761,6 +769,7 @@ fn eval16_nop1d(input: u16) -> u16 {
 }
 
 /// `PrelinEval16` — in curves → CLUT → out curves
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 pub(crate) fn prelin_eval16(input: &[u16], output: &mut [u16], d: &OptData) -> bool {
     let OptData::Prelin16(p16) = d else {
         return false;
@@ -1083,6 +1092,7 @@ fn prelin_opt8alloc(
 }
 
 /// `PrelinEval8` — the trilinear-optimized 8-bit CLUT eval
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 pub(crate) fn prelin_eval8(input: &[u16], output: &mut [u16], d: &OptData) -> bool {
     let OptData::Prelin8(p8) = d else {
         return false;
@@ -1160,6 +1170,7 @@ pub(crate) fn prelin_eval8(input: &[u16], output: &mut [u16], d: &OptData) -> bo
 }
 
 /// `OptimizeByComputingLinearization` — prelin + CLUT + postlin resample
+#[cfg_attr(has_optimize_attr, optimize(size))]
 fn optimize_by_computing_linearization(
     lut: &mut Pipeline,
     intent: u32,
@@ -1398,6 +1409,7 @@ fn optimize_by_computing_linearization(
 }
 
 /// `OptimizeByResampling` — resample the whole pipeline into a CLUT
+#[cfg_attr(has_optimize_attr, optimize(size))]
 fn optimize_by_resampling(
     lut: &mut Pipeline,
     intent: u32,

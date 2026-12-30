@@ -1444,476 +1444,485 @@ fn float_curve_mode_options_and_hdr_roundtrip() {
     }
 }
 
-#[test]
-fn hdr_colorspace_pq_roundtrip_tonemap_and_precedence() {
-    let pq_cicp = CicpInfo::new(VideoSignal {
-        colour_primaries: 9,          // BT.2020
-        transfer_characteristics: 16, // PQ (ST 2084)
-        matrix_coefficients: 0,       // Identity / RGB
-        video_full_range_flag: 1,     // Full range
-    });
-    let hagc = HagcMetadata::reference_white_tone_map(2.300_448)
-        .unwrap()
-        .with_hdr_reference_white(203.0)
-        .unwrap();
-    let meta = HdrImageMetadata::new()
-        .with_content_reference_white_nits(203.0)
-        .with_mastering_display_max_nits(1000.0);
+#[cfg(feature = "hdr")]
+mod hdr_tests {
+    use super::*;
+    use lcms::hagc::Metadata as HagcMetadata;
 
-    let prof = Profile::hdr_colorspace("BT.2100 PQ HDR", &pq_cicp, Some(&hagc), Some(&meta), true)
-        .unwrap();
-    assert!(prof.is_hdr_colorspace());
-    assert_eq!(prof.device_class(), ProfileClass::ColorSpace);
-    assert_eq!(prof.cicp_info(), Some(pq_cicp));
-    assert!(prof.hagc().is_some());
-    assert!((prof.hdr_image_metadata().effective_reference_white_nits() - 203.0).abs() < 1e-3);
-    assert!((prof.hdr_image_metadata().effective_mastering_max_nits() - 1000.0).abs() < 1e-3);
-    assert_eq!(prof.header_flags() & 0x3, 0x3);
+    #[test]
+    fn hdr_colorspace_pq_roundtrip_tonemap_and_precedence() {
+        let pq_cicp = CicpInfo::new(VideoSignal {
+            colour_primaries: 9,          // BT.2020
+            transfer_characteristics: 16, // PQ (ST 2084)
+            matrix_coefficients: 0,       // Identity / RGB
+            video_full_range_flag: 1,     // Full range
+        });
+        let hagc = HagcMetadata::reference_white_tone_map(2.300_448)
+            .unwrap()
+            .with_hdr_reference_white(203.0)
+            .unwrap();
+        let meta = HdrImageMetadata::new()
+            .with_content_reference_white_nits(203.0)
+            .with_mastering_display_max_nits(1000.0);
 
-    // SpecExact writer emits 4-byte-aligned 'meta' dictType (ICC.1 §10.9) that
-    // opens cleanly in both SpecExact and Lcms2Exact.
-    let spec_bytes = Profile::with_mode(BehaviorMode::SpecExact)
-        .hdr_colorspace("BT.2100 PQ HDR", &pq_cicp, Some(&hagc), Some(&meta), true)
-        .unwrap()
-        .save()
-        .unwrap();
-    let reopened_spec = Profile::with_mode(BehaviorMode::SpecExact)
-        .open(&spec_bytes)
-        .unwrap();
-    assert!(reopened_spec.is_hdr_colorspace());
-    assert_eq!(reopened_spec.cicp_info(), Some(pq_cicp));
-    assert!(reopened_spec.hagc().is_some());
-    assert!(
-        (reopened_spec
-            .hdr_image_metadata()
-            .effective_reference_white_nits()
-            - 203.0)
-            .abs()
-            < 1e-3
-    );
+        let prof =
+            Profile::hdr_colorspace("BT.2100 PQ HDR", &pq_cicp, Some(&hagc), Some(&meta), true)
+                .unwrap();
+        assert!(prof.is_hdr_colorspace());
+        assert_eq!(prof.device_class(), ProfileClass::ColorSpace);
+        assert_eq!(prof.cicp_info(), Some(pq_cicp));
+        assert!(prof.hagc().is_some());
+        assert!((prof.hdr_image_metadata().effective_reference_white_nits() - 203.0).abs() < 1e-3);
+        assert!((prof.hdr_image_metadata().effective_mastering_max_nits() - 1000.0).abs() < 1e-3);
+        assert_eq!(prof.header_flags() & 0x3, 0x3);
 
-    let bytes = prof.save().unwrap();
-    let reopened = Profile::open(&bytes).unwrap();
-    assert!(reopened.is_hdr_colorspace());
-    assert_eq!(reopened.cicp_info(), Some(pq_cicp));
-    assert!(reopened.hagc().is_some());
+        // SpecExact writer emits 4-byte-aligned 'meta' dictType (ICC.1 §10.9) that
+        // opens cleanly in both SpecExact and Lcms2Exact.
+        let spec_bytes = Profile::with_mode(BehaviorMode::SpecExact)
+            .hdr_colorspace("BT.2100 PQ HDR", &pq_cicp, Some(&hagc), Some(&meta), true)
+            .unwrap()
+            .save()
+            .unwrap();
+        let reopened_spec = Profile::with_mode(BehaviorMode::SpecExact)
+            .open(&spec_bytes)
+            .unwrap();
+        assert!(reopened_spec.is_hdr_colorspace());
+        assert_eq!(reopened_spec.cicp_info(), Some(pq_cicp));
+        assert!(reopened_spec.hagc().is_some());
+        assert!(
+            (reopened_spec
+                .hdr_image_metadata()
+                .effective_reference_white_nits()
+                - 203.0)
+                .abs()
+                < 1e-3
+        );
 
-    let linear_bt2020 = CicpInfo::new(VideoSignal {
-        colour_primaries: 9,
-        transfer_characteristics: 8, // Linear
-        matrix_coefficients: 0,
-        video_full_range_flag: 1,
-    });
-    let lin_prof =
-        Profile::hdr_colorspace("BT.2020 Linear", &linear_bt2020, None, None, false).unwrap();
+        let bytes = prof.save().unwrap();
+        let reopened = Profile::open(&bytes).unwrap();
+        assert!(reopened.is_hdr_colorspace());
+        assert_eq!(reopened.cicp_info(), Some(pq_cicp));
+        assert!(reopened.hagc().is_some());
 
-    // 1. CicpPolicy::HdrColorSpaceOnly + HdrToneMap::None preserves unbounded HDR.
-    // PQ(203/10000) ≈ 0.58069 → 1.0 diffuse white; PQ(1000/10000) ≈ 0.75183 → 4.926; PQ(1.0) → 49.26.
-    let opts_unbounded = PlanOptions::new()
-        .intent(Intent::RelativeColorimetric)
-        .cicp_policy(CicpPolicy::HdrColorSpaceOnly)
-        .hdr_tone_map(HdrToneMap::None);
-    let plan_hdr = Plan::with_options(
-        &reopened,
-        &lin_prof,
-        Format::RGB_FLT,
-        Format::RGB_FLT,
-        &opts_unbounded,
-    )
-    .unwrap();
-    let pq_samples = [
-        [0.0f32, 0.0, 0.0],
-        [0.58069, 0.58069, 0.58069],
-        [0.75183, 0.75183, 0.75183],
-        [1.0, 1.0, 1.0],
-    ];
-    let mut lin_out = [[0.0f32; 3]; 4];
-    plan_hdr.transform_pixels(&pq_samples, &mut lin_out);
-    assert_eq!(lin_out[0], [0.0, 0.0, 0.0]);
-    assert!(
-        (lin_out[1][0] - 1.0).abs() < 1e-3,
-        "203 nits -> 1.0: {:?}",
-        lin_out[1]
-    );
-    assert!(
-        (lin_out[2][0] - (1000.0 / 203.0)).abs() < 5e-3,
-        "1000 nits -> 4.926: {:?}",
-        lin_out[2]
-    );
-    assert!(
-        (lin_out[3][0] - (10000.0 / 203.0)).abs() < 5e-2,
-        "10000 nits -> 49.26: {:?}",
-        lin_out[3]
-    );
-
-    // 16-bit integer input must ALSO avoid 16-bit PCS clipping (Y=4.926 > 1.99997)!
-    let plan_u16 = Plan::with_options(
-        &reopened,
-        &lin_prof,
-        Format::RGB_16,
-        Format::RGB_FLT,
-        &opts_unbounded,
-    )
-    .unwrap();
-    let u16_1000 = [[(0.75183f64 * 65535.0).round() as u16; 3]];
-    let mut flt_1000 = [[0.0f32; 3]];
-    plan_u16.transform_pixels(&u16_1000, &mut flt_1000);
-    assert!(
-        (flt_1000[0][0] - (1000.0 / 203.0)).abs() < 1e-2,
-        "16-bit PQ -> float linear clipped PCS: {:?}",
-        flt_1000[0]
-    );
-
-    // Exact PQ -> PQ roundtrip through unbounded float PCS.
-    let plan_rt = Plan::with_options(
-        &reopened,
-        &reopened,
-        Format::RGB_FLT,
-        Format::RGB_FLT,
-        &opts_unbounded,
-    )
-    .unwrap();
-    let mut pq_rt = [[0.0f32; 3]; 4];
-    plan_rt.transform_pixels(&pq_samples, &mut pq_rt);
-    for (i, (a, b)) in pq_samples.iter().zip(&pq_rt).enumerate() {
-        for c in 0..3 {
-            assert!(
-                (a[c] - b[c]).abs() < 1e-4,
-                "PQ roundtrip[{i}][{c}]: {a:?} vs {b:?}"
-            );
-        }
-    }
-
-    // 2. TargetHeadroom { stops: 0.0 } tone-maps 1000-nit HDR cleanly into [0, 1] SDR.
-    let opts_sdr = PlanOptions::new()
-        .intent(Intent::RelativeColorimetric)
-        .cicp_policy(CicpPolicy::HdrColorSpaceOnly)
-        .hdr_tone_map(HdrToneMap::TargetHeadroom { stops: 0.0 });
-    let plan_sdr = Plan::with_options(
-        &reopened,
-        &lin_prof,
-        Format::RGB_FLT,
-        Format::RGB_FLT,
-        &opts_sdr,
-    )
-    .unwrap();
-    let mut sdr_out = [[0.0f32; 3]; 4];
-    plan_sdr.transform_pixels(&pq_samples, &mut sdr_out);
-    assert!(
-        sdr_out[2][0] > 0.95 && sdr_out[2][0] <= 1.01,
-        "1000 nits -> SDR: {:?}",
-        sdr_out[2]
-    );
-    assert!(
-        sdr_out[3][0] <= 1.01,
-        "10000 nits capped at SDR ceiling: {:?}",
-        sdr_out[3]
-    );
-
-    // 3. CicpPolicy::Ignore uses the backward-compatible SDR AToB0 fallback.
-    let srgb = Profile::srgb();
-    let plan_legacy = Plan::with_options(
-        &reopened,
-        &srgb,
-        Format::RGB_FLT,
-        Format::RGB_FLT,
-        &PlanOptions::new(),
-    )
-    .unwrap();
-    let mut legacy_out = [[0.0f32; 3]; 4];
-    plan_legacy.transform_pixels(&pq_samples, &mut legacy_out);
-    assert!(
-        legacy_out[1][0] > 0.5 && legacy_out[1][0] < 0.95,
-        "legacy AToB0 SDR diffuse white: {:?}",
-        legacy_out[1]
-    );
-    assert!(
-        legacy_out[2][0] >= 0.95 && legacy_out[2][0] <= 1.01,
-        "legacy AToB0 SDR peak: {:?}",
-        legacy_out[2]
-    );
-
-    // 4. Targeting a PCSLab destination automatically applies SDR tone-mapping (L* <= 100).
-    let lab = Profile::lab4();
-    let plan_lab = Plan::with_options(
-        &reopened,
-        &lab,
-        Format::RGB_FLT,
-        Format::LAB_DBL,
-        &opts_unbounded,
-    )
-    .unwrap();
-    let mut lab_out = [[0.0f64; 3]; 4];
-    plan_lab.transform_pixels(&pq_samples, &mut lab_out);
-    assert!(
-        lab_out[2][0] > 95.0 && lab_out[2][0] <= 100.5,
-        "HDR -> Lab auto-SDR L*: {:?}",
-        lab_out[2]
-    );
-}
-
-#[test]
-fn cicp_hlg_cross_channel_ootf_and_roundtrip() {
-    let hlg_cicp = CicpInfo::new(VideoSignal {
-        colour_primaries: 9,          // BT.2020
-        transfer_characteristics: 18, // HLG
-        matrix_coefficients: 0,
-        video_full_range_flag: 1,
-    });
-    let hlg_prof = Profile::hdr_colorspace("BT.2100 HLG", &hlg_cicp, None, None, false).unwrap();
-    let lin_cicp = CicpInfo::new(VideoSignal {
-        colour_primaries: 9,
-        transfer_characteristics: 8,
-        matrix_coefficients: 0,
-        video_full_range_flag: 1,
-    });
-    let lin_prof = Profile::hdr_colorspace("BT.2020 Linear", &lin_cicp, None, None, false).unwrap();
-
-    let opts = PlanOptions::new()
-        .intent(Intent::RelativeColorimetric)
-        .cicp_policy(CicpPolicy::HdrColorSpaceOnly)
-        .hdr_tone_map(HdrToneMap::None);
-
-    // 75% HLG aligns to diffuse white (Y ≈ 1.0 at Lw=1000 / CRWL=203).
-    let to_lin = Plan::with_options(
-        &hlg_prof,
-        &lin_prof,
-        Format::RGB_FLT,
-        Format::RGB_FLT,
-        &opts,
-    )
-    .unwrap();
-    let mut out = [[0.0f32; 3]; 2];
-    to_lin.transform_pixels(&[[0.75f32, 0.75, 0.75], [0.9, 0.3, 0.1]], &mut out);
-    assert!(
-        (out[0][0] - 1.0).abs() < 1e-2,
-        "HLG 75% diffuse white: {:?}",
-        out[0]
-    );
-
-    // Exact HLG -> HLG roundtrip on saturated color (tests cross-channel OOTF + inverse OOTF).
-    let rt = Plan::with_options(
-        &hlg_prof,
-        &hlg_prof,
-        Format::RGB_FLT,
-        Format::RGB_FLT,
-        &opts,
-    )
-    .unwrap();
-    let sat = [[0.9f32, 0.3, 0.1], [0.2, 0.85, 0.6]];
-    let mut sat_rt = [[0.0f32; 3]; 2];
-    rt.transform_pixels(&sat, &mut sat_rt);
-    for (i, (a, b)) in sat.iter().zip(&sat_rt).enumerate() {
-        for c in 0..3 {
-            assert!(
-                (a[c] - b[c]).abs() < 2e-4,
-                "HLG roundtrip[{i}][{c}]: {a:?} vs {b:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn cicp_44byte_custom_primaries_aces_ap0_negative_chromaticity() {
-    // ACES AP0 primaries (negative blue y = -0.077!) with D60 white point.
-    let aces_xy = [0.7347, 0.2653, 0.0, 1.0, 0.0001, -0.077, 0.32168, 0.33767];
-    let aces_cicp = CicpInfo::with_chromaticities(
-        VideoSignal {
-            colour_primaries: 2,
+        let linear_bt2020 = CicpInfo::new(VideoSignal {
+            colour_primaries: 9,
             transfer_characteristics: 8, // Linear
             matrix_coefficients: 0,
             video_full_range_flag: 1,
-        },
-        aces_xy,
-    );
-    let prof = Profile::with_mode(BehaviorMode::SpecExact)
-        .hdr_colorspace("ACES AP0 Linear", &aces_cicp, None, None, false)
+        });
+        let lin_prof =
+            Profile::hdr_colorspace("BT.2020 Linear", &linear_bt2020, None, None, false).unwrap();
+
+        // 1. CicpPolicy::HdrColorSpaceOnly + HdrToneMap::None preserves unbounded HDR.
+        // PQ(203/10000) ≈ 0.58069 → 1.0 diffuse white; PQ(1000/10000) ≈ 0.75183 → 4.926; PQ(1.0) → 49.26.
+        let opts_unbounded = PlanOptions::new()
+            .intent(Intent::RelativeColorimetric)
+            .cicp_policy(CicpPolicy::HdrColorSpaceOnly)
+            .hdr_tone_map(HdrToneMap::None);
+        let plan_hdr = Plan::with_options(
+            &reopened,
+            &lin_prof,
+            Format::RGB_FLT,
+            Format::RGB_FLT,
+            &opts_unbounded,
+        )
         .unwrap();
-    let saved = prof.save().unwrap();
-    let reopened = Profile::with_mode(BehaviorMode::SpecExact)
-        .open(&saved)
-        .unwrap();
-    let got = reopened.cicp_info().unwrap();
-    let got_xy = got.chromaticities.unwrap();
-    for k in 0..8 {
+        let pq_samples = [
+            [0.0f32, 0.0, 0.0],
+            [0.58069, 0.58069, 0.58069],
+            [0.75183, 0.75183, 0.75183],
+            [1.0, 1.0, 1.0],
+        ];
+        let mut lin_out = [[0.0f32; 3]; 4];
+        plan_hdr.transform_pixels(&pq_samples, &mut lin_out);
+        assert_eq!(lin_out[0], [0.0, 0.0, 0.0]);
         assert!(
-            (got_xy[k] - aces_xy[k]).abs() < 2e-5,
-            "coord[{k}]: {} vs {}",
-            got_xy[k],
-            aces_xy[k]
+            (lin_out[1][0] - 1.0).abs() < 1e-3,
+            "203 nits -> 1.0: {:?}",
+            lin_out[1]
+        );
+        assert!(
+            (lin_out[2][0] - (1000.0 / 203.0)).abs() < 5e-3,
+            "1000 nits -> 4.926: {:?}",
+            lin_out[2]
+        );
+        assert!(
+            (lin_out[3][0] - (10000.0 / 203.0)).abs() < 5e-2,
+            "10000 nits -> 49.26: {:?}",
+            lin_out[3]
+        );
+
+        // 16-bit integer input must ALSO avoid 16-bit PCS clipping (Y=4.926 > 1.99997)!
+        let plan_u16 = Plan::with_options(
+            &reopened,
+            &lin_prof,
+            Format::RGB_16,
+            Format::RGB_FLT,
+            &opts_unbounded,
+        )
+        .unwrap();
+        let u16_1000 = [[(0.75183f64 * 65535.0).round() as u16; 3]];
+        let mut flt_1000 = [[0.0f32; 3]];
+        plan_u16.transform_pixels(&u16_1000, &mut flt_1000);
+        assert!(
+            (flt_1000[0][0] - (1000.0 / 203.0)).abs() < 1e-2,
+            "16-bit PQ -> float linear clipped PCS: {:?}",
+            flt_1000[0]
+        );
+
+        // Exact PQ -> PQ roundtrip through unbounded float PCS.
+        let plan_rt = Plan::with_options(
+            &reopened,
+            &reopened,
+            Format::RGB_FLT,
+            Format::RGB_FLT,
+            &opts_unbounded,
+        )
+        .unwrap();
+        let mut pq_rt = [[0.0f32; 3]; 4];
+        plan_rt.transform_pixels(&pq_samples, &mut pq_rt);
+        for (i, (a, b)) in pq_samples.iter().zip(&pq_rt).enumerate() {
+            for c in 0..3 {
+                assert!(
+                    (a[c] - b[c]).abs() < 1e-4,
+                    "PQ roundtrip[{i}][{c}]: {a:?} vs {b:?}"
+                );
+            }
+        }
+
+        // 2. TargetHeadroom { stops: 0.0 } tone-maps 1000-nit HDR cleanly into [0, 1] SDR.
+        let opts_sdr = PlanOptions::new()
+            .intent(Intent::RelativeColorimetric)
+            .cicp_policy(CicpPolicy::HdrColorSpaceOnly)
+            .hdr_tone_map(HdrToneMap::TargetHeadroom { stops: 0.0 });
+        let plan_sdr = Plan::with_options(
+            &reopened,
+            &lin_prof,
+            Format::RGB_FLT,
+            Format::RGB_FLT,
+            &opts_sdr,
+        )
+        .unwrap();
+        let mut sdr_out = [[0.0f32; 3]; 4];
+        plan_sdr.transform_pixels(&pq_samples, &mut sdr_out);
+        assert!(
+            sdr_out[2][0] > 0.95 && sdr_out[2][0] <= 1.01,
+            "1000 nits -> SDR: {:?}",
+            sdr_out[2]
+        );
+        assert!(
+            sdr_out[3][0] <= 1.01,
+            "10000 nits capped at SDR ceiling: {:?}",
+            sdr_out[3]
+        );
+
+        // 3. CicpPolicy::Ignore uses the backward-compatible SDR AToB0 fallback.
+        let srgb = Profile::srgb();
+        let plan_legacy = Plan::with_options(
+            &reopened,
+            &srgb,
+            Format::RGB_FLT,
+            Format::RGB_FLT,
+            &PlanOptions::new(),
+        )
+        .unwrap();
+        let mut legacy_out = [[0.0f32; 3]; 4];
+        plan_legacy.transform_pixels(&pq_samples, &mut legacy_out);
+        assert!(
+            legacy_out[1][0] > 0.5 && legacy_out[1][0] < 0.95,
+            "legacy AToB0 SDR diffuse white: {:?}",
+            legacy_out[1]
+        );
+        assert!(
+            legacy_out[2][0] >= 0.95 && legacy_out[2][0] <= 1.01,
+            "legacy AToB0 SDR peak: {:?}",
+            legacy_out[2]
+        );
+
+        // 4. Targeting a PCSLab destination automatically applies SDR tone-mapping (L* <= 100).
+        let lab = Profile::lab4();
+        let plan_lab = Plan::with_options(
+            &reopened,
+            &lab,
+            Format::RGB_FLT,
+            Format::LAB_DBL,
+            &opts_unbounded,
+        )
+        .unwrap();
+        let mut lab_out = [[0.0f64; 3]; 4];
+        plan_lab.transform_pixels(&pq_samples, &mut lab_out);
+        assert!(
+            lab_out[2][0] > 95.0 && lab_out[2][0] <= 100.5,
+            "HDR -> Lab auto-SDR L*: {:?}",
+            lab_out[2]
         );
     }
 
-    // D60 white [1, 1, 1] in ACES AP0 must map to D50 PCSXYZ (0.9642, 1.0, 0.8249).
-    let xyz = Profile::with_mode(BehaviorMode::SpecExact).xyz();
-    let opts = PlanOptions::new()
-        .intent(Intent::RelativeColorimetric)
-        .cicp_policy(CicpPolicy::HdrColorSpaceOnly)
-        .hdr_tone_map(HdrToneMap::None);
-    let plan =
-        Plan::with_options(&reopened, &xyz, Format::RGB_FLT, Format::XYZ_DBL, &opts).unwrap();
-    let mut out = [[0.0f64; 3]];
-    plan.transform_pixels(&[[1.0f32, 1.0, 1.0]], &mut out);
-    assert!((out[0][0] - 0.9642).abs() < 5e-4, "X: {:?}", out[0]);
-    assert!((out[0][1] - 1.0000).abs() < 5e-4, "Y: {:?}", out[0]);
-    assert!((out[0][2] - 0.8249).abs() < 5e-4, "Z: {:?}", out[0]);
-}
-
-#[test]
-fn cicp_display_profile_policy_and_narrow_range() {
-    // Display profile whose matrix/TRC is sRGB, but carries a BT.2100 PQ 'cicp' tag.
-    let mut disp = Profile::with_mode(BehaviorMode::SpecExact).srgb();
-    disp.write_tag(
-        Tag::CICP,
-        VideoSignal {
-            colour_primaries: 9,
-            transfer_characteristics: 16,
+    #[test]
+    fn cicp_hlg_cross_channel_ootf_and_roundtrip() {
+        let hlg_cicp = CicpInfo::new(VideoSignal {
+            colour_primaries: 9,          // BT.2020
+            transfer_characteristics: 18, // HLG
             matrix_coefficients: 0,
             video_full_range_flag: 1,
-        },
-    )
-    .unwrap();
-    assert!(!disp.is_hdr_colorspace()); // Display class, not ColorSpace!
+        });
+        let hlg_prof =
+            Profile::hdr_colorspace("BT.2100 HLG", &hlg_cicp, None, None, false).unwrap();
+        let lin_cicp = CicpInfo::new(VideoSignal {
+            colour_primaries: 9,
+            transfer_characteristics: 8,
+            matrix_coefficients: 0,
+            video_full_range_flag: 1,
+        });
+        let lin_prof =
+            Profile::hdr_colorspace("BT.2020 Linear", &lin_cicp, None, None, false).unwrap();
 
-    let srgb = Profile::with_mode(BehaviorMode::SpecExact).srgb();
-    let px = [[0.58069f32, 0.58069, 0.58069]];
-
-    // Ignore & HdrColorSpaceOnly must BOTH use the sRGB Display matrix/TRC (≈ 0.58069 out).
-    for policy in [CicpPolicy::Ignore, CicpPolicy::HdrColorSpaceOnly] {
         let opts = PlanOptions::new()
             .intent(Intent::RelativeColorimetric)
-            .cicp_policy(policy);
-        let plan =
-            Plan::with_options(&disp, &srgb, Format::RGB_FLT, Format::RGB_FLT, &opts).unwrap();
-        let mut out = [[0.0f32; 3]];
-        plan.transform_pixels(&px, &mut out);
+            .cicp_policy(CicpPolicy::HdrColorSpaceOnly)
+            .hdr_tone_map(HdrToneMap::None);
+
+        // 75% HLG aligns to diffuse white (Y ≈ 1.0 at Lw=1000 / CRWL=203).
+        let to_lin = Plan::with_options(
+            &hlg_prof,
+            &lin_prof,
+            Format::RGB_FLT,
+            Format::RGB_FLT,
+            &opts,
+        )
+        .unwrap();
+        let mut out = [[0.0f32; 3]; 2];
+        to_lin.transform_pixels(&[[0.75f32, 0.75, 0.75], [0.9, 0.3, 0.1]], &mut out);
         assert!(
-            (out[0][0] - 0.58069).abs() < 2e-3,
-            "{policy:?} should follow sRGB TRC: {:?}",
+            (out[0][0] - 1.0).abs() < 1e-2,
+            "HLG 75% diffuse white: {:?}",
             out[0]
         );
+
+        // Exact HLG -> HLG roundtrip on saturated color (tests cross-channel OOTF + inverse OOTF).
+        let rt = Plan::with_options(
+            &hlg_prof,
+            &hlg_prof,
+            Format::RGB_FLT,
+            Format::RGB_FLT,
+            &opts,
+        )
+        .unwrap();
+        let sat = [[0.9f32, 0.3, 0.1], [0.2, 0.85, 0.6]];
+        let mut sat_rt = [[0.0f32; 3]; 2];
+        rt.transform_pixels(&sat, &mut sat_rt);
+        for (i, (a, b)) in sat.iter().zip(&sat_rt).enumerate() {
+            for c in 0..3 {
+                assert!(
+                    (a[c] - b[c]).abs() < 2e-4,
+                    "HLG roundtrip[{i}][{c}]: {a:?} vs {b:?}"
+                );
+            }
+        }
     }
 
-    // PreferCicp must execute PQ (0.58069 PQ ≈ 203 nits = 1.0 sRGB white!).
-    let opts_pref = PlanOptions::new()
-        .intent(Intent::RelativeColorimetric)
-        .cicp_policy(CicpPolicy::PreferCicp);
-    let plan_pref =
-        Plan::with_options(&disp, &srgb, Format::RGB_FLT, Format::RGB_FLT, &opts_pref).unwrap();
-    let mut out_pref = [[0.0f32; 3]];
-    plan_pref.transform_pixels(&px, &mut out_pref);
-    assert!(
-        (out_pref[0][0] - 1.0).abs() < 2e-3,
-        "PreferCicp PQ 0.58069 -> white: {:?}",
-        out_pref[0]
-    );
+    #[test]
+    fn cicp_44byte_custom_primaries_aces_ap0_negative_chromaticity() {
+        // ACES AP0 primaries (negative blue y = -0.077!) with D60 white point.
+        let aces_xy = [0.7347, 0.2653, 0.0, 1.0, 0.0001, -0.077, 0.32168, 0.33767];
+        let aces_cicp = CicpInfo::with_chromaticities(
+            VideoSignal {
+                colour_primaries: 2,
+                transfer_characteristics: 8, // Linear
+                matrix_coefficients: 0,
+                video_full_range_flag: 1,
+            },
+            aces_xy,
+        );
+        let prof = Profile::with_mode(BehaviorMode::SpecExact)
+            .hdr_colorspace("ACES AP0 Linear", &aces_cicp, None, None, false)
+            .unwrap();
+        let saved = prof.save().unwrap();
+        let reopened = Profile::with_mode(BehaviorMode::SpecExact)
+            .open(&saved)
+            .unwrap();
+        let got = reopened.cicp_info().unwrap();
+        let got_xy = got.chromaticities.unwrap();
+        for k in 0..8 {
+            assert!(
+                (got_xy[k] - aces_xy[k]).abs() < 2e-5,
+                "coord[{k}]: {} vs {}",
+                got_xy[k],
+                aces_xy[k]
+            );
+        }
 
-    // Narrow-range sRGB (1-13-0-0): 16 -> 0, 235 -> 255.
-    let mut narrow = Profile::with_mode(BehaviorMode::SpecExact).srgb();
-    narrow
-        .write_tag(
+        // D60 white [1, 1, 1] in ACES AP0 must map to D50 PCSXYZ (0.9642, 1.0, 0.8249).
+        let xyz = Profile::with_mode(BehaviorMode::SpecExact).xyz();
+        let opts = PlanOptions::new()
+            .intent(Intent::RelativeColorimetric)
+            .cicp_policy(CicpPolicy::HdrColorSpaceOnly)
+            .hdr_tone_map(HdrToneMap::None);
+        let plan =
+            Plan::with_options(&reopened, &xyz, Format::RGB_FLT, Format::XYZ_DBL, &opts).unwrap();
+        let mut out = [[0.0f64; 3]];
+        plan.transform_pixels(&[[1.0f32, 1.0, 1.0]], &mut out);
+        assert!((out[0][0] - 0.9642).abs() < 5e-4, "X: {:?}", out[0]);
+        assert!((out[0][1] - 1.0000).abs() < 5e-4, "Y: {:?}", out[0]);
+        assert!((out[0][2] - 0.8249).abs() < 5e-4, "Z: {:?}", out[0]);
+    }
+
+    #[test]
+    fn cicp_display_profile_policy_and_narrow_range() {
+        // Display profile whose matrix/TRC is sRGB, but carries a BT.2100 PQ 'cicp' tag.
+        let mut disp = Profile::with_mode(BehaviorMode::SpecExact).srgb();
+        disp.write_tag(
+            Tag::CICP,
+            VideoSignal {
+                colour_primaries: 9,
+                transfer_characteristics: 16,
+                matrix_coefficients: 0,
+                video_full_range_flag: 1,
+            },
+        )
+        .unwrap();
+        assert!(!disp.is_hdr_colorspace()); // Display class, not ColorSpace!
+
+        let srgb = Profile::with_mode(BehaviorMode::SpecExact).srgb();
+        let px = [[0.58069f32, 0.58069, 0.58069]];
+
+        // Ignore & HdrColorSpaceOnly must BOTH use the sRGB Display matrix/TRC (≈ 0.58069 out).
+        for policy in [CicpPolicy::Ignore, CicpPolicy::HdrColorSpaceOnly] {
+            let opts = PlanOptions::new()
+                .intent(Intent::RelativeColorimetric)
+                .cicp_policy(policy);
+            let plan =
+                Plan::with_options(&disp, &srgb, Format::RGB_FLT, Format::RGB_FLT, &opts).unwrap();
+            let mut out = [[0.0f32; 3]];
+            plan.transform_pixels(&px, &mut out);
+            assert!(
+                (out[0][0] - 0.58069).abs() < 2e-3,
+                "{policy:?} should follow sRGB TRC: {:?}",
+                out[0]
+            );
+        }
+
+        // PreferCicp must execute PQ (0.58069 PQ ≈ 203 nits = 1.0 sRGB white!).
+        let opts_pref = PlanOptions::new()
+            .intent(Intent::RelativeColorimetric)
+            .cicp_policy(CicpPolicy::PreferCicp);
+        let plan_pref =
+            Plan::with_options(&disp, &srgb, Format::RGB_FLT, Format::RGB_FLT, &opts_pref).unwrap();
+        let mut out_pref = [[0.0f32; 3]];
+        plan_pref.transform_pixels(&px, &mut out_pref);
+        assert!(
+            (out_pref[0][0] - 1.0).abs() < 2e-3,
+            "PreferCicp PQ 0.58069 -> white: {:?}",
+            out_pref[0]
+        );
+
+        // Narrow-range sRGB (1-13-0-0): 16 -> 0, 235 -> 255.
+        let mut narrow = Profile::with_mode(BehaviorMode::SpecExact).srgb();
+        narrow
+            .write_tag(
+                Tag::CICP,
+                VideoSignal {
+                    colour_primaries: 1,
+                    transfer_characteristics: 13,
+                    matrix_coefficients: 0,
+                    video_full_range_flag: 0,
+                },
+            )
+            .unwrap();
+        let plan_narrow =
+            Plan::with_options(&narrow, &srgb, Format::RGB_8, Format::RGB_8, &opts_pref).unwrap();
+        let mut out_narrow = [[0u8; 3]; 2];
+        plan_narrow.transform_pixels(&[[16u8, 16, 16], [235, 235, 235]], &mut out_narrow);
+        assert_eq!(out_narrow[0], [0, 0, 0]);
+        assert_eq!(out_narrow[1], [255, 255, 255]);
+    }
+
+    #[test]
+    fn spec_default_accepts_v43_profile_with_cicp() {
+        let mut p = Profile::with_mode(BehaviorMode::SpecExact).srgb();
+        p.write_tag(
             Tag::CICP,
             VideoSignal {
                 colour_primaries: 1,
                 transfer_characteristics: 13,
                 matrix_coefficients: 0,
-                video_full_range_flag: 0,
+                video_full_range_flag: 1,
             },
         )
         .unwrap();
-    let plan_narrow =
-        Plan::with_options(&narrow, &srgb, Format::RGB_8, Format::RGB_8, &opts_pref).unwrap();
-    let mut out_narrow = [[0u8; 3]; 2];
-    plan_narrow.transform_pixels(&[[16u8, 16, 16], [235, 235, 235]], &mut out_narrow);
-    assert_eq!(out_narrow[0], [0, 0, 0]);
-    assert_eq!(out_narrow[1], [255, 255, 255]);
-}
+        let mut bytes = p.save().unwrap();
+        // Stamp ICC v4.3 (0x04300000) in header bytes 8..12 (common in real-world Apple/Chrome profiles).
+        bytes[8..12].copy_from_slice(&0x0430_0000u32.to_be_bytes());
+        assert!(
+            Profile::with_mode(BehaviorMode::SpecExact)
+                .open(&bytes)
+                .is_err()
+        );
+        let opened = Profile::with_mode(BehaviorMode::SpecDefault)
+            .open(&bytes)
+            .unwrap();
+        assert!(opened.cicp_info().is_some());
+    }
 
-#[test]
-fn spec_default_accepts_v43_profile_with_cicp() {
-    let mut p = Profile::with_mode(BehaviorMode::SpecExact).srgb();
-    p.write_tag(
-        Tag::CICP,
-        VideoSignal {
-            colour_primaries: 1,
-            transfer_characteristics: 13,
+    #[test]
+    fn hdr_colorspace_mdcv_3field_cll_ccv_and_required_tags_check() {
+        let bt2100_pq = CicpInfo::new(VideoSignal {
+            colour_primaries: 9,
+            transfer_characteristics: 16,
             matrix_coefficients: 0,
             video_full_range_flag: 1,
-        },
-    )
-    .unwrap();
-    let mut bytes = p.save().unwrap();
-    // Stamp ICC v4.3 (0x04300000) in header bytes 8..12 (common in real-world Apple/Chrome profiles).
-    bytes[8..12].copy_from_slice(&0x0430_0000u32.to_be_bytes());
-    assert!(
-        Profile::with_mode(BehaviorMode::SpecExact)
-            .open(&bytes)
-            .is_err()
-    );
-    let opened = Profile::with_mode(BehaviorMode::SpecDefault)
-        .open(&bytes)
-        .unwrap();
-    assert!(opened.cicp_info().is_some());
-}
+        });
+        let meta = HdrImageMetadata::new()
+            .with_content_reference_white_nits(203.0)
+            .with_mastering_display(4000.0, 0.005, 9)
+            .with_content_light_level(1200.0, 400.0, 9)
+            .with_content_color_volume(1200.0, 350.0, 0.01, 9);
 
-#[test]
-fn hdr_colorspace_mdcv_3field_cll_ccv_and_required_tags_check() {
-    let bt2100_pq = CicpInfo::new(VideoSignal {
-        colour_primaries: 9,
-        transfer_characteristics: 16,
-        matrix_coefficients: 0,
-        video_full_range_flag: 1,
-    });
-    let meta = HdrImageMetadata::new()
-        .with_content_reference_white_nits(203.0)
-        .with_mastering_display(4000.0, 0.005, 9)
-        .with_content_light_level(1200.0, 400.0, 9)
-        .with_content_color_volume(1200.0, 350.0, 0.01, 9);
+        let prof = Profile::with_mode(BehaviorMode::SpecExact)
+            .hdr_colorspace("BT.2100 PQ 4000-nit", &bt2100_pq, None, Some(&meta), false)
+            .unwrap();
+        assert!(prof.is_hdr_colorspace());
+        assert!(prof.has_hdr_colorspace_required_tags());
 
-    let prof = Profile::with_mode(BehaviorMode::SpecExact)
-        .hdr_colorspace("BT.2100 PQ 4000-nit", &bt2100_pq, None, Some(&meta), false)
-        .unwrap();
-    assert!(prof.is_hdr_colorspace());
-    assert!(prof.has_hdr_colorspace_required_tags());
+        let saved = prof.save().unwrap();
+        let reopened = Profile::with_mode(BehaviorMode::SpecExact)
+            .open(&saved)
+            .unwrap();
+        assert!(reopened.is_hdr_colorspace());
+        assert!(reopened.has_hdr_colorspace_required_tags());
 
-    let saved = prof.save().unwrap();
-    let reopened = Profile::with_mode(BehaviorMode::SpecExact)
-        .open(&saved)
-        .unwrap();
-    assert!(reopened.is_hdr_colorspace());
-    assert!(reopened.has_hdr_colorspace_required_tags());
+        let got = reopened.hdr_image_metadata();
+        assert_eq!(got.content_reference_white_nits, Some(203.0));
+        assert_eq!(got.mastering_display_max_nits, Some(4000.0));
+        assert_eq!(got.mastering_display_min_nits, Some(0.005));
+        assert_eq!(got.mastering_display_primaries, Some(9));
+        assert_eq!(got.content_light_level_max_nits, Some(1200.0));
+        assert_eq!(got.content_light_level_avg_nits, Some(400.0));
+        assert_eq!(got.content_light_level_primaries, Some(9));
+        assert_eq!(got.content_color_volume_max_nits, Some(1200.0));
+        assert_eq!(got.content_color_volume_avg_nits, Some(350.0));
+        assert_eq!(got.content_color_volume_min_nits, Some(0.01));
+        assert_eq!(got.content_color_volume_primaries, Some(9));
 
-    let got = reopened.hdr_image_metadata();
-    assert_eq!(got.content_reference_white_nits, Some(203.0));
-    assert_eq!(got.mastering_display_max_nits, Some(4000.0));
-    assert_eq!(got.mastering_display_min_nits, Some(0.005));
-    assert_eq!(got.mastering_display_primaries, Some(9));
-    assert_eq!(got.content_light_level_max_nits, Some(1200.0));
-    assert_eq!(got.content_light_level_avg_nits, Some(400.0));
-    assert_eq!(got.content_light_level_primaries, Some(9));
-    assert_eq!(got.content_color_volume_max_nits, Some(1200.0));
-    assert_eq!(got.content_color_volume_avg_nits, Some(350.0));
-    assert_eq!(got.content_color_volume_min_nits, Some(0.01));
-    assert_eq!(got.content_color_volume_primaries, Some(9));
-
-    // Confirm a conforming 3-field 4,000-nit MDCV profile does NOT fall back to
-    // 1,000 nits in RWTMO: PQ 1,000 nits sits below 1.0 SDR white while PQ 4,000
-    // nits rises above it.
-    let srgb = Profile::with_mode(BehaviorMode::SpecExact).srgb();
-    let opts = PlanOptions::new()
-        .intent(Intent::RelativeColorimetric)
-        .cicp_policy(CicpPolicy::HdrColorSpaceOnly)
-        .hdr_tone_map(HdrToneMap::TargetHeadroom { stops: 0.0 });
-    let plan =
-        Plan::with_options(&reopened, &srgb, Format::RGB_FLT, Format::RGB_FLT, &opts).unwrap();
-    let mut out_1000 = [[0.0f32; 3]];
-    let mut out_4000 = [[0.0f32; 3]];
-    plan.transform_pixels(&[[0.751827f32, 0.751827, 0.751827]], &mut out_1000);
-    plan.transform_pixels(&[[0.902572f32, 0.902572, 0.902572]], &mut out_4000);
-    assert!(
-        out_1000[0][0] < 0.98 && out_4000[0][0] > out_1000[0][0],
-        "4000-nit MDCV should keep 1000 nits below SDR white: 1000={:?} 4000={:?}",
-        out_1000[0],
-        out_4000[0]
-    );
+        // Confirm a conforming 3-field 4,000-nit MDCV profile does NOT fall back to
+        // 1,000 nits in RWTMO: PQ 1,000 nits sits below 1.0 SDR white while PQ 4,000
+        // nits rises above it.
+        let srgb = Profile::with_mode(BehaviorMode::SpecExact).srgb();
+        let opts = PlanOptions::new()
+            .intent(Intent::RelativeColorimetric)
+            .cicp_policy(CicpPolicy::HdrColorSpaceOnly)
+            .hdr_tone_map(HdrToneMap::TargetHeadroom { stops: 0.0 });
+        let plan =
+            Plan::with_options(&reopened, &srgb, Format::RGB_FLT, Format::RGB_FLT, &opts).unwrap();
+        let mut out_1000 = [[0.0f32; 3]];
+        let mut out_4000 = [[0.0f32; 3]];
+        plan.transform_pixels(&[[0.751827f32, 0.751827, 0.751827]], &mut out_1000);
+        plan.transform_pixels(&[[0.902572f32, 0.902572, 0.902572]], &mut out_4000);
+        assert!(
+            out_1000[0][0] < 0.98 && out_4000[0][0] > out_1000[0][0],
+            "4000-nit MDCV should keep 1000 nits below SDR white: 1000={:?} 4000={:?}",
+            out_1000[0],
+            out_4000[0]
+        );
+    }
 }

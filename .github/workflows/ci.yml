@@ -50,9 +50,9 @@ jobs:
         with:
           workspaces: rust
       - name: Workspace tests, C-parity and lcms2 surfaces
-        run: cargo test --workspace --features "little-cms-api lcms2-api"
+        run: cargo test --workspace --features "little-cms-api lcms2-api hdr"
       - name: Doc tests
-        run: cargo test -p lcms --doc --features "little-cms-api lcms2-api"
+        run: cargo test -p lcms --doc --features "little-cms-api lcms2-api hdr"
 
   # The supported surface (lcms::api and the lcms2 layer) on every required
   # platform: pure-Rust test targets only (api_c_parity runs in `parity`).
@@ -88,6 +88,8 @@ jobs:
         run: cargo test -p lcms --doc
       - name: lcms2 compatibility layer
         run: cargo test -p lcms --features lcms2-api --test lcms2_compat
+      - name: HDR / CICP / HAGC feature
+        run: cargo test -p lcms --features hdr --lib --test api
       - name: Tests (math-rust provider)
         run: cargo test -p lcms --no-default-features --features math-rust --lib --test api --test api_pulse
 
@@ -127,7 +129,7 @@ jobs:
           workspaces: rust
           key: msrv
       - name: Build the library on the minimum supported Rust
-        run: cargo build -p lcms --features "little-cms-api lcms2-api"
+        run: cargo build -p lcms --features "little-cms-api lcms2-api hdr"
 
   lint:
     name: Lint, docs and API snapshots
@@ -147,8 +149,8 @@ jobs:
           workspaces: rust
       - name: Format
         run: cargo fmt --check -p lcms -p lcms2-ffi -p lcms-cref
-      - name: Clippy (both surfaces)
-        run: cargo clippy --workspace --all-targets --features little-cms-api,lcms2-api -- -D warnings
+      - name: Clippy (all surface features)
+        run: cargo clippy --workspace --all-targets --features little-cms-api,lcms2-api,hdr -- -D warnings
       - name: Clippy (default features)
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Clippy (math-zen only)
@@ -164,7 +166,7 @@ jobs:
       - name: Docs
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc -p lcms --no-deps --features lcms2-api
+        run: cargo doc -p lcms --no-deps --features "lcms2-api hdr"
       - name: Public API snapshots are current
         run: just api-doc-check
 

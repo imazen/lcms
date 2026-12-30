@@ -1060,6 +1060,7 @@ pub fn build_segmented_tone_curve(
 }
 
 /// `cmsBuildTabulatedToneCurveFloat`
+#[cfg_attr(has_optimize_attr, optimize(size))]
 pub fn build_tabulated_tone_curve_float(
     ctx: Option<&Context>,
     values: &[f32],

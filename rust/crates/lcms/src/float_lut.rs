@@ -760,6 +760,7 @@ impl FloatMatrixShaper {
         output
     }
 
+    #[cfg_attr(has_optimize_attr, optimize(speed))]
     pub(crate) fn eval_rows<const CH: usize>(
         &self,
         pipeline: &Pipeline,

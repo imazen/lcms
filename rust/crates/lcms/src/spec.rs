@@ -143,6 +143,7 @@ pub(crate) fn bind_curves(object: &mut TagObject, kind: u32) -> bool {
 }
 
 /// Keep the C tag readers inside the tag's declared byte extent.
+#[cfg_attr(has_optimize_attr, optimize(size))]
 pub(crate) fn decode_tag(
     icc: &IccProfile,
     handler: &TagTypeHandler,

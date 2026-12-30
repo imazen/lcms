@@ -716,6 +716,7 @@ pub(crate) fn bilinear_interp16(input: &[u16], output: &mut [u16], p: &InterpPar
 
 /// `TrilinearInterpFloat` — trilinear, float.
 #[inline]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 pub(crate) fn trilinear_interp_float(input: &[f32], output: &mut [f32], p: &InterpParams) {
     let lut_table = p.table_f32();
     let total_out = p.n_outputs as usize;
@@ -783,6 +784,7 @@ pub(crate) fn trilinear_interp_float(input: &[f32], output: &mut [f32], p: &Inte
 
 /// `TrilinearInterp16` — trilinear, fixed point.
 #[inline]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 pub(crate) fn trilinear_interp16(input: &[u16], output: &mut [u16], p: &InterpParams) {
     let lut_table = p.table_u16();
     let total_out = p.n_outputs as usize;
@@ -854,6 +856,7 @@ pub(crate) fn trilinear_interp16(input: &[u16], output: &mut [u16], p: &InterpPa
 
 /// `TetrahedralInterpFloat` — Sakamoto tetrahedral interpolation, float.
 #[inline]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 pub(crate) fn tetrahedral_interp_float(input: &[f32], output: &mut [f32], p: &InterpParams) {
     let lut_table = p.table_f32();
     let total_out = p.n_outputs as usize;
@@ -952,6 +955,7 @@ pub(crate) fn tetrahedral_interp_float(input: &[f32], output: &mut [f32], p: &In
 /// `t = Rest+0x8001; x = (t + (t>>16)) >> 16` — off by one at 0x7fff/0x17ffe,
 /// which is C's actual behaviour and is preserved.
 #[inline]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 pub(crate) fn tetrahedral_interp16(input: &[u16], output: &mut [u16], p: &InterpParams) {
     let lut_table = p.table_u16();
     let mut total_out = p.n_outputs as usize;
@@ -1140,6 +1144,7 @@ pub(crate) fn corner_u64(cell: &[u16], off: usize, last: usize) -> u64 {
 /// fused-path kernel. Identical index math and 6-arm selection; the
 /// per-corner blocks load as single u64s instead of per-channel u16s.
 #[inline]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 pub(crate) fn tetra3_interp16(vin: [u16; 3], p: &InterpParams) -> [u16; 3] {
     let lut_table = p.table_u16();
 
@@ -2266,6 +2271,7 @@ pub(crate) fn eval16_trilinear_v3(
 
 /// `Eval4Inputs` — CMYK: two tetrahedral cells + linear blend, fixed point.
 #[inline]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 pub(crate) fn eval4_inputs(input: &[u16], output: &mut [u16], p: &InterpParams) {
     let lut_table = p.table_u16();
     let mut tmp1 = [0u16; MAX_STAGE_CHANNELS];
@@ -2514,6 +2520,7 @@ pub(crate) fn eval4_inputs(input: &[u16], output: &mut [u16], p: &InterpParams) 
 
 /// `Eval4InputsFloat` — two tetrahedral evals + lerp, float.
 #[inline]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 pub(crate) fn eval4_inputs_float(input: &[f32], output: &mut [f32], p: &InterpParams) {
     let lut_table = p.table_f32();
     let mut tmp1 = [0.0f32; MAX_STAGE_CHANNELS];

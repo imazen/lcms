@@ -221,7 +221,6 @@ pub const lcms2::PixelFormat::YUV_8_PLANAR: lcms2::PixelFormat
 pub const lcms2::PixelFormat::Yxy_16: lcms2::PixelFormat
 pub enum lcms2::ColorSpaceSignature
 pub enum lcms2::ColorimetricIntentImageState
-pub enum lcms2::Error
 pub enum lcms2::InfoType
 pub enum lcms2::ProfileClassSignature
 pub enum lcms2::TagSignature
