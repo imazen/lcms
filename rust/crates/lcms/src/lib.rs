@@ -20,6 +20,10 @@
 //!   `math-zen` produces bit-identical output on every target.
 //! - `math-libm` / `math-rust`: pure-Rust `libm` or host-`std` math backends.
 //! - `lcms2-api`: migration facade matching the `lcms2` crate (`lcms::lcms2`).
+//! - `hdr`: opt-in ICC.1 CICP HDR transforms, 44-byte custom primaries,
+//!   SMPTE ST 2094-50:2026 / ICC `'HAGC'` & ISO 22028-5 RWTMO (`lcms::hagc`),
+//!   HDR Image `'meta'` (`CRWL`/`MDCV`/`CLL`/`CCV`), and Clause 8.7.1 HDR
+//!   ColorSpace Profile authoring (default off).
 //! - `little-cms-api`: C-shaped 1:1 parity surface (`lcms::*`).
 
 #![forbid(unsafe_code)]
@@ -84,6 +88,8 @@ pub mod cgats;
 #[cfg(not(feature = "little-cms-api"))]
 #[allow(dead_code)]
 pub(crate) mod cgats;
+#[cfg(feature = "hdr")]
+pub(crate) mod cicp_hdr;
 #[cfg(feature = "little-cms-api")]
 pub mod context;
 #[cfg(not(feature = "little-cms-api"))]
@@ -110,6 +116,8 @@ pub mod gbd;
 #[allow(dead_code)]
 pub(crate) mod gbd;
 pub(crate) mod gmath;
+#[cfg(feature = "hdr")]
+pub mod hagc;
 #[cfg(feature = "little-cms-api")]
 pub mod half;
 #[cfg(not(feature = "little-cms-api"))]

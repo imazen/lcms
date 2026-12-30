@@ -2524,6 +2524,7 @@ fn type_lut8_write(_s: &TagTypeHandler, io: &mut IoHandler, p: &TagObject, _n: u
 }
 
 /// `Type_LUT16_Read` — mft2
+#[cfg_attr(has_optimize_attr, optimize(size))]
 fn type_lut16_read(
     _s: &TagTypeHandler,
     io: &mut IoHandler,
@@ -2589,6 +2590,7 @@ fn type_lut16_read(
 }
 
 /// `Type_LUT16_Write`
+#[cfg_attr(has_optimize_attr, optimize(size))]
 fn type_lut16_write(_s: &TagTypeHandler, io: &mut IoHandler, p: &TagObject, _n: u32) -> bool {
     let (TagObject::Lut16(lut)
     | TagObject::Lut8(lut)
@@ -3442,6 +3444,7 @@ fn read_segmented_curve(_s: &TagTypeHandler, io: &mut IoHandler) -> Option<ToneC
 }
 
 /// `Type_MPEcurve_Read` — position table of segmented curves
+#[cfg_attr(has_optimize_attr, optimize(size))]
 fn type_mpe_curve_read(
     s: &TagTypeHandler,
     io: &mut IoHandler,
@@ -3862,6 +3865,7 @@ fn read_mpe_elem(
 }
 
 /// `Type_MPE_Read` — 'mpet' container
+#[cfg_attr(has_optimize_attr, optimize(size))]
 fn type_mpe_read(
     s: &TagTypeHandler,
     io: &mut IoHandler,
@@ -3904,6 +3908,7 @@ fn type_mpe_read(
 }
 
 /// `Type_MPE_Write` — hand-rolled directory back-patch (no position table)
+#[cfg_attr(has_optimize_attr, optimize(size))]
 fn type_mpe_write(s: &TagTypeHandler, io: &mut IoHandler, p: &TagObject, _n: u32) -> bool {
     let (TagObject::Mpe(lut)
     | TagObject::LutA2B(lut)

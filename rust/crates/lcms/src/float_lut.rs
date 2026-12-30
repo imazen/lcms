@@ -760,6 +760,7 @@ impl FloatMatrixShaper {
         output
     }
 
+    #[cfg_attr(has_optimize_attr, optimize(speed))]
     pub(crate) fn eval_rows<const CH: usize>(
         &self,
         pipeline: &Pipeline,
@@ -1583,6 +1584,7 @@ fn eval_general_kernel<T: F32x8Convert, const CH: usize>(
 
 #[allow(clippy::too_many_arguments)]
 #[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn run_fast_rgb3(
     token: Token,
     shaper: &FloatMatrixShaper,
@@ -1612,6 +1614,7 @@ fn run_fast_rgb3(
 
 #[allow(clippy::too_many_arguments)]
 #[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn run_fast_rgba4(
     token: Token,
     shaper: &FloatMatrixShaper,
@@ -1641,6 +1644,7 @@ fn run_fast_rgba4(
 
 #[allow(clippy::too_many_arguments)]
 #[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn run_fast_hdr_rgb3(
     token: Token,
     shaper: &FloatMatrixShaper,
@@ -1677,6 +1681,7 @@ fn run_fast_hdr_rgb3(
 
 #[allow(clippy::too_many_arguments)]
 #[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn run_fast_hdr_rgba4(
     token: Token,
     shaper: &FloatMatrixShaper,
@@ -1772,6 +1777,7 @@ fn eval_general_dispatch<T: F32x8Convert, const CH: usize>(
 
 #[allow(clippy::too_many_arguments)]
 #[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn run_general_rgb3(
     token: Token,
     shaper: &FloatMatrixShaper,
@@ -1791,6 +1797,7 @@ fn run_general_rgb3(
 
 #[allow(clippy::too_many_arguments)]
 #[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn run_general_rgba4(
     token: Token,
     shaper: &FloatMatrixShaper,

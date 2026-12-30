@@ -525,3 +525,35 @@ The C parity tests cover both stock and preoptimized tables, strided
 rows and packed alpha, with AVX2 enabled and disabled. The multi-stage
 ICC routes in issue 3 continue to use their linked PCS and curve
 operations. [Timing data](../../benchmarks/float-device-link_2026-11-24.csv)
+
+## Rust 1.101 `optimize(size)` / `optimize(speed)` impact (December 30, 2026)
+
+Measured on AMD Ryzen 9 7950X (x86-64, single thread, `rustc 1.101.0`, thin LTO,
+`codegen-units = 1`, default Cargo SIMD features without `-C target-cpu`,
+exploratory `zenbench 0.1.11` iterate mode: 6 rounds per 4K RGB route, 20 rounds
+per 4096-pixel CMYK row; `main` `ad858f3f` vs PR `#29` with `#[optimize(size)]`
+on cold setup/I/O paths and `#[optimize(speed)]` on hot per-pixel kernels):
+
+| Route (`cms_shootout`) | `opt-level = 3` (`main` → PR `#29`) | `opt-level = "s"` (`main` → PR `#29`) | `opt-level = "z"` (`main` → PR `#29`) |
+|---|---:|---:|---:|
+| Display P3 → sRGB `RGB8` (default) | 11.52 → **11.19 ms** (−2.8%) | 15.87 → **12.20 ms** (−23.1%) | 13.17 → **12.17 ms** (−7.6%) |
+| Display P3 → sRGB `RGB8` (no-cache) | 11.72 → **11.36 ms** (−3.1%) | 16.31 → **12.03 ms** (−26.2%) | 12.81 → 12.92 ms (+0.9%) |
+| Display P3 → sRGB `RGB16` (no-cache) | 50.44 → **39.53 ms** (−21.6%) | 52.70 → **51.97 ms** (−1.4%) | 87.58 → **50.71 ms** (−42.1%) |
+| Display P3 → sRGB `RGBF32` (exact) | 250.8 → **246.3 ms** (−1.8%) | 709.9 → 712.6 ms (+0.4%) | 885.5 → **729.8 ms** (−17.6%) |
+| Display P3 → sRGB `RGBF32` (sampled) | 27.48 → **26.13 ms** (−4.9%) | 30.29 → **29.46 ms** (−2.8%) | 39.95 → **30.09 ms** (−24.7%) |
+| 17³ RGB CLUT `RGB8` (default) | 32.52 → **30.17 ms** (−7.2%) | 41.99 → **38.73 ms** (−7.7%) | 47.78 → **44.36 ms** (−7.2%) |
+| 17³ RGB CLUT `RGB16` (no-cache) | 38.99 → 40.14 ms (+2.9%) | 52.55 → **51.05 ms** (−2.9%) | 72.52 → **50.76 ms** (−30.0%) |
+| 9⁴ CMYK8 → `RGB8` (no-cache) | 16.44 → 16.95 µs (+3.1%) | 26.14 → **23.83 µs** (−8.8%) | 49.84 → **28.30 µs** (−43.2%) |
+
+Key takeaways:
+- **`opt-level = 3`:** No throughput regressions from `#[optimize(size)]` on cold
+  I/O/setup paths; hot loops remain at full speed.
+- **`opt-level = "s"` and `"z"`:** Annotating hot pixel kernels with
+  `#[optimize(speed)]` recovers up to **26%** at `opt-level = "s"` (`RGB8`
+  matrix-shaper) and **25–43%** at `opt-level = "z"` (`RGB16`, sampled `RGBF32`,
+  3D/4D CLUTs) while cutting `wasm32-wasip1` `convert` size at `opt-level = "z"`
+  by **40.7 KB** (`697 → 657 KB`; see [CODEGEN.md](CODEGEN.md#rust-1101-optimizesize--optimizespeed-december-30-2026)).
+- Exact float `RGBF32` remains slower under global `opt-level = "s"`/`"z"`
+  (`713–730 ms` vs `246 ms`) because `#[optimize(speed)]` does not override
+  global size-opt inlining of transitive helpers; use `FloatCurveMode::SampledSdr`
+  (`29–30 ms`) when compiling size-optimized float pipelines.

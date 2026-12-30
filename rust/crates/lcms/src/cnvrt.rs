@@ -147,6 +147,7 @@ fn is_empty_layer(m: &Mat3, off: &Vec3) -> bool {
 }
 
 /// `ComputeConversion` — the inter-profile conversion (abs intent or BPC)
+#[cfg_attr(has_optimize_attr, optimize(size))]
 fn compute_conversion(
     i: usize,
     profiles: &mut [Box<IccProfile>],
@@ -329,6 +330,7 @@ pub fn dbg_default_icc_intents(
 ) -> Option<Pipeline> {
     default_icc_intents(ctx, profiles, intents, bpc, adaptation_states, dw_flags)
 }
+#[cfg_attr(has_optimize_attr, optimize(size))]
 fn default_icc_intents(
     /* traced */
     ctx: Option<&Context>,
@@ -409,14 +411,64 @@ fn default_icc_intents(
                 return None;
             }
         } else {
+            #[cfg(feature = "hdr")]
+            let (cicp_policy, hdr_tone_map, is_16_in, is_16_out) = ctx.map_or(
+                (
+                    crate::cicp_hdr::CicpPolicy::Ignore,
+                    crate::cicp_hdr::HdrToneMap::None,
+                    false,
+                    false,
+                ),
+                |c| {
+                    (
+                        c.cicp_policy,
+                        c.hdr_tone_map,
+                        c.cicp_input_is_16bit,
+                        c.cicp_output_is_16bit,
+                    )
+                },
+            );
             if is_input {
-                lut = io1::read_input_lut(&mut profiles[i], intent);
-                lut.as_ref()?;
-                next_absolute_pcs = io1::uses_absolute_pcs(&profiles[i], intent, true);
+                #[cfg(feature = "hdr")]
+                let cicp_lut = {
+                    let dst_uses_lab = profiles[i].pcs == cs::SigLabData
+                        || (i + 1 < n && profiles[i + 1].pcs == cs::SigLabData);
+                    crate::cicp_hdr::try_build_cicp_input_pipeline(
+                        &mut profiles[i],
+                        cicp_policy,
+                        hdr_tone_map,
+                        dst_uses_lab,
+                        is_16_in,
+                    )
+                };
+                #[cfg(not(feature = "hdr"))]
+                let cicp_lut: Option<Pipeline> = None;
+                if cicp_lut.is_some() {
+                    lut = cicp_lut;
+                    next_absolute_pcs = false;
+                } else {
+                    lut = io1::read_input_lut(&mut profiles[i], intent);
+                    lut.as_ref()?;
+                    next_absolute_pcs = io1::uses_absolute_pcs(&profiles[i], intent, true);
+                }
             } else {
-                lut = io1::read_output_lut(&mut profiles[i], intent);
-                lut.as_ref()?;
-                let direct = io1::uses_absolute_pcs(&profiles[i], intent, false);
+                #[cfg(feature = "hdr")]
+                let cicp_lut = crate::cicp_hdr::try_build_cicp_output_pipeline(
+                    &mut profiles[i],
+                    cicp_policy,
+                    hdr_tone_map,
+                    is_16_out,
+                );
+                #[cfg(not(feature = "hdr"))]
+                let cicp_lut: Option<Pipeline> = None;
+                let direct = if cicp_lut.is_some() {
+                    lut = cicp_lut;
+                    false
+                } else {
+                    lut = io1::read_output_lut(&mut profiles[i], intent);
+                    lut.as_ref()?;
+                    io1::uses_absolute_pcs(&profiles[i], intent, false)
+                };
                 if !compute_conversion(
                     i,
                     profiles,
@@ -518,6 +570,7 @@ pub fn link_profiles(
     link_profiles_inner(ctx, profiles, intents, bpc, adaptation_states, dw_flags)
 }
 
+#[cfg_attr(has_optimize_attr, optimize(size))]
 fn link_profiles_inner(
     ctx: Option<Context>,
     profiles: &mut [Box<IccProfile>],

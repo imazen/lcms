@@ -31,6 +31,22 @@ pub struct Context {
     /// ICC behavior selected by the Rust profile factory.
     #[doc(hidden)]
     pub behavior_mode: crate::api::BehaviorMode,
+    /// CICP-in-ICC transform policy selected via `PlanOptions`.
+    #[cfg(feature = "hdr")]
+    #[doc(hidden)]
+    pub cicp_policy: crate::cicp_hdr::CicpPolicy,
+    /// HDR tone-mapping policy selected via `PlanOptions`.
+    #[cfg(feature = "hdr")]
+    #[doc(hidden)]
+    pub hdr_tone_map: crate::cicp_hdr::HdrToneMap,
+    /// Whether the transform's input raster format is 16-bit integer (for narrow-range CICP).
+    #[cfg(feature = "hdr")]
+    #[doc(hidden)]
+    pub cicp_input_is_16bit: bool,
+    /// Whether the transform's output raster format is 16-bit integer (for narrow-range CICP).
+    #[cfg(feature = "hdr")]
+    #[doc(hidden)]
+    pub cicp_output_is_16bit: bool,
     /// `LogErrorHandler` plugin slot (cmserr.c)
     pub log_error_handler: Option<LogErrorHandler>,
     /// `_cmsInterpPluginChunkType.Interpolators` (cmsintrp.c)
@@ -193,6 +209,14 @@ impl Default for Context {
     fn default() -> Self {
         Context {
             behavior_mode: Default::default(),
+            #[cfg(feature = "hdr")]
+            cicp_policy: Default::default(),
+            #[cfg(feature = "hdr")]
+            hdr_tone_map: Default::default(),
+            #[cfg(feature = "hdr")]
+            cicp_input_is_16bit: false,
+            #[cfg(feature = "hdr")]
+            cicp_output_is_16bit: false,
             log_error_handler: None,
             interpolators: None,
             parametric_curves: Vec::new(),
@@ -217,6 +241,14 @@ impl Clone for Context {
     fn clone(&self) -> Self {
         Context {
             behavior_mode: self.behavior_mode,
+            #[cfg(feature = "hdr")]
+            cicp_policy: self.cicp_policy,
+            #[cfg(feature = "hdr")]
+            hdr_tone_map: self.hdr_tone_map,
+            #[cfg(feature = "hdr")]
+            cicp_input_is_16bit: self.cicp_input_is_16bit,
+            #[cfg(feature = "hdr")]
+            cicp_output_is_16bit: self.cicp_output_is_16bit,
             log_error_handler: self.log_error_handler,
             interpolators: self.interpolators,
             parametric_curves: self.parametric_curves.clone(),

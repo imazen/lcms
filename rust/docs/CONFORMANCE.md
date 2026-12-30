@@ -25,7 +25,8 @@ HDR amendment's ColorSpace placement rule. [ICC specifications and amendments](h
 | [ICC.1:2022-05](https://www.color.org/specifications/ICC.1-2022-05.pdf), profile version 4.4.0.0 | clauses 4, 6.3.4, 6.4, 7, 8, 9, 10; Annex E; Annex F (normative) |
 | [ICC.1:2001-04](https://www.color.org/specifications/ICC.1-2001-04.pdf), profile version 2.4.0 | clauses 6.1 to 6.5, for profiles the port writes as v2 |
 | [ICC.1 amendment for cicpType chromaticities](https://media.color.org/icc1_amendment_cicptype.pdf), approved 2026-10-19 | the 44-byte cicpType |
-| ICC.1 amendment: Headroom Adaptive Gain Curve (approved 2026-10-19) | the 'HAGC' tag |
+| [ICC.1 amendment: Headroom Adaptive Gain Curve](https://media.color.org/icc1_amendment_headroom_adaptive_gain_curve.pdf), approved 2026-10-19 | the `'HAGC'` tag (SMPTE ST 2094-50:2026) |
+| [ICC.1 amendment: High Dynamic Range (HDR) ColorSpace Profiles](https://media.color.org/ICC.1_amendment_HDR_Profiles.pdf), approved 2026-12-03 | Clause 8.7.1 HDR ColorSpace Profiles, `'cicp'`/`'HAGC'` precedence, `'meta'` HDR Image keys (`CRWL`/`MDCV`/`CLL`/`CCV`) |
 | ICC 3-component colour encoding registry: sRGB | the built-in sRGB profile |
 | ICC technical notes: populating v4 matrix entries; applying partial adaptation | read; neither adds a requirement lcms2 is subject to (the first is guidance for profile builders, the second concerns iccMAX PCC tags) |
 | Sharma, Wu, Dalal (2005), *The CIEDE2000 color-difference formula: implementation notes, supplementary test data, and mathematical observations*, doi:10.1002/col.20070 (zenpapers corpus) | Table I test data |
@@ -129,7 +130,7 @@ fails a test.
 | D12 | Every nonempty localized dictionary element has a full `mluc` header (§10.9). The reader retains optional missing values and distinguishes them from empty strings. Bare legacy display elements and hidden-display records without a representation return a typed read error. |
 | D13 | Table 68 functions evaluate in the unit domain and clip to the unit range (§10.18). ICC TRC tags and embedded LUT curves use bounded evaluation. Explicit unbounded primitives and MPE formula segments keep their range. |
 | D14 | Annex F.1 evaluates the inverse of the actual forward curve. An interior plateau selects its highest x, a terminal one selects its lowest x, and an out-of-range query selects the nearest ordinate. A constant, nonmonotone or already generalized-inverse curve returns an error on inversion. |
-| D15 | SpecExact retains all eight signed fixed-point coordinates in amended `cicpType` and exposes both read and write access. The extended tag requires ColourPrimaries 2 and an eligible v4.4 RGB or YCbCr profile. ICC transforms continue to follow the profile's colorimetric model. |
+| D15 | SpecExact retains all eight signed fixed-point coordinates in amended `cicpType` and exposes both read and write access. The extended tag requires ColourPrimaries 2 and an eligible v4.4 RGB or YCbCr profile. `SpecDefault` tolerates legacy v4.0–v4.3 profiles carrying `'cicp'` on open while still requiring v4.4+ on write/save. Transforms follow classic Clause 8.10.2 by default (`CicpPolicy::Ignore`); enable the `hdr` feature and `CicpPolicy::HdrColorSpaceOnly` / `PreferCicp` for CICP-driven execution. |
 
 The clause checker covers the writable generators and the existing tag matrix
 in v2 and v4, including transform-generated DeviceLinks. It checks the
@@ -343,14 +344,53 @@ This establishes the small-bridge suppression at the public boundary.
 The current BPC rules remain in place while the final clauses are unverified.
 [Link conversion](../crates/lcms/src/cnvrt.rs) · [Black-point detection](../crates/lcms/src/sm.rs)
 
+## Opt-in `hdr` feature (CICP, `'HAGC'`, Clause 8.7.1)
+
+With the default-off `hdr` Cargo feature enabled, `lcms` implements the
+2026-10-19 `cicpType` chromaticities amendment, the 2026-10-19 `'HAGC'`
+amendment (SMPTE ST 2094-50:2026 + ISO 22028-5 RWTMO), and the 2026-12-03
+Clause 8.7.1 HDR ColorSpace Profiles amendment:
+
+- **Default compatibility preserved:** `CicpPolicy::Ignore` remains the default,
+  keeping 100% Little CMS 2.20 bit-exact behavior on all classic profiles and
+  exercising `AToB0`/`BToA0` fallback LUTs on HDR ColorSpace Profiles.
+- **Eligibility & placement:** `is_hdr_colorspace()` and
+  `CicpPolicy::HdrColorSpaceOnly` require v4.4+, `'spac'` class, RGB data,
+  XYZ PCS, valid RGB `'cicp'` (`matrix_coefficients == 0`), and either an HDR/linear
+  transfer (`8`, `16`, `18`) or a valid `'HAGC'` tag. `CicpPolicy::PreferCicp`
+  additionally accepts v4 (`>= 4.0`, or `>= 4.4` in `SpecExact`) RGB Input
+  (`'scnr'`) and Display (`'mntr'`) profiles, ignoring ineligible classes such
+  as Output (`'prtr'`) and v2 profiles.
+- **Tone mapping & reference white precedence:** `'HAGC'` `hdr_reference_white`
+  takes precedence over `'meta'` `CRWL`, falling back to `203.0 cd/m²` (and
+  `1000.0 cd/m²` for `MDCV`, clamped to `[1, 10_000]` / `[10, 100_000]` cd/m²
+  for untrusted metadata safety). When `'HAGC'` carries only a reference white
+  (`tone_map_enabled == false`), `TargetHeadroom` falls back to RWTMO using its
+  reference white. Linking into a `PCSLab` destination always forces SDR (`0.0`
+  stops) per Clause 8.7.1.3.
+- **Transfer function notes:** All 16 supported ITU-T H.273 Table 3 transfers
+  (`1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18`) are round-trip and
+  monotonicity tested (including BT.1361 negative linear segment and PQ ceiling
+  clamping at `1.0`). Transfers `1, 6, 14, 15` (BT.709/601/2020) apply the
+  inverse H.273 Table 3 OETF (consistent with `zenpixels-convert` and web image
+  pipelines rather than BT.1886 `γ = 2.4`). Narrow-range float channels use
+  8-bit studio scaling (`16/255` black, `219/255` range).
+- **Authoring & fallback LUTs:** `ProfileFactory::hdr_colorspace` validates
+  primaries/chromaticities, `image_specific` (`hagc.is_some()`), and
+  `HAGC`/`CRWL` consistency (`<= 0.5 cd/m²`), writes 3-field `MDCV` plus
+  optional `CLL`/`CCV`/`CRWL` in `'meta'`, and generates shadow-preserving
+  fallback tags (`AToB0` shaped with `B`-curves `γ = 3.0`; `BToA0` using
+  `B -> Matrix -> M` 4096-entry exact 1D encode curves for separable transfers
+  like PQ and `B -> Matrix -> M(x^(1/3)) -> 17³ CLUT -> A` for cross-channel
+  HLG). `BToA0` maps SDR diffuse white (`PCSXYZ Y = 1.0`) directly to `CRWL`
+  without inverse tone-mapping.
+
 ## Remaining ICC.1 work
 
 Additional feature work includes typed `resp` calibration data (§9.2.38 and
-§10.21) and the approved `HAGC` metadata and HDR operation. The current tag
-reader preserves these as opaque bytes. Black-point compensation can be
-audited separately against the published ISO 18619 edition. The publicly
-available ICC committee draft can guide fixture design.
-[Headroom Adaptive Gain Curve amendment](https://media.color.org/icc1_amendment_headroom_adaptive_gain_curve.pdf)
+§10.21). Black-point compensation can be audited separately against the
+published ISO 18619 edition. The publicly available ICC committee draft can
+guide fixture design.
 [ISO 18619:2015](https://www.iso.org/standard/63033.html)
 [ICC-hosted committee draft](https://archive.color.org/files/BlackPointCompensation.pdf)
 

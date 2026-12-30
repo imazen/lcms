@@ -68,6 +68,8 @@
 //! and panic (like slice indexing); everything that depends on input data
 //! (profile bytes, tag types, link feasibility) returns [`Result`].
 
+#[cfg(feature = "hdr")]
+pub use crate::cicp_hdr::{CicpInfo, CicpPolicy, HdrImageMetadata, HdrToneMap};
 use crate::tagtypes::{TagObject, Tm, VcgtData};
 use crate::{named, profile, types, virt, xform};
 use how_far::ProgressExt as _;
@@ -763,6 +765,9 @@ impl Tag {
     pub const DATA: Tag = Tag(crate::signatures::tag::SigDataTag);
     /// `'cicp'` — video signal (BT.2100 etc.).
     pub const CICP: Tag = Tag(crate::signatures::tag::SigcicpTag);
+    /// `'HAGC'` — Headroom Adaptive Gain Curve (SMPTE ST 2094-50:2026 / ICC.1 2026-10-19).
+    #[cfg(feature = "hdr")]
+    pub const HEADROOM_ADAPTIVE_GAIN_CURVE: Tag = Tag(crate::hagc::SIG_HAGC_TAG);
     /// `'meta'` — iccMAX metadata.
     pub const META: Tag = Tag(crate::signatures::tag::SigMetaTag);
     /// `'ps2s'`/`'psd0'`..`'psd3'`/`'ps2i'` — PostScript tags.
@@ -1421,8 +1426,44 @@ impl ProfileFactory {
             )
         })
     }
+    /// Build a conforming ICC.1 Clause 8.7.1 High Dynamic Range (HDR) ColorSpace
+    /// Profile (`'spac'`, RGB data, XYZ PCS, v4.4.0.0) carrying a mandatory
+    /// `'cicp'` tag (12-byte or 44-byte custom chromaticities), optional `'HAGC'`
+    /// and `'meta'` (`CRWL`/`MDCV`/`CLL`/`CCV`), and auto-generated backward-compatible
+    /// SDR `AToB0Tag` / `BToA0Tag` fallback LUTs.
+    ///
+    /// `AToB0Tag` tone-maps HDR input to SDR `PCSXYZ` (`0.0` stops headroom);
+    /// `BToA0Tag` maps SDR diffuse white (`PCSXYZ Y = 1.0`) directly to `CRWL`
+    /// without inverse tone-mapping, so round-tripping `BToA0 -> AToB0` reflects
+    /// the forward tone-mapping compression.
+    ///
+    /// Set `image_specific = true` only when `hagc` is `Some(...)` and tailored to
+    /// a single image (sets profile header embedded flags bits 0 and 1 per HAGC §1.1).
+    /// Returns an error if `hagc` and `meta.content_reference_white_nits` specify
+    /// conflicting reference white luminances (`> 0.5 cd/m²` apart).
+    #[cfg(feature = "hdr")]
+    pub fn hdr_colorspace(
+        self,
+        description: &str,
+        cicp: &CicpInfo,
+        hagc: Option<&crate::hagc::Metadata>,
+        meta: Option<&HdrImageMetadata>,
+        image_specific: bool,
+    ) -> Result<Profile> {
+        Profile::wrap("create_hdr_colorspace_profile", || {
+            crate::cicp_hdr::create_hdr_colorspace_profile(
+                self.mode.context(),
+                description,
+                cicp,
+                hagc,
+                meta,
+                image_specific,
+            )
+        })
+    }
     /// `cmsOpenProfileFromMem` — parse an ICC profile from bytes.
     /// Materializes every tag eagerly (see the type docs).
+    #[cfg_attr(has_optimize_attr, optimize(size))]
     pub fn open(self, data: &[u8]) -> Result<Profile> {
         let expanded = if self.mode == BehaviorMode::SpecDefault {
             crate::spec::expand_compact_v2_description(data)
@@ -1659,6 +1700,25 @@ impl Profile {
             lut_points, brightness, contrast, hue, saturation, temp_src, temp_dest,
         )
     }
+    /// Build a conforming ICC.1 Clause 8.7.1 HDR ColorSpace Profile under
+    /// [`BehaviorMode::Lcms2Exact`] (use [`Profile::with_mode`] for `SpecExact`
+    /// or `SpecDefault`; see [`ProfileFactory::hdr_colorspace`]).
+    #[cfg(feature = "hdr")]
+    pub fn hdr_colorspace(
+        description: &str,
+        cicp: &CicpInfo,
+        hagc: Option<&crate::hagc::Metadata>,
+        meta: Option<&HdrImageMetadata>,
+        image_specific: bool,
+    ) -> Result<Self> {
+        Self::with_mode(BehaviorMode::Lcms2Exact).hdr_colorspace(
+            description,
+            cicp,
+            hagc,
+            meta,
+            image_specific,
+        )
+    }
     /// `cmsOpenProfileFromMem` — parse an ICC profile from bytes.
     /// Materializes every tag eagerly (see the type docs).
     pub fn open(data: &[u8]) -> Result<Self> {
@@ -1697,6 +1757,76 @@ impl Profile {
         crate::spec::cicp_chromaticities(&self.icc)
     }
 
+    /// Read the full `'cicp'` descriptor, including optional 44-byte custom
+    /// CIE 1931 chromaticities (`ColourPrimaries == 2`, ICC.1 amendment 2026-10-19).
+    #[cfg(feature = "hdr")]
+    pub fn cicp_info(&self) -> Option<CicpInfo> {
+        crate::cicp_hdr::read_profile_cicp_info(&self.icc)
+    }
+
+    /// Whether this profile matches ICC.1 Clause 8.7.1.2 HDR ColorSpace Profile
+    /// encoding criteria (`'spac'` class, RGB data, XYZ PCS, valid HDR `'cicp'`
+    /// or `'HAGC'`).
+    ///
+    /// Note: this checks the encoding criteria only; use
+    /// [`Profile::has_hdr_colorspace_required_tags`] to also verify the required
+    /// SDR fallback tags (`AToB0`, `BToA0`) and conditional `'chad'` tag.
+    #[cfg(feature = "hdr")]
+    pub fn is_hdr_colorspace(&self) -> bool {
+        crate::cicp_hdr::is_hdr_colorspace_profile(&self.icc)
+    }
+
+    /// Whether this profile satisfies both [`Profile::is_hdr_colorspace`] and
+    /// the ICC.1 Clause 8.7.1 required tags (`AToB0Tag`, `BToA0Tag`, and
+    /// `chromaticAdaptationTag` when the `'cicp'` white point differs from D50).
+    #[cfg(feature = "hdr")]
+    pub fn has_hdr_colorspace_required_tags(&self) -> bool {
+        crate::cicp_hdr::has_hdr_colorspace_required_tags(&self.icc)
+    }
+
+    /// Read the `'HAGC'` (`headroomAdaptiveGainCurveTag`, SMPTE ST 2094-50:2026)
+    /// metadata if present and valid.
+    #[cfg(feature = "hdr")]
+    pub fn hagc(&self) -> Option<crate::hagc::Metadata> {
+        crate::cicp_hdr::read_profile_hagc(&self.icc)
+    }
+
+    /// Write an `'HAGC'` (`headroomAdaptiveGainCurveTag`) tag to this profile.
+    ///
+    /// Requires an RGB Input, Display, or ColorSpace profile (HAGC §1.1).
+    #[cfg(feature = "hdr")]
+    pub fn write_hagc(&mut self, hagc: &crate::hagc::Metadata) -> Result<()> {
+        let cls_ok = matches!(
+            self.icc.device_class,
+            crate::signatures::profileclass::SigInputClass
+                | crate::signatures::profileclass::SigDisplayClass
+                | crate::signatures::profileclass::SigColorSpaceClass
+        );
+        if !cls_ok || self.icc.color_space != crate::signatures::colorspace::SigRgbData {
+            return fail(
+                types::ERROR_NOT_SUITABLE,
+                "HAGC tag requires an RGB Input, Display, or ColorSpace profile",
+            );
+        }
+        let raw = hagc
+            .to_icc_tag_bytes()
+            .map_err(|e| at!(Error::new(types::ERROR_RANGE, e.error().to_string())))?;
+        if !profile::cms_write_raw_tag(&mut self.icc, crate::hagc::SIG_HAGC_TAG, &raw) {
+            return fail(types::ERROR_WRITE, "failed to write HAGC tag");
+        }
+        Ok(())
+    }
+
+    /// Read ICC.1 Clause 8.7.1.5 HDR Image metadata (`CRWL`, `MDCV`, `CLL`, `CCV`)
+    /// from the profile's `'meta'` (`dictType`) tag.
+    ///
+    /// During CICP HDR transforms, an `'HAGC'` tag's `hdr_reference_white` takes
+    /// precedence over `'meta'` `CRWL`, which falls back to `203.0 cd/m²`.
+    #[cfg(feature = "hdr")]
+    pub fn hdr_image_metadata(&self) -> HdrImageMetadata {
+        HdrImageMetadata::from_profile(&self.icc)
+    }
+
     /// Write an amended CICP tag with ColourPrimaries 2 and eight custom
     /// s15Fixed16 coordinates. Requires an ICC.1 mode and a v4.4 RGB or YCbCr
     /// Input, Display or ColorSpace profile.
@@ -1707,7 +1837,7 @@ impl Profile {
     ) -> Result<()> {
         let bytes = crate::spec::encode_cicp(signal, Some(chromaticities));
         if self.behavior_mode() == BehaviorMode::Lcms2Exact
-            || crate::spec::read_cicp(&self.icc, &bytes).is_none()
+            || crate::spec::read_cicp(&self.icc, &bytes, false).is_none()
         {
             return fail(
                 types::ERROR_NOT_SUITABLE,
@@ -2147,6 +2277,10 @@ pub struct PlanOptions {
     flags: u32,
     adaptation_state: Option<f64>,
     float_curve_mode: FloatCurveMode,
+    #[cfg(feature = "hdr")]
+    cicp_policy: CicpPolicy,
+    #[cfg(feature = "hdr")]
+    hdr_tone_map: HdrToneMap,
 }
 
 impl PlanOptions {
@@ -2157,7 +2291,27 @@ impl PlanOptions {
             flags: 0,
             adaptation_state: None,
             float_curve_mode: FloatCurveMode::Exact,
+            #[cfg(feature = "hdr")]
+            cicp_policy: CicpPolicy::Ignore,
+            #[cfg(feature = "hdr")]
+            hdr_tone_map: HdrToneMap::None,
         }
+    }
+    /// Select how embedded ICC `'cicp'` tags are handled during pixel transforms
+    /// ([`CicpPolicy`]). Defaults to [`CicpPolicy::Ignore`] (100% C Little CMS
+    /// 2.20 compatibility).
+    #[cfg(feature = "hdr")]
+    pub const fn cicp_policy(mut self, policy: CicpPolicy) -> PlanOptions {
+        self.cicp_policy = policy;
+        self
+    }
+    /// Select the HDR tone-mapping policy applied in ICC.1 Clause 8.7.1.3 step `b`
+    /// when a CICP transform is active ([`HdrToneMap`]). Defaults to
+    /// [`HdrToneMap::None`] (unbounded HDR `PCSXYZ`, auto-SDR before `PCSLab`).
+    #[cfg(feature = "hdr")]
+    pub const fn hdr_tone_map(mut self, tone_map: HdrToneMap) -> PlanOptions {
+        self.hdr_tone_map = tone_map;
+        self
     }
     /// Set the rendering intent.
     pub const fn intent(mut self, intent: Intent) -> PlanOptions {
@@ -2455,6 +2609,7 @@ impl Plan {
     /// The single linking path (`cmsCreateExtendedTransform`). Without
     /// `per_profile`, every profile gets the options' intent and BPC —
     /// `cmsCreateMultiprofileTransform`'s layout.
+    #[cfg_attr(has_optimize_attr, optimize(size))]
     fn link(
         profiles: &[&Profile],
         gamut: Option<&Profile>,
@@ -2476,11 +2631,33 @@ impl Plan {
             per_profile.unwrap_or_else(|| (vec![options.intent.code(); n], vec![options.bpc(); n]));
         let states = vec![options.adaptation(); n];
         let gamut_pcs_position = if gamut.is_some() { 1 } else { 0 };
+        #[allow(unused_mut)]
+        let mut link_ctx = mode.context();
+        #[cfg(feature = "hdr")]
+        if options.cicp_policy != CicpPolicy::Ignore {
+            let mut c = link_ctx.unwrap_or_else(|| crate::context::Context {
+                behavior_mode: mode,
+                alarm_codes: crate::context::global()
+                    .alarm_codes
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .to_owned()
+                    .into(),
+                ..Default::default()
+            });
+            c.cicp_policy = options.cicp_policy;
+            c.hdr_tone_map = options.hdr_tone_map;
+            c.cicp_input_is_16bit = crate::pack::t_float(fmt_in.code()) == 0
+                && crate::pack::t_bytes(fmt_in.code()) == 2;
+            c.cicp_output_is_16bit = crate::pack::t_float(fmt_out.code()) == 0
+                && crate::pack::t_bytes(fmt_out.code()) == 2;
+            link_ctx = Some(c);
+        }
         // The CLUT sampling below checks a shared view of the pulse.
         let scope = crate::cancel::scope_for(pulse);
         let built = attempt(types::ERROR_NOT_SUITABLE, "create_transform", || {
             xform::create_extended_transform(
-                mode.context(),
+                link_ctx,
                 &mut profs,
                 &mut bpc,
                 &intents,

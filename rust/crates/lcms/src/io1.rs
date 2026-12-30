@@ -256,6 +256,7 @@ pub(crate) fn uses_absolute_pcs(icc: &IccProfile, intent: u32, input: bool) -> b
 }
 
 /// `_cmsReadInputLUT` — named-color, float tag, LUT tag, or matrix shaper
+#[cfg_attr(has_optimize_attr, optimize(size))]
 pub fn read_input_lut(icc: &mut IccProfile, intent: u32) -> Option<Pipeline> {
     if icc.device_class == pc::SigNamedColorClass {
         let ncl = match profile::cms_read_tag(icc, tags::SigNamedColor2Tag) {
@@ -462,6 +463,7 @@ fn read_float_output_tag(icc: &mut IccProfile, tag_float: u32) -> Option<Pipelin
 }
 
 /// `_cmsReadOutputLUT`
+#[cfg_attr(has_optimize_attr, optimize(size))]
 pub fn read_output_lut(icc: &mut IccProfile, intent: u32) -> Option<Pipeline> {
     if intent <= 3 {
         let mut tag16 = PCS2DEVICE16[intent as usize];

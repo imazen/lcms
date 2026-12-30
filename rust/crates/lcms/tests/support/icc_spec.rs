@@ -651,13 +651,24 @@ fn check_tag(c: &mut Checker, ctx: Ctx, t: u32, d: &[u8]) {
     // Tag-specific placement rules.
     match &t.to_be_bytes() {
         b"cicp" if ctx.v4 => {
-            let cls_ok = matches!(&ctx.class.to_be_bytes(), b"scnr" | b"mntr");
+            let cls_ok = matches!(&ctx.class.to_be_bytes(), b"scnr" | b"mntr" | b"spac");
             let cs_ok = matches!(&ctx.cs.to_be_bytes(), b"RGB " | b"YCbr" | b"XYZ ");
             if !cls_ok || !cs_ok {
                 c.shall(
-                    "ICC.1:2022 9.2.17",
+                    "ICC.1:2022 9.2.17 (amended 2026-12-03)",
                     Some(t),
-                    "cicp tag outside Input/Display RGB/YCbCr/XYZ profiles",
+                    "cicp tag outside Input/Display/ColorSpace RGB/YCbCr/XYZ profiles",
+                );
+            }
+        }
+        b"HAGC" if ctx.v4 => {
+            let cls_ok = matches!(&ctx.class.to_be_bytes(), b"scnr" | b"mntr" | b"spac");
+            let cs_ok = &ctx.cs.to_be_bytes() == b"RGB ";
+            if !cls_ok || !cs_ok {
+                c.shall(
+                    "ICC.1 HAGC amendment 2026-10-19 §1.1",
+                    Some(t),
+                    "HAGC tag outside Input/Display/ColorSpace RGB profiles",
                 );
             }
         }

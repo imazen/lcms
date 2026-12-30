@@ -25,15 +25,25 @@ output bit for bit by default, with opt-in ICC.1 specification modes.
   against the C library, function by function, on the same inputs.
 - **ICC v2 and v4 profiles.** Open, inspect and edit tags; build sRGB, Lab,
   XYZ, gray and RGB profiles, abstract profiles and device links; save.
+- **Opt-in ICC.1 HDR & CICP (`hdr` feature, default off).** Execute
+  normative `'cicp'` transforms (including 2026-10-19 44-byte custom
+  chromaticities), SMPTE ST 2094-50:2026 / ICC `'HAGC'` headroom-adaptive
+  gain curves and ISO 22028-5 RWTMO tone mapping, and author conforming
+  ICC.1 Clause 8.7.1 HDR ColorSpace Profiles (`MDCV`/`CLL`/`CCV`/`CRWL`
+  metadata plus shadow-preserving `AToB0`/`BToA0` SDR fallback LUTs).
 - **Transforms** for 8- and 16-bit integer, half, float and double pixels,
   packed, planar or strided, with multiprofile chains, proofing, gamut
   checks and parallel apply.
 - **Cancellation** for plan building, and cancellation and progress for
   transforms, through [how-far](https://docs.rs/how-far); error traces
   through [whereat](https://docs.rs/whereat).
-- **`#![forbid(unsafe_code)]`.** Runtime CPU SIMD dispatch (`x86_64` AVX2/FMA3,
-  `aarch64` NEON, `wasm32` SIMD; `428 KB` / `165 KB` gz minimal Wasm transform),
-  plus opt-in SIMD log-spaced float curves (`FloatCurveMode::SampledSdr` / `SampledHdr`).
+- **Pure safe-Rust (`#![forbid(unsafe_code)]`).** Runtime CPU SIMD dispatch
+  (`x86_64` AVX2/FMA3, `aarch64` NEON, `wasm32` SIMD; `428 KB` / `165 KB` gz
+  minimal Wasm transform), opt-in SIMD log-spaced float curves
+  (`FloatCurveMode::SampledSdr` / `SampledHdr`), and automatic
+  `#[optimize(size)]` / `#[optimize(speed)]` separation on Rust 1.101+
+  (smaller cold I/O paths and up to 43% faster hot pixel loops under
+  `opt-level = "z"`).
 - **Migration.** The `lcms2-api` feature follows most of the API of the
   [`lcms2`](https://crates.io/crates/lcms2) crate.
 
@@ -59,9 +69,10 @@ fn main() -> lcms::api::Result<()> {
 ```
 
 The [API guide](https://github.com/imazen/lcms/blob/main/rust/README.md)
-covers embedded profiles, ICC behavior modes, tags, strided and parallel
-transforms, cancellation, Cargo math features (`math-zen`, `precise-portable`,
-`math-libm`, `math-rust`), and the `lcms2` migration layer.
+covers embedded profiles, ICC behavior modes, opt-in CICP/HDR/HAGC support
+(`hdr` feature), tags, strided and parallel transforms, cancellation, Cargo
+math features (`math-zen`, `precise-portable`, `math-libm`, `math-rust`),
+and the `lcms2` migration layer.
 
 ## Benchmarks (speed & accuracy vs exact `f64`)
 
