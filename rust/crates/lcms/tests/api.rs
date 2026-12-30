@@ -1855,3 +1855,65 @@ fn spec_default_accepts_v43_profile_with_cicp() {
         .unwrap();
     assert!(opened.cicp_info().is_some());
 }
+
+#[test]
+fn hdr_colorspace_mdcv_3field_cll_ccv_and_required_tags_check() {
+    let bt2100_pq = CicpInfo::new(VideoSignal {
+        colour_primaries: 9,
+        transfer_characteristics: 16,
+        matrix_coefficients: 0,
+        video_full_range_flag: 1,
+    });
+    let meta = HdrImageMetadata::new()
+        .with_content_reference_white_nits(203.0)
+        .with_mastering_display(4000.0, 0.005, 9)
+        .with_content_light_level(1200.0, 400.0, 9)
+        .with_content_color_volume(1200.0, 350.0, 0.01, 9);
+
+    let prof = Profile::with_mode(BehaviorMode::SpecExact)
+        .hdr_colorspace("BT.2100 PQ 4000-nit", &bt2100_pq, None, Some(&meta), false)
+        .unwrap();
+    assert!(prof.is_hdr_colorspace());
+    assert!(prof.has_hdr_colorspace_required_tags());
+
+    let saved = prof.save().unwrap();
+    let reopened = Profile::with_mode(BehaviorMode::SpecExact)
+        .open(&saved)
+        .unwrap();
+    assert!(reopened.is_hdr_colorspace());
+    assert!(reopened.has_hdr_colorspace_required_tags());
+
+    let got = reopened.hdr_image_metadata();
+    assert_eq!(got.content_reference_white_nits, Some(203.0));
+    assert_eq!(got.mastering_display_max_nits, Some(4000.0));
+    assert_eq!(got.mastering_display_min_nits, Some(0.005));
+    assert_eq!(got.mastering_display_primaries, Some(9));
+    assert_eq!(got.content_light_level_max_nits, Some(1200.0));
+    assert_eq!(got.content_light_level_avg_nits, Some(400.0));
+    assert_eq!(got.content_light_level_primaries, Some(9));
+    assert_eq!(got.content_color_volume_max_nits, Some(1200.0));
+    assert_eq!(got.content_color_volume_avg_nits, Some(350.0));
+    assert_eq!(got.content_color_volume_min_nits, Some(0.01));
+    assert_eq!(got.content_color_volume_primaries, Some(9));
+
+    // Confirm a conforming 3-field 4,000-nit MDCV profile does NOT fall back to
+    // 1,000 nits in RWTMO: PQ 1,000 nits sits below 1.0 SDR white while PQ 4,000
+    // nits rises above it.
+    let srgb = Profile::with_mode(BehaviorMode::SpecExact).srgb();
+    let opts = PlanOptions::new()
+        .intent(Intent::RelativeColorimetric)
+        .cicp_policy(CicpPolicy::HdrColorSpaceOnly)
+        .hdr_tone_map(HdrToneMap::TargetHeadroom { stops: 0.0 });
+    let plan =
+        Plan::with_options(&reopened, &srgb, Format::RGB_FLT, Format::RGB_FLT, &opts).unwrap();
+    let mut out_1000 = [[0.0f32; 3]];
+    let mut out_4000 = [[0.0f32; 3]];
+    plan.transform_pixels(&[[0.751827f32, 0.751827, 0.751827]], &mut out_1000);
+    plan.transform_pixels(&[[0.902572f32, 0.902572, 0.902572]], &mut out_4000);
+    assert!(
+        out_1000[0][0] < 0.98 && out_4000[0][0] > out_1000[0][0],
+        "4000-nit MDCV should keep 1000 nits below SDR white: 1000={:?} 4000={:?}",
+        out_1000[0],
+        out_4000[0]
+    );
+}

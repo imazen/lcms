@@ -1755,10 +1755,22 @@ impl Profile {
         crate::cicp_hdr::read_profile_cicp_info(&self.icc)
     }
 
-    /// Whether this profile satisfies ICC.1 Clause 8.7.1.2 (HDR ColorSpace Profile:
-    /// `'spac'` class, RGB data, XYZ PCS, valid HDR `'cicp'` or `'HAGC'`).
+    /// Whether this profile matches ICC.1 Clause 8.7.1.2 HDR ColorSpace Profile
+    /// encoding criteria (`'spac'` class, RGB data, XYZ PCS, valid HDR `'cicp'`
+    /// or `'HAGC'`).
+    ///
+    /// Note: this checks the encoding criteria only; use
+    /// [`Profile::has_hdr_colorspace_required_tags`] to also verify the required
+    /// SDR fallback tags (`AToB0`, `BToA0`) and conditional `'chad'` tag.
     pub fn is_hdr_colorspace(&self) -> bool {
         crate::cicp_hdr::is_hdr_colorspace_profile(&self.icc)
+    }
+
+    /// Whether this profile satisfies both [`Profile::is_hdr_colorspace`] and
+    /// the ICC.1 Clause 8.7.1 required tags (`AToB0Tag`, `BToA0Tag`, and
+    /// `chromaticAdaptationTag` when the `'cicp'` white point differs from D50).
+    pub fn has_hdr_colorspace_required_tags(&self) -> bool {
+        crate::cicp_hdr::has_hdr_colorspace_required_tags(&self.icc)
     }
 
     /// Read the `'HAGC'` (`headroomAdaptiveGainCurveTag`, SMPTE ST 2094-50:2026)
@@ -1783,15 +1795,17 @@ impl Profile {
                 "HAGC tag requires an RGB Input, Display, or ColorSpace profile",
             );
         }
-        let raw = hagc.to_icc_tag_bytes();
+        let raw = hagc
+            .to_icc_tag_bytes()
+            .map_err(|msg| at!(Error::new(types::ERROR_RANGE, msg)))?;
         if !profile::cms_write_raw_tag(&mut self.icc, crate::hagc::SIG_HAGC_TAG, &raw) {
             return fail(types::ERROR_WRITE, "failed to write HAGC tag");
         }
         Ok(())
     }
 
-    /// Read ICC.1 Clause 8.7.1.5 HDR Image metadata (`CRWL`, `MDCV`) from the
-    /// profile's `'meta'` (`dictType`) tag.
+    /// Read ICC.1 Clause 8.7.1.5 HDR Image metadata (`CRWL`, `MDCV`, `CLL`, `CCV`)
+    /// from the profile's `'meta'` (`dictType`) tag.
     pub fn hdr_image_metadata(&self) -> HdrImageMetadata {
         HdrImageMetadata::from_profile(&self.icc)
     }

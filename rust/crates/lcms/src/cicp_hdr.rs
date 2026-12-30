@@ -169,25 +169,56 @@ impl CicpInfo {
 }
 
 /// HDR image metadata extracted from ICC `'meta'` (`dictType` *HDR Image* registry
-/// entries per ICC.1 Clause 8.7.1.5).
+/// entries per ICC.1 Clause 8.7.1.5 and the ICC `dictType` Metadata Registry).
+///
+/// Supports `CRWL`, `MDCV` (`max_nits, min_nits, h273_primaries`), `CLL`
+/// (`max_nits, avg_nits, h273_primaries`), and `CCV`
+/// (`max_nits, avg_nits, min_nits, h273_primaries`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct HdrImageMetadata {
     /// Content HDR Reference White Luminance (`"CRWL"`) in cd/m².
     /// Defaults to `203.0 cd/m²` when absent (ICC.1 §8.7.1.5 / BT.2408 / ISO 22028-5).
     pub content_reference_white_nits: Option<f32>,
-    /// Mastering Display peak luminance (`"MDCV"`) in cd/m².
+    /// Mastering Display peak luminance (`"MDCV"` field 0) in cd/m².
     /// Defaults to `1000.0 cd/m²` when absent (ICC.1 §8.7.1.5 / BT.2408 / ISO 22028-5).
     pub mastering_display_max_nits: Option<f32>,
+    /// Mastering Display minimum luminance (`"MDCV"` field 1) in cd/m² (`0.0` = unknown).
+    pub mastering_display_min_nits: Option<f32>,
+    /// Mastering Display ITU-T H.273 Table 2 colour primaries code (`"MDCV"` field 2).
+    pub mastering_display_primaries: Option<u8>,
+    /// Content Light Level maximum luminance (`"CLL"` field 0, MaxCLL) in cd/m².
+    pub content_light_level_max_nits: Option<f32>,
+    /// Content Light Level frame-average luminance (`"CLL"` field 1, MaxFALL) in cd/m².
+    pub content_light_level_avg_nits: Option<f32>,
+    /// Content Light Level ITU-T H.273 Table 2 colour primaries code (`"CLL"` field 2).
+    pub content_light_level_primaries: Option<u8>,
+    /// Content Color Volume maximum luminance (`"CCV"` field 0) in cd/m².
+    pub content_color_volume_max_nits: Option<f32>,
+    /// Content Color Volume average luminance (`"CCV"` field 1) in cd/m².
+    pub content_color_volume_avg_nits: Option<f32>,
+    /// Content Color Volume minimum luminance (`"CCV"` field 2) in cd/m².
+    pub content_color_volume_min_nits: Option<f32>,
+    /// Content Color Volume ITU-T H.273 Table 2 colour primaries code (`"CCV"` field 3).
+    pub content_color_volume_primaries: Option<u8>,
 }
 
 impl HdrImageMetadata {
-    /// Empty HDR metadata (both fields absent → defaults `203` / `1000 cd/m²`).
+    /// Empty HDR metadata (all fields absent → defaults `203` / `1000 cd/m²`).
     #[must_use]
     pub const fn new() -> Self {
         Self {
             content_reference_white_nits: None,
             mastering_display_max_nits: None,
+            mastering_display_min_nits: None,
+            mastering_display_primaries: None,
+            content_light_level_max_nits: None,
+            content_light_level_avg_nits: None,
+            content_light_level_primaries: None,
+            content_color_volume_max_nits: None,
+            content_color_volume_avg_nits: None,
+            content_color_volume_min_nits: None,
+            content_color_volume_primaries: None,
         }
     }
 
@@ -198,10 +229,54 @@ impl HdrImageMetadata {
         self
     }
 
-    /// Set Mastering Display peak luminance (`"MDCV"`) in cd/m².
+    /// Set Mastering Display peak luminance (`"MDCV"` field 0) in cd/m².
     #[must_use]
     pub const fn with_mastering_display_max_nits(mut self, nits: f32) -> Self {
         self.mastering_display_max_nits = Some(nits);
+        self
+    }
+
+    /// Set full Mastering Display Color Volume (`"MDCV"`: max nits, min nits, H.273 primaries).
+    #[must_use]
+    pub const fn with_mastering_display(
+        mut self,
+        max_nits: f32,
+        min_nits: f32,
+        primaries: u8,
+    ) -> Self {
+        self.mastering_display_max_nits = Some(max_nits);
+        self.mastering_display_min_nits = Some(min_nits);
+        self.mastering_display_primaries = Some(primaries);
+        self
+    }
+
+    /// Set Content Light Level (`"CLL"`: max nits, average nits, H.273 primaries).
+    #[must_use]
+    pub const fn with_content_light_level(
+        mut self,
+        max_nits: f32,
+        avg_nits: f32,
+        primaries: u8,
+    ) -> Self {
+        self.content_light_level_max_nits = Some(max_nits);
+        self.content_light_level_avg_nits = Some(avg_nits);
+        self.content_light_level_primaries = Some(primaries);
+        self
+    }
+
+    /// Set Content Color Volume (`"CCV"`: max, average, min nits, H.273 primaries).
+    #[must_use]
+    pub const fn with_content_color_volume(
+        mut self,
+        max_nits: f32,
+        avg_nits: f32,
+        min_nits: f32,
+        primaries: u8,
+    ) -> Self {
+        self.content_color_volume_max_nits = Some(max_nits);
+        self.content_color_volume_avg_nits = Some(avg_nits);
+        self.content_color_volume_min_nits = Some(min_nits);
+        self.content_color_volume_primaries = Some(primaries);
         self
     }
 
@@ -221,13 +296,26 @@ impl HdrImageMetadata {
             .unwrap_or(DEFAULT_MASTERING_DISPLAY_MAX_NITS)
     }
 
-    /// Read `CRWL` and `MDCV` entries from a frozen profile's `'meta'` (`dictType`) tag.
+    /// Read `CRWL`, `MDCV`, `CLL`, and `CCV` entries from a frozen profile's
+    /// `'meta'` (`dictType`) tag per the ICC `dictType` Metadata Registry.
     pub(crate) fn from_profile(icc: &IccProfile) -> Self {
         let mut out = Self::default();
         let Some(TagObject::Dictionary(dict)) = profile::read_tag_frozen(icc, tags::SigMetaTag)
         else {
             return out;
         };
+        fn split_tokens(val: &str) -> Vec<&str> {
+            val.split(|c: char| c.is_ascii_whitespace() || c == ',' || c == ';')
+                .filter(|s| !s.is_empty())
+                .collect()
+        }
+        fn parse_pos_f32(s: &str) -> Option<f32> {
+            s.parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0)
+        }
+        fn parse_u8(s: &str) -> Option<u8> {
+            s.parse::<u8>().ok()
+        }
+
         for entry in &dict.entries {
             let name: String = entry
                 .name
@@ -242,23 +330,41 @@ impl HdrImageMetadata {
                 .filter_map(|&c| u32::try_from(c).ok().and_then(char::from_u32))
                 .collect();
             if name.eq_ignore_ascii_case("CRWL") {
-                if let Ok(v) = val.trim().parse::<f32>()
-                    && v.is_finite()
-                    && v > 0.0
-                {
+                if let Some(v) = parse_pos_f32(val.trim()) {
                     out.content_reference_white_nits = Some(v);
                 }
             } else if name.eq_ignore_ascii_case("MDCV") {
-                let tokens: Vec<f32> = val
-                    .split(|c: char| c.is_ascii_whitespace() || c == ',' || c == ';')
-                    .filter(|s| !s.is_empty())
-                    .filter_map(|s| s.parse::<f32>().ok())
-                    .filter(|v| v.is_finite() && *v >= 0.0)
-                    .collect();
-                if tokens.len() == 1 && tokens[0] > 0.0 {
-                    out.mastering_display_max_nits = Some(tokens[0]);
-                } else if tokens.len() >= 10 && tokens[8] > 0.0 {
-                    out.mastering_display_max_nits = Some(tokens[8]);
+                // ICC Registry: "Floating point number, floating point number, 8-bit number"
+                // = (max_nits, min_nits, h273_primaries); 0.0 means unknown.
+                let toks = split_tokens(&val);
+                if toks.len() == 3 {
+                    out.mastering_display_max_nits = parse_pos_f32(toks[0]);
+                    out.mastering_display_min_nits = parse_pos_f32(toks[1]);
+                    out.mastering_display_primaries = parse_u8(toks[2]);
+                } else if toks.len() == 1 {
+                    // Lenient fallback for single-number max luminance.
+                    out.mastering_display_max_nits = parse_pos_f32(toks[0]);
+                } else if toks.len() >= 10 {
+                    // Lenient fallback for 10-field SMPTE ST 2086 tuple.
+                    out.mastering_display_max_nits = parse_pos_f32(toks[8]);
+                    out.mastering_display_min_nits = parse_pos_f32(toks[9]);
+                }
+            } else if name.eq_ignore_ascii_case("CLL") {
+                // ICC Registry: (max_nits, avg_nits, h273_primaries); 0.0 means unknown.
+                let toks = split_tokens(&val);
+                if toks.len() == 3 {
+                    out.content_light_level_max_nits = parse_pos_f32(toks[0]);
+                    out.content_light_level_avg_nits = parse_pos_f32(toks[1]);
+                    out.content_light_level_primaries = parse_u8(toks[2]);
+                }
+            } else if name.eq_ignore_ascii_case("CCV") {
+                // ICC Registry: (max_nits, avg_nits, min_nits, h273_primaries); 0.0 means unknown.
+                let toks = split_tokens(&val);
+                if toks.len() == 4 {
+                    out.content_color_volume_max_nits = parse_pos_f32(toks[0]);
+                    out.content_color_volume_avg_nits = parse_pos_f32(toks[1]);
+                    out.content_color_volume_min_nits = parse_pos_f32(toks[2]);
+                    out.content_color_volume_primaries = parse_u8(toks[3]);
                 }
             }
         }
@@ -850,6 +956,35 @@ pub(crate) fn is_hdr_colorspace_profile(icc: &IccProfile) -> bool {
     info.is_hdr_transfer() || read_profile_hagc(icc).is_some()
 }
 
+/// Check full ICC.1 Clause 8.7.1 required-tag conformance for an HDR ColorSpace Profile:
+/// - [`is_hdr_colorspace_profile`] holds
+/// - Both required SDR fallback tags (`AToB0Tag`, `BToA0Tag`) are present
+/// - `chromaticAdaptationTag` (`'chad'`) is present whenever the `'cicp'` white point
+///   differs from PCS D50 (`(0.3457, 0.3585)`).
+pub(crate) fn has_hdr_colorspace_required_tags(icc: &IccProfile) -> bool {
+    if !is_hdr_colorspace_profile(icc) {
+        return false;
+    }
+    if profile::search_tag(icc, tags::SigAToB0Tag, true) < 0
+        || profile::search_tag(icc, tags::SigBToA0Tag, true) < 0
+    {
+        return false;
+    }
+    if let Some(info) = read_profile_cicp_info(icc) {
+        let non_d50_white = if info.signal.colour_primaries == 10 {
+            true
+        } else if let Some(xy) = info.primaries_xy() {
+            (xy[6] - 0.3457).abs() > 1e-3 || (xy[7] - 0.3585).abs() > 1e-3
+        } else {
+            false
+        };
+        if non_d50_white && profile::search_tag(icc, tags::SigChromaticAdaptationTag, true) < 0 {
+            return false;
+        }
+    }
+    true
+}
+
 // ---------------------------------------------------------------------------
 // Pipeline Stage (`StageData::CicpEval`)
 // ---------------------------------------------------------------------------
@@ -1012,29 +1147,31 @@ pub(crate) fn try_build_cicp_input_pipeline(
         HdrToneMap::TargetHeadroom { stops } => {
             let s = if force_sdr_for_lab_dst {
                 0.0
-            } else if stops.is_finite() {
-                stops.clamp(0.0, MAX_HDR_HEADROOM_STOPS)
             } else {
-                0.0
+                crate::hagc::sanitize_target_headroom(stops)
             };
             Some(s)
         }
     };
 
     let (compiled_tm, final_m_d50) = if let Some(target_stops) = effective_target_stops {
-        let active_hagc = if let Some(h) = hagc {
-            Some(h)
+        let (active_hagc, from_icc_tag) = if let Some(h) = hagc {
+            (Some(h), true)
         } else if info.is_hdr_transfer() {
             // §8.7.1.4(b): synthesize RWTMO from CRWL / MDCV defaults.
             let ratio = (lw_nits / crwl_nits).max(1.0);
             let h_base = (log2(ratio) as f32).clamp(0.0, MAX_HDR_HEADROOM_STOPS);
-            HagcMetadata::reference_white_tone_map(h_base).ok()
+            (HagcMetadata::reference_white_tone_map(h_base).ok(), false)
         } else {
-            None
+            (None, false)
         };
 
         if let Some(h) = active_hagc {
-            let mapper = h.compile(target_stops);
+            let mapper = if from_icc_tag {
+                h.compile_icc(target_stops)
+            } else {
+                h.compile(target_stops)
+            };
             let gain_xy = h.chromaticities().xy_coords_f64();
             let same_primaries = info.primaries_xy().is_some_and(|src_xy| {
                 src_xy
@@ -1335,35 +1472,62 @@ pub(crate) fn create_hdr_colorspace_profile(
 
     // Optional 'HAGC' tag (stored as raw 4-byte-padded 'hagc' payload).
     if let Some(h) = hagc {
-        let raw = h.to_icc_tag_bytes();
+        let raw = h.to_icc_tag_bytes().ok()?;
         if !profile::cms_write_raw_tag(&mut icc, SIG_HAGC_TAG, &raw) {
             return None;
         }
     }
 
-    // Optional 'meta' dictType with CRWL / MDCV entries.
+    // Optional 'meta' dictType with CRWL / MDCV / CLL / CCV entries per the
+    // ICC dictType Metadata Registry.
     if let Some(m) = meta {
-        let has_crwl = m
-            .content_reference_white_nits
-            .is_some_and(|v| v.is_finite() && v > 0.0);
-        let has_mdcv = m
-            .mastering_display_max_nits
-            .is_some_and(|v| v.is_finite() && v > 0.0);
-        if has_crwl || has_mdcv {
+        let pos = |opt: Option<f32>| opt.filter(|v| v.is_finite() && *v > 0.0);
+        let nonneg = |opt: Option<f32>| opt.filter(|v| v.is_finite() && *v >= 0.0);
+        let has_crwl = pos(m.content_reference_white_nits).is_some();
+        let has_mdcv = pos(m.mastering_display_max_nits).is_some()
+            || pos(m.mastering_display_min_nits).is_some()
+            || m.mastering_display_primaries.is_some();
+        let has_cll = pos(m.content_light_level_max_nits).is_some()
+            || pos(m.content_light_level_avg_nits).is_some()
+            || m.content_light_level_primaries.is_some();
+        let has_ccv = pos(m.content_color_volume_max_nits).is_some()
+            || pos(m.content_color_volume_avg_nits).is_some()
+            || pos(m.content_color_volume_min_nits).is_some()
+            || m.content_color_volume_primaries.is_some();
+
+        if has_crwl || has_mdcv || has_cll || has_ccv {
             let mut dict = dict_alloc(None);
-            if let Some(crwl) = m.content_reference_white_nits
-                && crwl.is_finite()
-                && crwl > 0.0
-            {
+            if let Some(crwl) = pos(m.content_reference_white_nits) {
                 let v = format!("{crwl}");
                 dict_add_entry(&mut dict, &to_wide("CRWL"), Some(&to_wide(&v)), None, None);
             }
-            if let Some(mdcv) = m.mastering_display_max_nits
-                && mdcv.is_finite()
-                && mdcv > 0.0
-            {
-                let v = format!("{mdcv}");
+            if has_mdcv {
+                let max_l = nonneg(m.mastering_display_max_nits).unwrap_or(0.0);
+                let min_l = nonneg(m.mastering_display_min_nits).unwrap_or(0.0);
+                let prim = m
+                    .mastering_display_primaries
+                    .unwrap_or(cicp.signal.colour_primaries);
+                let v = format!("{max_l}, {min_l}, {prim}");
                 dict_add_entry(&mut dict, &to_wide("MDCV"), Some(&to_wide(&v)), None, None);
+            }
+            if has_cll {
+                let max_l = nonneg(m.content_light_level_max_nits).unwrap_or(0.0);
+                let avg_l = nonneg(m.content_light_level_avg_nits).unwrap_or(0.0);
+                let prim = m
+                    .content_light_level_primaries
+                    .unwrap_or(cicp.signal.colour_primaries);
+                let v = format!("{max_l}, {avg_l}, {prim}");
+                dict_add_entry(&mut dict, &to_wide("CLL"), Some(&to_wide(&v)), None, None);
+            }
+            if has_ccv {
+                let max_l = nonneg(m.content_color_volume_max_nits).unwrap_or(0.0);
+                let avg_l = nonneg(m.content_color_volume_avg_nits).unwrap_or(0.0);
+                let min_l = nonneg(m.content_color_volume_min_nits).unwrap_or(0.0);
+                let prim = m
+                    .content_color_volume_primaries
+                    .unwrap_or(cicp.signal.colour_primaries);
+                let v = format!("{max_l}, {avg_l}, {min_l}, {prim}");
+                dict_add_entry(&mut dict, &to_wide("CCV"), Some(&to_wide(&v)), None, None);
             }
             if !profile::cms_write_tag(
                 &mut icc,

@@ -6,16 +6,16 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: lcms.txt 1177 lines (supported surface) | lcms.features.txt 2253 added (features: lcms2-api,little-cms-api,math-zen,precise-portable) | lcms.internal.txt 111 lines (111 hidden + 0 excluded-feature)
+# files: lcms.txt 1191 lines (supported surface) | lcms.features.txt 2253 added (features: lcms2-api,little-cms-api,math-zen,precise-portable) | lcms.internal.txt 111 lines (111 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                17
 #   pub types (struct/enum/trait/alias)        80
-#   pub consts/statics                        490
+#   pub consts/statics                        494
 #   free functions                             30
-#   inherent methods                          242
-#   struct fields                             120
+#   inherent methods                          243
+#   struct fields                             129
 #   enum variants                             129
 #   re-exports                                  8
 #   trait roster entries (type × trait)       282
@@ -23,12 +23,12 @@
 #   auto-trait exceptions                       1
 #
 # per-module pub lines:
-#   (root)                           51
-#   api                             673
+#   (root)                           55
+#   api                             683
 #   signatures                      249
 #   types                           143
 
-## items (1108 lines)
+## items (1122 lines)
 
 pub mod lcms
 pub mod api
@@ -350,6 +350,7 @@ pub api::HagcControlPoint::y: f32
 pub struct api::HagcGainCurve
 pub fn api::HagcGainCurve::eval(&self, f32) -> f32
 pub fn api::HagcGainCurve::from_pchip_points(&[(f32, f32)]) -> core::result::Result<Self, &'static str>
+pub const fn api::HagcGainCurve::is_pchip(&self) -> bool
 pub fn api::HagcGainCurve::new(alloc::vec::Vec<api::HagcControlPoint>) -> core::result::Result<Self, &'static str>
 pub fn api::HagcGainCurve::points(&self) -> &[api::HagcControlPoint]
 pub struct api::HagcMetadata
@@ -361,18 +362,30 @@ pub fn api::HagcMetadata::from_st2094_50_bytes(&[u8]) -> core::result::Result<Se
 pub const fn api::HagcMetadata::hdr_reference_white(&self) -> f32
 pub fn api::HagcMetadata::new(f32, api::HagcChromaticities, alloc::vec::Vec<api::HagcAlternate>) -> core::result::Result<Self, &'static str>
 pub fn api::HagcMetadata::reference_white_tone_map(f32) -> core::result::Result<Self, &'static str>
-pub fn api::HagcMetadata::to_icc_tag_bytes(&self) -> alloc::vec::Vec<u8>
-pub fn api::HagcMetadata::to_st2094_50_bytes(&self) -> alloc::vec::Vec<u8>
+pub fn api::HagcMetadata::to_icc_tag_bytes(&self) -> core::result::Result<alloc::vec::Vec<u8>, &'static str>
+pub fn api::HagcMetadata::to_st2094_50_bytes(&self) -> core::result::Result<alloc::vec::Vec<u8>, &'static str>
 pub const fn api::HagcMetadata::tone_map_enabled(&self) -> bool
 pub const fn api::HagcMetadata::uses_reference_white_tone_mapping(&self) -> bool
 pub fn api::HagcMetadata::with_hdr_reference_white(self, f32) -> core::result::Result<Self, &'static str>
 #[non_exhaustive] pub struct api::HdrImageMetadata
+pub api::HdrImageMetadata::content_color_volume_avg_nits: core::option::Option<f32>
+pub api::HdrImageMetadata::content_color_volume_max_nits: core::option::Option<f32>
+pub api::HdrImageMetadata::content_color_volume_min_nits: core::option::Option<f32>
+pub api::HdrImageMetadata::content_color_volume_primaries: core::option::Option<u8>
+pub api::HdrImageMetadata::content_light_level_avg_nits: core::option::Option<f32>
+pub api::HdrImageMetadata::content_light_level_max_nits: core::option::Option<f32>
+pub api::HdrImageMetadata::content_light_level_primaries: core::option::Option<u8>
 pub api::HdrImageMetadata::content_reference_white_nits: core::option::Option<f32>
 pub api::HdrImageMetadata::mastering_display_max_nits: core::option::Option<f32>
+pub api::HdrImageMetadata::mastering_display_min_nits: core::option::Option<f32>
+pub api::HdrImageMetadata::mastering_display_primaries: core::option::Option<u8>
 pub fn api::HdrImageMetadata::effective_mastering_max_nits(&self) -> f32
 pub fn api::HdrImageMetadata::effective_reference_white_nits(&self) -> f32
 pub const fn api::HdrImageMetadata::new() -> Self
+pub const fn api::HdrImageMetadata::with_content_color_volume(self, f32, f32, f32, u8) -> Self
+pub const fn api::HdrImageMetadata::with_content_light_level(self, f32, f32, u8) -> Self
 pub const fn api::HdrImageMetadata::with_content_reference_white_nits(self, f32) -> Self
+pub const fn api::HdrImageMetadata::with_mastering_display(self, f32, f32, u8) -> Self
 pub const fn api::HdrImageMetadata::with_mastering_display_max_nits(self, f32) -> Self
 pub struct api::IccData
 pub fn api::IccData::as_str(&self) -> core::option::Option<&str>
@@ -513,6 +526,7 @@ pub fn api::Profile::get(&self, impl core::convert::Into<api::Tag>) -> core::opt
 pub fn api::Profile::gray() -> Self
 pub fn api::Profile::gray_curve(&types::CiexyY, &api::ToneCurve) -> api::Result<Self>
 pub fn api::Profile::hagc(&self) -> core::option::Option<api::HagcMetadata>
+pub fn api::Profile::has_hdr_colorspace_required_tags(&self) -> bool
 pub fn api::Profile::has_tag(&self, impl core::convert::Into<api::Tag>) -> bool
 pub fn api::Profile::hdr_colorspace(&str, &api::CicpInfo, core::option::Option<&api::HagcMetadata>, core::option::Option<&api::HdrImageMetadata>, bool) -> api::Result<Self>
 pub fn api::Profile::hdr_image_metadata(&self) -> api::HdrImageMetadata

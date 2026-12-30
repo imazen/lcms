@@ -28,8 +28,25 @@ pub const MAX_ALTERNATE_IMAGES: usize = 4;
 /// Maximum number of control points per gain curve (`1..=32`).
 pub const MAX_CONTROL_POINTS: usize = 32;
 
+/// Maximum control point input coordinate `x` (`64.0` = `2^6`).
+const MAX_CONTROL_POINT_X: f32 = 64.0;
+
+/// Maximum absolute control point log2 gain `|y|` (`6.0` stops).
+const MAX_CONTROL_POINT_Y: f32 = 6.0;
+
 /// ICC `'HAGC'` tag signature (`0x48414743`).
 pub const SIG_HAGC_TAG: u32 = 0x4841_4743;
+
+/// Sanitize a target headroom value in log2 stops:
+/// `NaN` → `0.0`, `+inf` → `6.0`, `-inf` → `0.0`, finite → `clamp(0.0, 6.0)`.
+#[inline]
+pub(crate) fn sanitize_target_headroom(stops: f32) -> f32 {
+    if stops.is_nan() {
+        0.0
+    } else {
+        stops.clamp(0.0, MAX_HDR_HEADROOM_STOPS)
+    }
+}
 
 /// Chromaticity space in which an HAGC gain curve is applied
 /// (ICC `'HAGC'` Gain Curve Chromaticities Mode `0..=3`).
@@ -67,6 +84,37 @@ impl HagcChromaticities {
         }
     }
 
+    /// Validate per SMPTE ST 2094-50 §6.5.2:
+    /// coordinates in `[0, 1]`, non-degenerate primary triangle, white point strictly inside.
+    fn validate(self) -> Result<(), &'static str> {
+        let Self::Custom(c) = self else {
+            return Ok(());
+        };
+        if c.iter()
+            .any(|&v| !v.is_finite() || !(0.0..=1.0).contains(&v))
+        {
+            return Err("HAGC custom chromaticity coordinates must be finite in [0, 1]");
+        }
+        let [xr, yr, xg, yg, xb, yb, xw, yw] = c;
+        let v0x = (xg - xr) as f64;
+        let v0y = (yg - yr) as f64;
+        let v1x = (xb - xr) as f64;
+        let v1y = (yb - yr) as f64;
+        let det = v0x * v1y - v0y * v1x;
+        if det.abs() <= 1e-6 {
+            return Err("HAGC custom primary chromaticities are degenerate");
+        }
+        let dx = (xw - xr) as f64;
+        let dy = (yw - yr) as f64;
+        let u = (dx * v1y - dy * v1x) / det;
+        let v = (v0x * dy - v0y * dx) / det;
+        let w = 1.0 - u - v;
+        if u <= 0.0 || v <= 0.0 || w <= 0.0 {
+            return Err("HAGC custom white point must lie inside the primary triangle");
+        }
+        Ok(())
+    }
+
     const fn mode_bits(self) -> u8 {
         match self {
             Self::Bt709 => 0,
@@ -89,27 +137,92 @@ pub enum HagcComponentMixing {
     MaxAndMean,
     /// Type 3: weighted combination `(kR*R + kG*G + kB*B + kMax*max + kMin*min + kComp*C) / sum`.
     Custom {
-        /// Weight for red channel (`k_Red`).
+        /// Weight for red channel (`k_Red` in `[0, 1]`).
         red: f32,
-        /// Weight for green channel (`k_Green`).
+        /// Weight for green channel (`k_Green` in `[0, 1]`).
         green: f32,
-        /// Weight for blue channel (`k_Blue`).
+        /// Weight for blue channel (`k_Blue` in `[0, 1]`).
         blue: f32,
-        /// Weight for `max(R, G, B)` (`k_Max`).
+        /// Weight for `max(R, G, B)` (`k_Max` in `[0, 1]`).
         max: f32,
-        /// Weight for `min(R, G, B)` (`k_Min`).
+        /// Weight for `min(R, G, B)` (`k_Min` in `[0, 1]`).
         min: f32,
-        /// Weight for each component independently (`k_Component`).
+        /// Weight for each component independently (`k_Component` in `[0, 1]`).
         component: f32,
     },
 }
 
+#[derive(Clone, Copy, Debug)]
+enum CompiledMixing {
+    MaxRgb,
+    PerComponent,
+    MaxAndMean,
+    Custom([f32; 6]),
+}
+
+impl CompiledMixing {
+    #[inline]
+    const fn is_achromatic(&self) -> bool {
+        match self {
+            Self::MaxRgb | Self::MaxAndMean => true,
+            Self::PerComponent => false,
+            Self::Custom(w) => w[5] == 0.0,
+        }
+    }
+
+    /// Mix `[R, G, B]` without ever multiplying a zero weight by a non-finite channel.
+    #[inline]
+    fn mix_rgb(&self, rgb: [f32; 3]) -> [f32; 3] {
+        match *self {
+            Self::MaxRgb => {
+                let m = rgb[0].max(rgb[1]).max(rgb[2]);
+                [m, m, m]
+            }
+            Self::PerComponent => rgb,
+            Self::MaxAndMean => {
+                let max_c = rgb[0].max(rgb[1]).max(rgb[2]);
+                let common = (rgb[0] + rgb[1] + rgb[2]) * (1.0 / 6.0) + max_c * 0.5;
+                [common, common, common]
+            }
+            Self::Custom([kr, kg, kb, kmax, kmin, kcomp]) => {
+                let mut common = 0.0f32;
+                if kr > 0.0 {
+                    common += kr * rgb[0];
+                }
+                if kg > 0.0 {
+                    common += kg * rgb[1];
+                }
+                if kb > 0.0 {
+                    common += kb * rgb[2];
+                }
+                if kmax > 0.0 {
+                    let max_c = rgb[0].max(rgb[1]).max(rgb[2]);
+                    common += kmax * max_c;
+                }
+                if kmin > 0.0 {
+                    let min_c = rgb[0].min(rgb[1]).min(rgb[2]);
+                    common += kmin * min_c;
+                }
+                if kcomp == 0.0 {
+                    [common, common, common]
+                } else {
+                    [
+                        common + kcomp * rgb[0],
+                        common + kcomp * rgb[1],
+                        common + kcomp * rgb[2],
+                    ]
+                }
+            }
+        }
+    }
+}
+
 impl HagcComponentMixing {
-    fn normalized_weights(self) -> Result<[f32; 6], &'static str> {
-        let raw = match self {
-            Self::MaxRgb => [0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-            Self::PerComponent => [0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
-            Self::MaxAndMean => [1.0 / 6.0, 1.0 / 6.0, 1.0 / 6.0, 0.5, 0.0, 0.0],
+    fn compile(self) -> Result<CompiledMixing, &'static str> {
+        match self {
+            Self::MaxRgb => Ok(CompiledMixing::MaxRgb),
+            Self::PerComponent => Ok(CompiledMixing::PerComponent),
+            Self::MaxAndMean => Ok(CompiledMixing::MaxAndMean),
             Self::Custom {
                 red,
                 green,
@@ -119,41 +232,25 @@ impl HagcComponentMixing {
                 component,
             } => {
                 let w = [red, green, blue, max, min, component];
-                if w.iter().any(|&v| !v.is_finite() || v < 0.0) {
-                    return Err("HAGC component mixing weights must be finite and non-negative");
+                if w.iter()
+                    .any(|&v| !v.is_finite() || !(0.0..=1.0).contains(&v))
+                {
+                    return Err("HAGC component mixing weights must be finite in [0, 1]");
                 }
                 let sum: f32 = w.iter().sum();
                 if sum <= 0.0 || !sum.is_finite() {
                     return Err("HAGC component mixing weights must sum to a positive value");
                 }
                 let inv = 1.0 / sum;
-                [
+                Ok(CompiledMixing::Custom([
                     w[0] * inv,
                     w[1] * inv,
                     w[2] * inv,
                     w[3] * inv,
                     w[4] * inv,
                     w[5] * inv,
-                ]
+                ]))
             }
-        };
-        Ok(raw)
-    }
-
-    #[inline]
-    fn mix_rgb(weights: [f32; 6], rgb: [f32; 3]) -> [f32; 3] {
-        let [kr, kg, kb, kmax, kmin, kcomp] = weights;
-        let max_c = rgb[0].max(rgb[1]).max(rgb[2]);
-        let min_c = rgb[0].min(rgb[1]).min(rgb[2]);
-        let common = kr * rgb[0] + kg * rgb[1] + kb * rgb[2] + kmax * max_c + kmin * min_c;
-        if kcomp == 0.0 {
-            [common, common, common]
-        } else {
-            [
-                common + kcomp * rgb[0],
-                common + kcomp * rgb[1],
-                common + kcomp * rgb[2],
-            ]
         }
     }
 }
@@ -161,9 +258,9 @@ impl HagcComponentMixing {
 /// A single control point `(x, y, m)` on an HAGC log2-gain curve.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HagcControlPoint {
-    /// Input linear value `x` (`>= 0.0`, reference-white-normalized).
+    /// Input linear value `x` (`0.0..=64.0`, reference-white-normalized).
     pub x: f32,
-    /// Log2 gain `y` (`output = input * 2^y`).
+    /// Log2 gain `y` (`-6.0..=6.0`, `output = input * 2^y`).
     pub y: f32,
     /// Tangent slope `m = dy/dx` at `x`.
     pub m: f32,
@@ -173,45 +270,54 @@ pub struct HagcControlPoint {
 #[derive(Clone, Debug, PartialEq)]
 pub struct HagcGainCurve {
     points: Vec<HagcControlPoint>,
+    pchip_slopes: bool,
+}
+
+fn validate_points(points: &[HagcControlPoint]) -> Result<(), &'static str> {
+    if points.is_empty() || points.len() > MAX_CONTROL_POINTS {
+        return Err("HAGC gain curve requires 1..=32 control points");
+    }
+    for (i, p) in points.iter().enumerate() {
+        if !p.x.is_finite()
+            || !(0.0..=MAX_CONTROL_POINT_X).contains(&p.x)
+            || !p.y.is_finite()
+            || !(-MAX_CONTROL_POINT_Y..=MAX_CONTROL_POINT_Y).contains(&p.y)
+            || !p.m.is_finite()
+        {
+            return Err("HAGC control point coordinates out of normative range");
+        }
+        if i > 0 {
+            let prev = points[i - 1];
+            if p.x < prev.x || (p.x == prev.x && p.y != prev.y) {
+                return Err("HAGC control point X must be non-decreasing with matching Y on ties");
+            }
+        }
+    }
+    Ok(())
 }
 
 impl HagcGainCurve {
     /// Construct a gain curve from explicit `(x, y, m)` control points.
     pub fn new(points: Vec<HagcControlPoint>) -> Result<Self, &'static str> {
-        if points.is_empty() || points.len() > MAX_CONTROL_POINTS {
-            return Err("HAGC gain curve requires 1..=32 control points");
-        }
-        for i in 0..points.len() {
-            let p = points[i];
-            if !p.x.is_finite() || p.x < 0.0 || !p.y.is_finite() || !p.m.is_finite() {
-                return Err("HAGC control point coordinates must be finite and non-negative");
-            }
-            if i > 0 && p.x < points[i - 1].x {
-                return Err("HAGC control point X coordinates must be non-decreasing");
-            }
-        }
-        Ok(Self { points })
+        validate_points(&points)?;
+        Ok(Self {
+            points,
+            pchip_slopes: false,
+        })
     }
 
     /// Construct a gain curve from `(x, y)` pairs with PCHIP slopes (ST 2094-50 C.3.9).
     pub fn from_pchip_points(xy: &[(f32, f32)]) -> Result<Self, &'static str> {
-        if xy.is_empty() || xy.len() > MAX_CONTROL_POINTS {
-            return Err("HAGC gain curve requires 1..=32 control points");
-        }
         let mut pts: Vec<HagcControlPoint> = xy
             .iter()
             .map(|&(x, y)| HagcControlPoint { x, y, m: 0.0 })
             .collect();
-        for i in 0..pts.len() {
-            if !pts[i].x.is_finite() || pts[i].x < 0.0 || !pts[i].y.is_finite() {
-                return Err("HAGC control point coordinates must be finite and non-negative");
-            }
-            if i > 0 && pts[i].x < pts[i - 1].x {
-                return Err("HAGC control point X coordinates must be non-decreasing");
-            }
-        }
+        validate_points(&pts)?;
         populate_pchip_slopes(&mut pts);
-        Ok(Self { points: pts })
+        Ok(Self {
+            points: pts,
+            pchip_slopes: true,
+        })
     }
 
     /// Control points of this gain curve.
@@ -220,13 +326,20 @@ impl HagcGainCurve {
         &self.points
     }
 
-    /// Evaluate the log2 gain `G(x)` at input `x` (ICC HAGC Annex 1).
+    /// Whether this curve was constructed with PCHIP slopes (Clause C.3.9).
+    #[must_use]
+    pub const fn is_pchip(&self) -> bool {
+        self.pchip_slopes
+    }
+
+    /// Evaluate the log2 gain `G(x)` at input `x` (SMPTE ST 2094-50 Formula (11) /
+    /// ICC HAGC Annex 1).
     #[inline]
     #[must_use]
     pub fn eval(&self, x: f32) -> f32 {
         let pts = &self.points;
         let first = pts[0];
-        if x <= first.x {
+        if x.is_nan() || x <= first.x {
             return first.y;
         }
         let last = pts[pts.len() - 1];
@@ -239,7 +352,7 @@ impl HagcGainCurve {
         let mut lo = 0usize;
         let mut hi = pts.len() - 1;
         while lo + 1 < hi {
-            let mid = (lo + hi) / 2;
+            let mid = lo + (hi - lo) / 2;
             if pts[mid].x <= x {
                 lo = mid;
             } else {
@@ -345,6 +458,37 @@ pub struct HagcMetadata {
 }
 
 impl HagcMetadata {
+    fn validate_parts(
+        baseline_hdr_headroom: f32,
+        chromaticities: HagcChromaticities,
+        alternates: &[HagcAlternate],
+    ) -> Result<(), &'static str> {
+        if !baseline_hdr_headroom.is_finite()
+            || !(0.0..=MAX_HDR_HEADROOM_STOPS).contains(&baseline_hdr_headroom)
+        {
+            return Err("HAGC baseline headroom must be finite and in 0.0..=6.0");
+        }
+        if alternates.len() > MAX_ALTERNATE_IMAGES {
+            return Err("HAGC supports at most 4 alternate images");
+        }
+        chromaticities.validate()?;
+        for (i, alt) in alternates.iter().enumerate() {
+            if !alt.hdr_headroom.is_finite()
+                || !(0.0..=MAX_HDR_HEADROOM_STOPS).contains(&alt.hdr_headroom)
+                || alt.hdr_headroom == baseline_hdr_headroom
+            {
+                return Err(
+                    "HAGC alternate headrooms must be in 0.0..=6.0 and distinct from baseline",
+                );
+            }
+            if i > 0 && alt.hdr_headroom <= alternates[i - 1].hdr_headroom {
+                return Err("HAGC alternate headrooms must be strictly increasing");
+            }
+            let _ = alt.mixing.compile()?;
+        }
+        Ok(())
+    }
+
     /// Construct HAGC metadata using SMPTE ST 2094-50 Clause C.3.8 / ISO 22028-5 RWTMO.
     pub fn reference_white_tone_map(baseline_hdr_headroom: f32) -> Result<Self, &'static str> {
         if !baseline_hdr_headroom.is_finite()
@@ -370,33 +514,7 @@ impl HagcMetadata {
         chromaticities: HagcChromaticities,
         alternates: Vec<HagcAlternate>,
     ) -> Result<Self, &'static str> {
-        if !baseline_hdr_headroom.is_finite()
-            || !(0.0..=MAX_HDR_HEADROOM_STOPS).contains(&baseline_hdr_headroom)
-        {
-            return Err("HAGC baseline headroom must be finite and in 0.0..=6.0");
-        }
-        if alternates.len() > MAX_ALTERNATE_IMAGES {
-            return Err("HAGC supports at most 4 alternate images");
-        }
-        if let HagcChromaticities::Custom(c) = chromaticities
-            && c.iter().any(|v| !v.is_finite())
-        {
-            return Err("HAGC custom chromaticity coordinates must be finite");
-        }
-        for (i, alt) in alternates.iter().enumerate() {
-            if !alt.hdr_headroom.is_finite()
-                || !(0.0..=MAX_HDR_HEADROOM_STOPS).contains(&alt.hdr_headroom)
-                || alt.hdr_headroom == baseline_hdr_headroom
-            {
-                return Err(
-                    "HAGC alternate headrooms must be in 0.0..=6.0 and distinct from baseline",
-                );
-            }
-            if i > 0 && alt.hdr_headroom <= alternates[i - 1].hdr_headroom {
-                return Err("HAGC alternate headrooms must be strictly increasing");
-            }
-            let _ = alt.mixing.normalized_weights()?;
-        }
+        Self::validate_parts(baseline_hdr_headroom, chromaticities, &alternates)?;
         Ok(Self {
             hdr_reference_white: DEFAULT_HDR_REFERENCE_WHITE_NITS,
             has_custom_reference_white: false,
@@ -454,10 +572,16 @@ impl HagcMetadata {
         &self.alternates
     }
 
-    /// Compile an evaluator targeting `target_headroom_stops` (`0.0` = SDR).
+    /// Compile an evaluator per **SMPTE ST 2094-50:2026** (0 alternates = identity).
     #[must_use]
     pub(crate) fn compile(&self, target_headroom_stops: f32) -> HagcTonemapper {
-        HagcTonemapper::from_metadata(self, target_headroom_stops)
+        HagcTonemapper::from_metadata(self, target_headroom_stops, false)
+    }
+
+    /// Compile an evaluator per **ICC `'HAGC'` §0.1.2.6** (0 alternates = clamp to `[0, 2^H]`).
+    #[must_use]
+    pub(crate) fn compile_icc(&self, target_headroom_stops: f32) -> HagcTonemapper {
+        HagcTonemapper::from_metadata(self, target_headroom_stops, true)
     }
 
     /// Parse raw SMPTE ST 2094-50:2026 payload bytes.
@@ -501,7 +625,8 @@ impl HagcMetadata {
 
         let hdr_flags = r.u8()?;
         let rwtm_flag = (hdr_flags >> 7) & 1 != 0;
-        let num_alts = (hdr_flags >> 4) & 0x07;
+        // ST 2094-50 C.2.3 / C.3.4: clamp 3-bit alternate count to min(raw, 4).
+        let num_alts = (((hdr_flags >> 4) & 0x07) as usize).min(MAX_ALTERNATE_IMAGES);
         let chrom_mode = (hdr_flags >> 2) & 0x03;
         let common_mixing = (hdr_flags >> 1) & 1 != 0;
         let common_curve = hdr_flags & 1 != 0;
@@ -521,10 +646,6 @@ impl HagcMetadata {
             });
         }
 
-        if num_alts > MAX_ALTERNATE_IMAGES as u8 {
-            return Err("HAGC alternate image count exceeds maximum 4");
-        }
-
         let chromaticities = match chrom_mode {
             0 => HagcChromaticities::Bt709,
             1 => HagcChromaticities::DisplayP3,
@@ -534,17 +655,19 @@ impl HagcMetadata {
                 for c in &mut coords {
                     *c = r.u16()?.min(50_000) as f32 / 50_000.0;
                 }
-                HagcChromaticities::Custom(coords)
+                let custom = HagcChromaticities::Custom(coords);
+                custom.validate()?;
+                custom
             }
             _ => unreachable!(),
         };
 
-        let mut alternates: Vec<HagcAlternate> = Vec::with_capacity(num_alts as usize);
+        let mut alternates: Vec<HagcAlternate> = Vec::with_capacity(num_alts);
         let mut first_mixing: Option<HagcComponentMixing> = None;
         let mut first_xs: Option<Vec<f32>> = None;
         let mut first_pchip = false;
 
-        for a in 0..num_alts as usize {
+        for a in 0..num_alts {
             let alt_headroom = r.u16()?.min(60_000) as f32 / 10_000.0;
             if alt_headroom == baseline_hdr_headroom {
                 return Err("HAGC alternate headroom equals baseline headroom");
@@ -558,9 +681,25 @@ impl HagcMetadata {
                 let mix_type = (mix_byte >> 6) & 0x03;
                 let coeff_flags = mix_byte & 0x3F;
                 let m = match mix_type {
-                    0 => HagcComponentMixing::MaxRgb,
-                    1 => HagcComponentMixing::PerComponent,
-                    2 => HagcComponentMixing::MaxAndMean,
+                    0 => {
+                        // ST 2094-50 C.2.4: reserved bits must be zero for types 0..=2.
+                        if coeff_flags != 0 {
+                            return Err("non-zero reserved bits in HAGC component mixing header");
+                        }
+                        HagcComponentMixing::MaxRgb
+                    }
+                    1 => {
+                        if coeff_flags != 0 {
+                            return Err("non-zero reserved bits in HAGC component mixing header");
+                        }
+                        HagcComponentMixing::PerComponent
+                    }
+                    2 => {
+                        if coeff_flags != 0 {
+                            return Err("non-zero reserved bits in HAGC component mixing header");
+                        }
+                        HagcComponentMixing::MaxAndMean
+                    }
                     3 => {
                         let mut coeffs = [0.0f32; 6];
                         for (idx, c) in coeffs.iter_mut().enumerate() {
@@ -579,7 +718,7 @@ impl HagcMetadata {
                     }
                     _ => unreachable!(),
                 };
-                let _ = m.normalized_weights()?;
+                let _ = m.compile()?;
                 if a == 0 {
                     first_mixing = Some(m);
                 }
@@ -649,6 +788,7 @@ impl HagcMetadata {
             });
         }
 
+        Self::validate_parts(baseline_hdr_headroom, chromaticities, &alternates)?;
         Ok(Self {
             hdr_reference_white,
             has_custom_reference_white: custom_ref_white,
@@ -661,8 +801,11 @@ impl HagcMetadata {
     }
 
     /// Serialize to raw SMPTE ST 2094-50:2026 payload bytes.
-    #[must_use]
-    pub fn to_st2094_50_bytes(&self) -> Vec<u8> {
+    ///
+    /// Re-encodes floating-point parameters into SMPTE ST 2094-50 fixed-point
+    /// wire precision. Rejects wrong-sign gains, post-quantization headroom
+    /// collisions, or custom mixing weights that round to all zeros.
+    pub fn to_st2094_50_bytes(&self) -> Result<Vec<u8>, &'static str> {
         let mut out = Vec::new();
         out.push(0u8);
         let mut flags = 0u8;
@@ -682,7 +825,7 @@ impl HagcMetadata {
         }
 
         if !self.tone_map_enabled {
-            return out;
+            return Ok(out);
         }
 
         let base_raw = (self.baseline_hdr_headroom * 10_000.0)
@@ -692,21 +835,44 @@ impl HagcMetadata {
 
         if self.use_reference_white_tone_mapping {
             out.push(1u8 << 7);
-            return out;
+            return Ok(out);
         }
 
-        let num_alts = self.alternates.len().min(MAX_ALTERNATE_IMAGES) as u8;
+        if self.alternates.len() > MAX_ALTERNATE_IMAGES {
+            return Err("HAGC supports at most 4 alternate images");
+        }
+        let num_alts = self.alternates.len() as u8;
         out.push((num_alts << 4) | (self.chromaticities.mode_bits() << 2));
 
         if let HagcChromaticities::Custom(coords) = self.chromaticities {
+            self.chromaticities.validate()?;
             for c in coords {
                 let raw = (c * 50_000.0).round().clamp(0.0, 50_000.0) as u16;
                 out.extend_from_slice(&raw.to_be_bytes());
             }
         }
 
-        for alt in self.alternates.iter().take(MAX_ALTERNATE_IMAGES) {
+        let mut prev_alt_raw: Option<u16> = None;
+        for alt in &self.alternates {
             let alt_raw = (alt.hdr_headroom * 10_000.0).round().clamp(0.0, 60_000.0) as u16;
+            if alt_raw == base_raw {
+                return Err("HAGC alternate headroom collides with baseline after quantization");
+            }
+            if let Some(prev) = prev_alt_raw
+                && alt_raw <= prev
+            {
+                return Err("HAGC alternate headrooms collide after quantization");
+            }
+            prev_alt_raw = Some(alt_raw);
+
+            let expect_non_negative = base_raw < alt_raw;
+            let pts = alt.curve.points();
+            for p in pts {
+                if expect_non_negative && p.y < 0.0 || !expect_non_negative && p.y > 0.0 {
+                    return Err("HAGC control point gain sign cannot be encoded in wire format");
+                }
+            }
+
             out.extend_from_slice(&alt_raw.to_be_bytes());
 
             match alt.mixing {
@@ -731,6 +897,9 @@ impl HagcMetadata {
                             raw_coeffs[idx] = q;
                         }
                     }
+                    if mask == 0 {
+                        return Err("HAGC custom mixing weights quantize to all zeros");
+                    }
                     out.push((3u8 << 6) | mask);
                     for (idx, &q) in raw_coeffs.iter().enumerate() {
                         if (mask >> (5 - idx)) & 1 != 0 {
@@ -740,9 +909,9 @@ impl HagcMetadata {
                 }
             }
 
-            let pts = alt.curve.points();
             let last_idx = (pts.len() - 1).min(31) as u8;
-            out.push(last_idx << 3);
+            let pchip = alt.curve.is_pchip();
+            out.push((last_idx << 3) | ((pchip as u8) << 2));
 
             for p in pts {
                 let raw_x = (p.x * 1_000.0).round().clamp(0.0, 64_000.0) as u16;
@@ -752,15 +921,17 @@ impl HagcMetadata {
                 let raw_y = (p.y.abs() * 10_000.0).round().clamp(0.0, 60_000.0) as u16;
                 out.extend_from_slice(&raw_y.to_be_bytes());
             }
-            for p in pts {
-                let theta = (atan(p.m as f64) * (36_000.0 / std::f64::consts::PI) + 18_000.0)
-                    .round()
-                    .clamp(1.0, 35_999.0) as u16;
-                out.extend_from_slice(&theta.to_be_bytes());
+            if !pchip {
+                for p in pts {
+                    let theta = (atan(p.m as f64) * (36_000.0 / std::f64::consts::PI) + 18_000.0)
+                        .round()
+                        .clamp(1.0, 35_999.0) as u16;
+                    out.extend_from_slice(&theta.to_be_bytes());
+                }
             }
         }
 
-        out
+        Ok(out)
     }
 
     /// Parse a full ICC `'hagc'` tag (`b"hagc"`, 4 zero bytes, 4-byte length, ST 2094-50 payload).
@@ -779,9 +950,8 @@ impl HagcMetadata {
     }
 
     /// Serialize to a 4-byte-aligned ICC `'hagc'` tag payload.
-    #[must_use]
-    pub fn to_icc_tag_bytes(&self) -> Vec<u8> {
-        let payload = self.to_st2094_50_bytes();
+    pub fn to_icc_tag_bytes(&self) -> Result<Vec<u8>, &'static str> {
+        let payload = self.to_st2094_50_bytes()?;
         let mut out = Vec::with_capacity(12 + ((payload.len() + 3) & !3));
         out.extend_from_slice(b"hagc");
         out.extend_from_slice(&[0u8; 4]);
@@ -790,7 +960,7 @@ impl HagcMetadata {
         while out.len() % 4 != 0 {
             out.push(0);
         }
-        out
+        Ok(out)
     }
 }
 
@@ -844,28 +1014,69 @@ fn build_rwtmo_alternates(baseline_hdr_headroom: f32) -> Vec<HagcAlternate> {
         out.push(HagcAlternate {
             hdr_headroom: h_alt as f32,
             mixing: HagcComponentMixing::MaxRgb,
-            curve: HagcGainCurve { points: pts },
+            curve: HagcGainCurve {
+                points: pts,
+                pchip_slopes: false,
+            },
         });
     }
     out
 }
 
 #[derive(Clone, Debug)]
+struct WeightedCurve {
+    weight: f32,
+    mixing: CompiledMixing,
+    curve: HagcGainCurve,
+}
+
+impl WeightedCurve {
+    #[inline]
+    fn eval_rgb(&self, rgb: [f32; 3]) -> [f32; 3] {
+        let mixed = self.mixing.mix_rgb(rgb);
+        if self.mixing.is_achromatic() {
+            let g = self.curve.eval(mixed[0]);
+            [g, g, g]
+        } else {
+            [
+                self.curve.eval(mixed[0]),
+                self.curve.eval(mixed[1]),
+                self.curve.eval(mixed[2]),
+            ]
+        }
+    }
+}
+
+#[inline]
+fn apply_gain_channel(c: f32, log2_gain: f32) -> f32 {
+    if !c.is_finite() {
+        return c;
+    }
+    if c == 0.0 {
+        return 0.0;
+    }
+    let exp = if log2_gain.is_nan() {
+        0.0
+    } else {
+        log2_gain.clamp(-127.0, 127.0)
+    };
+    let out = c * (exp2(exp as f64) as f32);
+    if out.is_finite() {
+        out
+    } else if out.is_sign_negative() {
+        -f32::MAX
+    } else {
+        f32::MAX
+    }
+}
+
+#[derive(Clone, Debug)]
 enum CompiledMode {
     Identity,
-    Clamp(f32),
-    Single {
-        weight: f32,
-        weights: [f32; 6],
-        curve: HagcGainCurve,
-    },
-    Blend {
-        w0: f32,
-        weights0: [f32; 6],
-        curve0: HagcGainCurve,
-        w1: f32,
-        weights1: [f32; 6],
-        curve1: HagcGainCurve,
+    IccClamp(f32),
+    Active {
+        first: WeightedCurve,
+        second: Option<WeightedCurve>,
     },
 }
 
@@ -876,12 +1087,12 @@ pub(crate) struct HagcTonemapper {
 }
 
 impl HagcTonemapper {
-    pub(crate) fn from_metadata(meta: &HagcMetadata, target_headroom_stops: f32) -> Self {
-        let target = if target_headroom_stops.is_finite() {
-            target_headroom_stops.clamp(0.0, MAX_HDR_HEADROOM_STOPS)
-        } else {
-            0.0
-        };
+    pub(crate) fn from_metadata(
+        meta: &HagcMetadata,
+        target_headroom_stops: f32,
+        icc_zero_alt_clamp: bool,
+    ) -> Self {
+        let target = sanitize_target_headroom(target_headroom_stops);
 
         if !meta.tone_map_enabled {
             return Self {
@@ -890,9 +1101,12 @@ impl HagcTonemapper {
         }
 
         if meta.alternates.is_empty() {
-            return Self {
-                mode: CompiledMode::Clamp(exp2(target as f64) as f32),
+            let mode = if icc_zero_alt_clamp {
+                CompiledMode::IccClamp(exp2(target as f64) as f32)
+            } else {
+                CompiledMode::Identity
             };
+            return Self { mode };
         }
 
         let mut h_vals = [0.0f32; MAX_ALTERNATE_IMAGES + 1];
@@ -916,27 +1130,29 @@ impl HagcTonemapper {
             n += 1;
         }
 
-        let make_single = |idx: usize, w: f32| -> CompiledMode {
+        let make_weighted = |idx: usize, weight: f32| -> WeightedCurve {
             let alt = &meta.alternates[idx];
-            let weights = alt
-                .mixing
-                .normalized_weights()
-                .unwrap_or([0.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-            CompiledMode::Single {
-                weight: w,
-                weights,
+            WeightedCurve {
+                weight,
+                mixing: alt.mixing.compile().unwrap_or(CompiledMixing::MaxRgb),
                 curve: alt.curve.clone(),
             }
         };
 
         let mode = if target <= h_vals[0] {
             match h_idx[0] {
-                Some(idx) => make_single(idx, 1.0),
+                Some(idx) => CompiledMode::Active {
+                    first: make_weighted(idx, 1.0),
+                    second: None,
+                },
                 None => CompiledMode::Identity,
             }
         } else if target >= h_vals[n - 1] {
             match h_idx[n - 1] {
-                Some(idx) => make_single(idx, 1.0),
+                Some(idx) => CompiledMode::Active {
+                    first: make_weighted(idx, 1.0),
+                    second: None,
+                },
                 None => CompiledMode::Identity,
             }
         } else {
@@ -958,39 +1174,39 @@ impl HagcTonemapper {
                 (None, None) => CompiledMode::Identity,
                 (Some(i0), None) => {
                     if w0 > 0.0 {
-                        make_single(i0, w0)
+                        CompiledMode::Active {
+                            first: make_weighted(i0, w0),
+                            second: None,
+                        }
                     } else {
                         CompiledMode::Identity
                     }
                 }
                 (None, Some(i1)) => {
                     if w1 > 0.0 {
-                        make_single(i1, w1)
+                        CompiledMode::Active {
+                            first: make_weighted(i1, w1),
+                            second: None,
+                        }
                     } else {
                         CompiledMode::Identity
                     }
                 }
                 (Some(i0), Some(i1)) => {
                     if w0 <= 0.0 {
-                        make_single(i1, w1)
+                        CompiledMode::Active {
+                            first: make_weighted(i1, w1),
+                            second: None,
+                        }
                     } else if w1 <= 0.0 {
-                        make_single(i0, w0)
+                        CompiledMode::Active {
+                            first: make_weighted(i0, w0),
+                            second: None,
+                        }
                     } else {
-                        let a0 = &meta.alternates[i0];
-                        let a1 = &meta.alternates[i1];
-                        CompiledMode::Blend {
-                            w0,
-                            weights0: a0
-                                .mixing
-                                .normalized_weights()
-                                .unwrap_or([0.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
-                            curve0: a0.curve.clone(),
-                            w1,
-                            weights1: a1
-                                .mixing
-                                .normalized_weights()
-                                .unwrap_or([0.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
-                            curve1: a1.curve.clone(),
+                        CompiledMode::Active {
+                            first: make_weighted(i0, w0),
+                            second: Some(make_weighted(i1, w1)),
                         }
                     }
                 }
@@ -1001,65 +1217,42 @@ impl HagcTonemapper {
     }
 
     #[inline]
-    fn eval_curve_rgb(weights: [f32; 6], curve: &HagcGainCurve, rgb: [f32; 3]) -> [f32; 3] {
-        let mixed = HagcComponentMixing::mix_rgb(weights, rgb);
-        if weights[5] == 0.0 {
-            let g = curve.eval(mixed[0]);
-            [g, g, g]
-        } else {
-            [
-                curve.eval(mixed[0]),
-                curve.eval(mixed[1]),
-                curve.eval(mixed[2]),
-            ]
-        }
-    }
-
-    #[inline]
     pub(crate) fn map_rgb(&self, rgb: [f32; 3]) -> [f32; 3] {
         match &self.mode {
             CompiledMode::Identity => rgb,
-            CompiledMode::Clamp(peak) => [
-                rgb[0].clamp(0.0, *peak),
-                rgb[1].clamp(0.0, *peak),
-                rgb[2].clamp(0.0, *peak),
+            CompiledMode::IccClamp(peak) => [
+                if rgb[0].is_nan() {
+                    rgb[0]
+                } else {
+                    rgb[0].clamp(0.0, *peak)
+                },
+                if rgb[1].is_nan() {
+                    rgb[1]
+                } else {
+                    rgb[1].clamp(0.0, *peak)
+                },
+                if rgb[2].is_nan() {
+                    rgb[2]
+                } else {
+                    rgb[2].clamp(0.0, *peak)
+                },
             ],
-            CompiledMode::Single {
-                weight,
-                weights,
-                curve,
-            } => {
-                let g = Self::eval_curve_rgb(*weights, curve, rgb);
-                if weights[5] == 0.0 {
-                    let gain = exp2((*weight * g[0]) as f64) as f32;
-                    [rgb[0] * gain, rgb[1] * gain, rgb[2] * gain]
-                } else {
-                    [
-                        rgb[0] * exp2((*weight * g[0]) as f64) as f32,
-                        rgb[1] * exp2((*weight * g[1]) as f64) as f32,
-                        rgb[2] * exp2((*weight * g[2]) as f64) as f32,
-                    ]
-                }
-            }
-            CompiledMode::Blend {
-                w0,
-                weights0,
-                curve0,
-                w1,
-                weights1,
-                curve1,
-            } => {
-                let g0 = Self::eval_curve_rgb(*weights0, curve0, rgb);
-                let g1 = Self::eval_curve_rgb(*weights1, curve1, rgb);
-                if weights0[5] == 0.0 && weights1[5] == 0.0 {
-                    let gain = exp2((*w0 * g0[0] + *w1 * g1[0]) as f64) as f32;
-                    [rgb[0] * gain, rgb[1] * gain, rgb[2] * gain]
-                } else {
-                    [
-                        rgb[0] * exp2((*w0 * g0[0] + *w1 * g1[0]) as f64) as f32,
-                        rgb[1] * exp2((*w0 * g0[1] + *w1 * g1[1]) as f64) as f32,
-                        rgb[2] * exp2((*w0 * g0[2] + *w1 * g1[2]) as f64) as f32,
-                    ]
+            CompiledMode::Active { first, second } => {
+                let g0 = first.eval_rgb(rgb);
+                match second {
+                    None => [
+                        apply_gain_channel(rgb[0], first.weight * g0[0]),
+                        apply_gain_channel(rgb[1], first.weight * g0[1]),
+                        apply_gain_channel(rgb[2], first.weight * g0[2]),
+                    ],
+                    Some(sec) => {
+                        let g1 = sec.eval_rgb(rgb);
+                        [
+                            apply_gain_channel(rgb[0], first.weight * g0[0] + sec.weight * g1[0]),
+                            apply_gain_channel(rgb[1], first.weight * g0[1] + sec.weight * g1[1]),
+                            apply_gain_channel(rgb[2], first.weight * g0[2] + sec.weight * g1[2]),
+                        ]
+                    }
                 }
             }
         }
@@ -1092,5 +1285,131 @@ impl<'a> Reader<'a> {
             .ok_or("unexpected end of HAGC data")?;
         self.pos += 2;
         Ok(u16::from_be_bytes([slice[0], slice[1]]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_fixed_vectors_and_security_regressions() {
+        // Shared RWTMO byte vector matching zentone#61.
+        let rwtmo_bytes: [u8; 5] = [0x00, 0x40, 0x59, 0xDC, 0x80];
+        let meta = HagcMetadata::from_st2094_50_bytes(&rwtmo_bytes).unwrap();
+        assert_eq!(meta.to_st2094_50_bytes().unwrap(), rwtmo_bytes);
+        let sdr = meta.compile(0.0);
+        assert!((sdr.map_rgb([1.0, 1.0, 1.0])[0] - 0.5).abs() < 1e-3);
+
+        // Shared 1-alternate PCHIP byte vector matching zentone#61.
+        let pchip_bytes: [u8; 17] = [
+            0x00, 0x40, 0x4E, 0x20, 0x14, 0x00, 0x00, 0x00, 0x0C, 0x03, 0xE8, 0x0F, 0xA0, 0x00,
+            0x00, 0x4E, 0x20,
+        ];
+        let p_meta = HagcMetadata::from_st2094_50_bytes(&pchip_bytes).unwrap();
+        assert_eq!(p_meta.to_st2094_50_bytes().unwrap(), pchip_bytes);
+        let p_tm = p_meta.compile(0.0);
+        let out = p_tm.map_rgb([2.5, 1.25, 0.5]);
+        assert!((out[0] - 1.25).abs() < 1e-4);
+
+        // M1: 1-point curve + NaN/Inf never panics.
+        let one_pt = HagcMetadata::new(
+            2.0,
+            HagcChromaticities::Bt2020,
+            vec![HagcAlternate {
+                hdr_headroom: 0.0,
+                mixing: HagcComponentMixing::MaxRgb,
+                curve: HagcGainCurve::new(vec![HagcControlPoint {
+                    x: 1.0,
+                    y: -1.0,
+                    m: 0.0,
+                }])
+                .unwrap(),
+            }],
+        )
+        .unwrap();
+        let tm1 = one_pt.compile_icc(0.0);
+        for s in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let _ = tm1.map_rgb([s, 0.5, 0.5]);
+            let _ = tm1.map_rgb([s, s, s]);
+        }
+
+        // M2: Steep wire slopes produce finite outputs for finite pixels.
+        let mut steep = vec![0x00, 0x40];
+        steep.extend_from_slice(&20_000u16.to_be_bytes());
+        steep.push((1u8 << 4) | (2u8 << 2));
+        steep.extend_from_slice(&0u16.to_be_bytes());
+        steep.push(0x00);
+        steep.push(1u8 << 3);
+        steep.extend_from_slice(&0u16.to_be_bytes());
+        steep.extend_from_slice(&64_000u16.to_be_bytes());
+        steep.extend_from_slice(&0u16.to_be_bytes());
+        steep.extend_from_slice(&0u16.to_be_bytes());
+        steep.extend_from_slice(&35_999u16.to_be_bytes());
+        steep.extend_from_slice(&35_999u16.to_be_bytes());
+        let tm2 = HagcMetadata::from_st2094_50_bytes(&steep)
+            .unwrap()
+            .compile_icc(0.0);
+        let mapped = tm2.map_rgb([1.0, 0.0, 0.5]);
+        assert!(mapped.iter().all(|v| v.is_finite()));
+        assert_eq!(mapped[1], 0.0);
+
+        // M4: Alternate count 5 clamped to 4; non-zero reserved mixing bits rejected.
+        let mut five = vec![0x00, 0x40];
+        five.extend_from_slice(&50_000u16.to_be_bytes());
+        five.push((5u8 << 4) | (2u8 << 2));
+        for i in 0..4u16 {
+            five.extend_from_slice(&(i * 10_000).to_be_bytes());
+            five.push(0x00);
+            five.push(0x04);
+            five.extend_from_slice(&1_000u16.to_be_bytes());
+            five.extend_from_slice(&5_000u16.to_be_bytes());
+        }
+        assert_eq!(
+            HagcMetadata::from_st2094_50_bytes(&five)
+                .unwrap()
+                .alternates()
+                .len(),
+            4
+        );
+        let mut bad_mix = vec![0x00, 0x40];
+        bad_mix.extend_from_slice(&20_000u16.to_be_bytes());
+        bad_mix.push((1u8 << 4) | (2u8 << 2));
+        bad_mix.extend_from_slice(&0u16.to_be_bytes());
+        bad_mix.push(0x01); // MaxRgb with non-zero reserved bit
+        bad_mix.push(0x04);
+        bad_mix.extend_from_slice(&1_000u16.to_be_bytes());
+        bad_mix.extend_from_slice(&0u16.to_be_bytes());
+        assert!(HagcMetadata::from_st2094_50_bytes(&bad_mix).is_err());
+
+        // M5: Wrong-sign Y fails serialization.
+        let bad_sign = HagcMetadata::new(
+            2.0,
+            HagcChromaticities::Bt2020,
+            vec![HagcAlternate {
+                hdr_headroom: 0.0,
+                mixing: HagcComponentMixing::MaxRgb,
+                curve: HagcGainCurve::from_pchip_points(&[(1.0, 1.0)]).unwrap(),
+            }],
+        )
+        .unwrap();
+        assert!(bad_sign.to_st2094_50_bytes().is_err());
+
+        // M7: Zero-alternate SMPTE identity vs ICC clamp.
+        let zero_alt = HagcMetadata::new(2.0, HagcChromaticities::Bt2020, Vec::new()).unwrap();
+        assert_eq!(
+            zero_alt.compile(1.0).map_rgb([-0.5, 1.2, 5.0]),
+            [-0.5, 1.2, 5.0]
+        );
+        assert_eq!(
+            zero_alt.compile_icc(1.0).map_rgb([-0.5, 1.2, 5.0]),
+            [0.0, 1.2, 2.0]
+        );
+
+        // S3: +inf target headroom clamps to 6.0, not SDR.
+        assert_eq!(
+            meta.compile(f32::INFINITY).map_rgb([3.0, 1.5, 0.5]),
+            [3.0, 1.5, 0.5]
+        );
     }
 }
