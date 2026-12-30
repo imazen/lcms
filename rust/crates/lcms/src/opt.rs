@@ -44,6 +44,19 @@ pub fn optimize_pipeline(
     output_format: &mut u32,
     dw_flags: &mut u32,
 ) -> bool {
+    #[cfg(feature = "hdr")]
+    {
+        // CICP HDR stages preserve unbounded/high-precision transfer + HAGC math
+        // and must never be resampled into a clipped 16-bit integer CLUT (even
+        // when FLAGS_FORCE_CLUT is set).
+        let mut st = lut.elements.as_deref();
+        while let Some(s) = st {
+            if matches!(s.data, StageData::CicpEval(_)) {
+                return false;
+            }
+            st = s.next.as_deref();
+        }
+    }
     if *dw_flags & crate::types::FLAGS_FORCE_CLUT != 0 {
         pre_optimize(lut);
         return optimize_by_resampling(lut, intent, input_format, output_format, dw_flags);
@@ -55,15 +68,11 @@ pub fn optimize_pipeline(
         };
         return true;
     }
-    // named-color and CICP HDR stages can't be resampled into 16-bit integer LUTs
+    // named-color stages can't be optimized
     {
         let mut st = lut.elements.as_deref();
         while let Some(s) = st {
-            #[cfg(feature = "hdr")]
-            let is_cicp = matches!(s.data, StageData::CicpEval(_));
-            #[cfg(not(feature = "hdr"))]
-            let is_cicp = false;
-            if s.stage_type() == ssig::SigNamedColorElemType || is_cicp {
+            if s.stage_type() == ssig::SigNamedColorElemType {
                 return false;
             }
             st = s.next.as_deref();
@@ -1170,7 +1179,6 @@ pub(crate) fn prelin_eval8(input: &[u16], output: &mut [u16], d: &OptData) -> bo
 }
 
 /// `OptimizeByComputingLinearization` — prelin + CLUT + postlin resample
-#[cfg_attr(has_optimize_attr, optimize(size))]
 fn optimize_by_computing_linearization(
     lut: &mut Pipeline,
     intent: u32,
@@ -1409,7 +1417,6 @@ fn optimize_by_computing_linearization(
 }
 
 /// `OptimizeByResampling` — resample the whole pipeline into a CLUT
-#[cfg_attr(has_optimize_attr, optimize(size))]
 fn optimize_by_resampling(
     lut: &mut Pipeline,
     intent: u32,

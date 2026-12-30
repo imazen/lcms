@@ -161,7 +161,7 @@ pub(crate) fn decode_tag(
     }
     let obj = if &kind.to_be_bytes() == b"cicp" {
         Some(TagObject::VideoSignal(
-            read_cicp(icc, bytes).ok_or("invalid CICP encoding or profile placement")?,
+            read_cicp(icc, bytes, true).ok_or("invalid CICP encoding or profile placement")?,
         ))
     } else {
         spec_text::decode(kind, bytes, icc.version >= 0x04000000)?
@@ -194,7 +194,11 @@ pub(crate) fn decode_tag(
     Ok(Some(obj))
 }
 
-pub(crate) fn read_cicp(icc: &IccProfile, bytes: &[u8]) -> Option<VideoSignal> {
+pub(crate) fn read_cicp(
+    icc: &IccProfile,
+    bytes: &[u8],
+    allow_legacy_v4_read: bool,
+) -> Option<VideoSignal> {
     if bytes.get(..8)? != b"cicp\0\0\0\0" || !matches!(bytes.len(), 12 | 44) {
         return None;
     }
@@ -205,7 +209,9 @@ pub(crate) fn read_cicp(icc: &IccProfile, bytes: &[u8]) -> Option<VideoSignal> {
         video_full_range_flag: bytes[11],
     };
     let extended = bytes.len() == 44;
-    let version_ok = if BehaviorMode::of(icc.ctx.as_ref()) == BehaviorMode::SpecDefault {
+    let version_ok = if allow_legacy_v4_read
+        && BehaviorMode::of(icc.ctx.as_ref()) == BehaviorMode::SpecDefault
+    {
         icc.version >= 0x04000000
     } else {
         icc.version >= 0x04400000
@@ -403,7 +409,7 @@ pub(crate) fn write_tag(
             return refuse("CICP requires video-signal data");
         };
         let bytes = encode_cicp(signal, cicp_chromaticities(icc));
-        return (read_cicp(icc, &bytes).is_some() && io.write(bytes.len() as u32, &bytes))
+        return (read_cicp(icc, &bytes, false).is_some() && io.write(bytes.len() as u32, &bytes))
             || refuse("invalid CICP encoding or profile placement");
     }
     let v4 = icc.version >= 0x04000000;

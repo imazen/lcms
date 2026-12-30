@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Opt-in ICC.1 CICP HDR, `'HAGC'`, and Clause 8.7.1 HDR ColorSpace Profiles (`hdr` feature, default off, `#29`):**
+  - `CicpPolicy` (`Ignore`, `HdrColorSpaceOnly`, `PreferCicp`), `HdrToneMap` (`None`, `TargetHeadroom`, `FallbackTags`), `CicpInfo` (12-byte and 2026-10-19 44-byte custom chromaticities), and `HdrImageMetadata` (`'meta'` `CRWL`, 3-field `MDCV`, `CLL`, `CCV`) on `lcms::api`.
+  - `lcms::hagc` module implementing SMPTE ST 2094-50:2026 / ICC `'HAGC'` wire parsing/serialization, validated `ComponentMixing`, PCHIP/Hermite `GainCurve`, ISO 22028-5 RWTMO curve synthesis, and typed `whereat::At<hagc::Error>`.
+  - `ProfileFactory::hdr_colorspace`, `Profile::is_hdr_colorspace`, `Profile::has_hdr_colorspace_required_tags`, `Profile::hagc`, `Profile::write_hagc`, and `Profile::hdr_image_metadata`, generating shadow-preserving `AToB0`/`BToA0` fallback LUTs.
+- **Rust `>= 1.101` `#[optimize(size)]` / `#[optimize(speed)]` support (`#29`):** `build.rs` detects Rust `>= 1.101` (staying off on MSRV 1.89–1.100) to shrink cold I/O/setup/authoring code (`−12 KB` at `opt=2`, `−40.7 KB` at `opt="z"` on `wasm32-wasip1` `convert`) while accelerating hot pixel loops under `opt-level = "s"` / `"z"` by up to 43%.
+
+### Changed
+
+- **`SpecDefault` `'cicp'` version tolerance (`#29`):** `BehaviorMode::SpecDefault` now tolerates legacy v4.0–v4.3 profiles containing `'cicp'` on open while continuing to require v4.4+ on write/save (`SpecExact` remains strict v4.4+ on both read and write).
+
 ### QUEUED BREAKING CHANGES
 
 ## [0.1.2] - 2026-12-08

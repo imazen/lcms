@@ -433,5 +433,30 @@ for both destinations and for all four known-space routes.
 The known-space identity conversions reproduced the input checksum,
 and the two-destination ICC consumer matched the existing sRGB
 converter for its sRGB route. These figures cover pixel conversion.
-Encoded image decoding and encoding are separate steps. Throughput
-with optimization level `z` remains unmeasured.
+Encoded image decoding and encoding are separate steps.
+
+## Rust 1.101 `optimize(size)` / `optimize(speed)` (December 30, 2026)
+
+On Rust `>= 1.101` (detected via `build.rs` `has_optimize_attr`, compiled out
+on MSRV 1.89–1.100), `lcms` marks cold setup, tag I/O, and HDR/HAGC authoring
+functions with `#[optimize(size)]` and hot per-pixel transform/interpolation/SIMD
+loops with `#[optimize(speed)]`. Sampling loops that drive plan creation
+(`optimize_by_resampling`, `optimize_by_computing_linearization`) stay unannotated
+so plan-build latency does not regress.
+
+Stripped `wasm32-wasip1` `lcms-codegen-consumer` measurements on Rust `1.101.0`
+(`4fe83d837`), thin LTO, `codegen-units = 1`, default features (`hdr` is
+default off and adds 0 bytes):
+
+| Consumer & `opt-level` | `main` (`ad858f3f`) file / gzip / brotli | PR `#29` file / gzip / brotli | Delta (file / gzip) |
+|---|---:|---:|---:|
+| `inspect` (`opt = 2`) | 307,848 / 116,888 / 96,708 B | 304,103 / 116,240 / 96,395 B | −3,745 B (−1.2%) / −648 B |
+| `convert` (`opt = 2`) | 737,529 / 254,133 / 197,503 B | 725,430 / 251,194 / 195,910 B | −12,099 B (−1.6%) / −2,939 B |
+| `inspect` (`opt = "s"`) | 277,670 / 110,761 / 92,976 B | 277,950 / 111,023 / 93,234 B | +280 B (+0.1%) / +262 B |
+| `convert` (`opt = "s"`) | 659,297 / 229,612 / 181,173 B | 662,065 / 230,404 / 182,114 B | +2,768 B (+0.4%) / +792 B |
+| `inspect` (`opt = "z"`) | 272,844 / 109,092 / 92,772 B | 271,277 / 108,597 / 92,164 B | −1,567 B (−0.6%) / −495 B |
+| `convert` (`opt = "z"`) | 697,291 / 233,489 / 182,114 B | **656,597 / 223,841 / 179,087 B** | **−40,694 B (−5.8%) / −9,648 B** |
+
+At `opt-level = "z"`, `convert` is both **40.7 KB smaller** (`572,814` code
+bytes) and **7–43% faster** on x86-64 pixel transforms (see
+[TRANSFORM-THROUGHPUT.md](TRANSFORM-THROUGHPUT.md#rust-1101-optimizesize--optimizespeed-impact-december-30-2026)).

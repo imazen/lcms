@@ -1444,6 +1444,72 @@ fn float_curve_mode_options_and_hdr_roundtrip() {
     }
 }
 
+#[test]
+fn spec_default_cicp_reads_v43_but_requires_v44_on_write() {
+    let mut p = Profile::with_mode(BehaviorMode::SpecExact).srgb();
+    p.write_tag(
+        Tag::CICP,
+        VideoSignal {
+            colour_primaries: 1,
+            transfer_characteristics: 13,
+            matrix_coefficients: 0,
+            video_full_range_flag: 1,
+        },
+    )
+    .unwrap();
+    let mut bytes = p.save().unwrap();
+    // Stamp ICC v4.3 (0x04300000) in header bytes 8..12 (common in Apple/Chrome profiles).
+    bytes[8..12].copy_from_slice(&0x0430_0000u32.to_be_bytes());
+    assert!(
+        Profile::with_mode(BehaviorMode::SpecExact)
+            .open(&bytes)
+            .is_err()
+    );
+    let opened = Profile::with_mode(BehaviorMode::SpecDefault)
+        .open(&bytes)
+        .unwrap();
+    assert!(opened.get(Tag::CICP).is_some());
+    // Re-saving at v4.3 must still fail under SpecDefault (export requires v4.4+).
+    assert!(opened.save().is_err());
+
+    // Writing 12-byte or 44-byte CICP onto a v4.2 SpecDefault profile must be refused.
+    let mut v42 = Profile::with_mode(BehaviorMode::SpecDefault).srgb();
+    v42.set_version(0x0420_0000).unwrap();
+    let coords = [
+        (0.68 * 65536.0) as i32,
+        (0.32 * 65536.0) as i32,
+        (0.265 * 65536.0) as i32,
+        (0.69 * 65536.0) as i32,
+        (0.15 * 65536.0) as i32,
+        (0.06 * 65536.0) as i32,
+        (0.3127 * 65536.0) as i32,
+        (0.3290 * 65536.0) as i32,
+    ];
+    assert!(
+        v42.write_cicp_with_chromaticities(
+            VideoSignal {
+                colour_primaries: 2,
+                transfer_characteristics: 13,
+                matrix_coefficients: 0,
+                video_full_range_flag: 1,
+            },
+            coords,
+        )
+        .is_err()
+    );
+    v42.write_tag(
+        Tag::CICP,
+        VideoSignal {
+            colour_primaries: 1,
+            transfer_characteristics: 13,
+            matrix_coefficients: 0,
+            video_full_range_flag: 1,
+        },
+    )
+    .unwrap();
+    assert!(v42.save().is_err());
+}
+
 #[cfg(feature = "hdr")]
 mod hdr_tests {
     use super::*;
@@ -1835,33 +1901,573 @@ mod hdr_tests {
         plan_narrow.transform_pixels(&[[16u8, 16, 16], [235, 235, 235]], &mut out_narrow);
         assert_eq!(out_narrow[0], [0, 0, 0]);
         assert_eq!(out_narrow[1], [255, 255, 255]);
+
+        // Narrow-range output (8-bit): 0 -> 16, 255 -> 235.
+        let plan_to_narrow =
+            Plan::with_options(&srgb, &narrow, Format::RGB_8, Format::RGB_8, &opts_pref).unwrap();
+        let mut out_to_narrow = [[0u8; 3]; 2];
+        plan_to_narrow.transform_pixels(&[[0u8, 0, 0], [255, 255, 255]], &mut out_to_narrow);
+        assert_eq!(out_to_narrow[0], [16, 16, 16]);
+        assert_eq!(out_to_narrow[1], [235, 235, 235]);
+
+        // Narrow-range 16-bit input & output (4096..=60160).
+        let plan_in16 =
+            Plan::with_options(&narrow, &srgb, Format::RGB_16, Format::RGB_16, &opts_pref).unwrap();
+        let mut out_in16 = [[0u16; 3]; 2];
+        plan_in16.transform_pixels(
+            &[[4096u16, 4096, 4096], [60160, 60160, 60160]],
+            &mut out_in16,
+        );
+        assert!(out_in16[0][0] <= 2, "narrow16 black: {:?}", out_in16[0]);
+        assert!(out_in16[1][0] >= 65533, "narrow16 white: {:?}", out_in16[1]);
+
+        let plan_out16 =
+            Plan::with_options(&srgb, &narrow, Format::RGB_16, Format::RGB_16, &opts_pref).unwrap();
+        let mut out_out16 = [[0u16; 3]; 2];
+        plan_out16.transform_pixels(&[[0u16, 0, 0], [65535, 65535, 65535]], &mut out_out16);
+        assert!(
+            (out_out16[0][0] as i32 - 4096).abs() <= 2,
+            "{:?}",
+            out_out16[0]
+        );
+        assert!(
+            (out_out16[1][0] as i32 - 60160).abs() <= 2,
+            "{:?}",
+            out_out16[1]
+        );
     }
 
     #[test]
-    fn spec_default_accepts_v43_profile_with_cicp() {
-        let mut p = Profile::with_mode(BehaviorMode::SpecExact).srgb();
-        p.write_tag(
-            Tag::CICP,
-            VideoSignal {
-                colour_primaries: 1,
-                transfer_characteristics: 13,
+    fn hdr_colorspace_fallback_luts_preserve_shadows_pq_and_hlg() {
+        let srgb = Profile::with_mode(BehaviorMode::SpecExact).srgb();
+        let xyz = Profile::with_mode(BehaviorMode::SpecExact).xyz();
+        for (name, tc) in [("PQ", 16u8), ("HLG", 18u8)] {
+            let cicp = CicpInfo::new(VideoSignal {
+                colour_primaries: 9,
+                transfer_characteristics: tc,
                 matrix_coefficients: 0,
                 video_full_range_flag: 1,
-            },
-        )
-        .unwrap();
-        let mut bytes = p.save().unwrap();
-        // Stamp ICC v4.3 (0x04300000) in header bytes 8..12 (common in real-world Apple/Chrome profiles).
-        bytes[8..12].copy_from_slice(&0x0430_0000u32.to_be_bytes());
+            });
+            let prof = Profile::with_mode(BehaviorMode::SpecExact)
+                .hdr_colorspace(name, &cicp, None, None, false)
+                .unwrap();
+            let saved = prof.save().unwrap();
+            let reopened = Profile::with_mode(BehaviorMode::SpecExact)
+                .open(&saved)
+                .unwrap();
+
+            // BToA0 fallback vs analytic CICP output on dark-to-bright sRGB neutrals.
+            let opts_exact = PlanOptions::new()
+                .intent(Intent::RelativeColorimetric)
+                .cicp_policy(CicpPolicy::HdrColorSpaceOnly);
+            let opts_lut = PlanOptions::new()
+                .intent(Intent::RelativeColorimetric)
+                .cicp_policy(CicpPolicy::Ignore);
+            let plan_exact = Plan::with_options(
+                &srgb,
+                &reopened,
+                Format::RGB_8,
+                Format::RGB_FLT,
+                &opts_exact,
+            )
+            .unwrap();
+            let plan_lut =
+                Plan::with_options(&srgb, &reopened, Format::RGB_8, Format::RGB_FLT, &opts_lut)
+                    .unwrap();
+            let ramp = [
+                [16u8, 16, 16],
+                [32, 32, 32],
+                [64, 64, 64],
+                [96, 96, 96],
+                [192, 192, 192],
+                [255, 255, 255],
+            ];
+            let mut ex = [[0.0f32; 3]; 6];
+            let mut lt = [[0.0f32; 3]; 6];
+            plan_exact.transform_pixels(&ramp, &mut ex);
+            plan_lut.transform_pixels(&ramp, &mut lt);
+            let tol = if tc == 16 { 0.005 } else { 0.02 };
+            for (i, &px) in ramp.iter().enumerate() {
+                let err = (ex[i][0] - lt[i][0]).abs();
+                assert!(
+                    err <= tol,
+                    "{name} BToA0 shadow mismatch at sRGB {}: exact={:.5} lut={:.5} err={:.5}",
+                    px[0],
+                    ex[i][0],
+                    lt[i][0],
+                    err
+                );
+            }
+
+            // AToB0 fallback vs analytic CICP SDR tone-mapped input across neutral ramp.
+            let opts_a_exact = PlanOptions::new()
+                .intent(Intent::RelativeColorimetric)
+                .cicp_policy(CicpPolicy::HdrColorSpaceOnly)
+                .hdr_tone_map(HdrToneMap::TargetHeadroom { stops: 0.0 });
+            let plan_a_exact = Plan::with_options(
+                &reopened,
+                &xyz,
+                Format::RGB_FLT,
+                Format::XYZ_DBL,
+                &opts_a_exact,
+            )
+            .unwrap();
+            let plan_a_lut =
+                Plan::with_options(&reopened, &xyz, Format::RGB_FLT, Format::XYZ_DBL, &opts_lut)
+                    .unwrap();
+            for v in [0.10f32, 0.25, 0.40, 0.53, 0.75, 1.0] {
+                let mut ye = [[0.0f64; 3]];
+                let mut yl = [[0.0f64; 3]];
+                plan_a_exact.transform_pixels(&[[v, v, v]], &mut ye);
+                plan_a_lut.transform_pixels(&[[v, v, v]], &mut yl);
+                let rel = (ye[0][1] - yl[0][1]).abs() / ye[0][1].max(1e-4);
+                assert!(
+                    rel <= 0.04,
+                    "{name} AToB0 mismatch at v={v}: exact Y={:.6} lut Y={:.6} rel={:.3}",
+                    ye[0][1],
+                    yl[0][1],
+                    rel
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn prefer_cicp_rejects_output_class_and_v2_profiles() {
+        let pq_cicp = CicpInfo::new(VideoSignal {
+            colour_primaries: 9,
+            transfer_characteristics: 16,
+            matrix_coefficients: 0,
+            video_full_range_flag: 1,
+        });
+        let prof = Profile::with_mode(BehaviorMode::SpecExact)
+            .hdr_colorspace("BT.2100 PQ", &pq_cicp, None, None, false)
+            .unwrap();
+        let saved = prof.save().unwrap();
+        let srgb = Profile::srgb();
+        let opts_ign = PlanOptions::new()
+            .intent(Intent::RelativeColorimetric)
+            .cicp_policy(CicpPolicy::Ignore);
+        let opts_pref = PlanOptions::new()
+            .intent(Intent::RelativeColorimetric)
+            .cicp_policy(CicpPolicy::PreferCicp);
+
+        // Stamp device class to 'prtr' (Output): CICP must NOT replace the LUT.
+        let mut prtr_bytes = saved.clone();
+        prtr_bytes[12..16].copy_from_slice(b"prtr");
+        let prtr = Profile::open(&prtr_bytes).unwrap();
+        assert!(!prtr.is_hdr_colorspace());
+        let p_ign =
+            Plan::with_options(&prtr, &srgb, Format::RGB_FLT, Format::RGB_FLT, &opts_ign).unwrap();
+        let p_pref =
+            Plan::with_options(&prtr, &srgb, Format::RGB_FLT, Format::RGB_FLT, &opts_pref).unwrap();
+        let mut o_ign = [[0.0f32; 3]];
+        let mut o_pref = [[0.0f32; 3]];
+        p_ign.transform_pixels(&[[0.5f32, 0.5, 0.5]], &mut o_ign);
+        p_pref.transform_pixels(&[[0.5f32, 0.5, 0.5]], &mut o_pref);
+        assert_eq!(o_ign, o_pref, "prtr profile must ignore PreferCicp");
+
+        // Stamp version to v2.4 (0x02400000): must NOT be treated as HDR ColorSpace or PreferCicp.
+        let mut v2_bytes = saved;
+        v2_bytes[8..12].copy_from_slice(&0x0240_0000u32.to_be_bytes());
+        let v2 = Profile::open(&v2_bytes).unwrap();
+        assert!(!v2.is_hdr_colorspace());
+        let p_ign2 =
+            Plan::with_options(&v2, &srgb, Format::RGB_FLT, Format::RGB_FLT, &opts_ign).unwrap();
+        let p_pref2 =
+            Plan::with_options(&v2, &srgb, Format::RGB_FLT, Format::RGB_FLT, &opts_pref).unwrap();
+        p_ign2.transform_pixels(&[[0.5f32, 0.5, 0.5]], &mut o_ign);
+        p_pref2.transform_pixels(&[[0.5f32, 0.5, 0.5]], &mut o_pref);
+        assert_eq!(o_ign, o_pref, "v2.4 profile must ignore PreferCicp");
+    }
+
+    #[test]
+    fn hdr_untrusted_inputs_and_metadata_edge_cases() {
+        let srgb = Profile::with_mode(BehaviorMode::SpecExact).srgb();
+        let pq_cicp = CicpInfo::new(VideoSignal {
+            colour_primaries: 9,
+            transfer_characteristics: 16,
+            matrix_coefficients: 0,
+            video_full_range_flag: 1,
+        });
+
+        // Near-equal CRWL & MDCV must never panic in debug builds (RWTMO knot collapse).
+        for step in [0u32, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 20, 40, 79] {
+            let mdcv = f32::from_bits(1000.0f32.to_bits() + step);
+            let meta = HdrImageMetadata::new()
+                .with_content_reference_white_nits(1000.0)
+                .with_mastering_display_max_nits(mdcv);
+            let prof = Profile::with_mode(BehaviorMode::SpecExact)
+                .hdr_colorspace("NearEqual", &pq_cicp, None, Some(&meta), false)
+                .unwrap();
+            let opts = PlanOptions::new()
+                .cicp_policy(CicpPolicy::HdrColorSpaceOnly)
+                .hdr_tone_map(HdrToneMap::TargetHeadroom { stops: 0.0 });
+            let _ =
+                Plan::with_options(&prof, &srgb, Format::RGB_FLT, Format::RGB_FLT, &opts).unwrap();
+        }
+
+        // PQ extreme float inputs (1.0, 1.99, 2.5, +inf, -inf, NaN) must never overflow/poison.
+        let pq_prof = Profile::with_mode(BehaviorMode::SpecExact)
+            .hdr_colorspace("PQ", &pq_cicp, None, None, false)
+            .unwrap();
+        for tm in [HdrToneMap::None, HdrToneMap::TargetHeadroom { stops: 0.0 }] {
+            let opts = PlanOptions::new()
+                .cicp_policy(CicpPolicy::HdrColorSpaceOnly)
+                .hdr_tone_map(tm);
+            let plan = Plan::with_options(&pq_prof, &srgb, Format::RGB_FLT, Format::RGB_FLT, &opts)
+                .unwrap();
+            let inputs = [
+                [1.0f32, 0.5, 0.5],
+                [1.99, 0.5, 0.5],
+                [2.5, 0.5, 0.5],
+                [f32::INFINITY, 0.5, 0.5],
+                [f32::NEG_INFINITY, 0.5, 0.5],
+                [f32::NAN, 0.5, 0.5],
+            ];
+            let mut out = [[0.0f32; 3]; 6];
+            plan.transform_pixels(&inputs, &mut out);
+            for (i, px) in out.iter().enumerate() {
+                assert!(
+                    px.iter().all(|v| v.is_finite() && v.abs() < 1e4),
+                    "PQ extreme input {i} ({tm:?}) produced bad output: {px:?}"
+                );
+            }
+        }
+
+        // HLG with extreme low MDCV (1 nit) must stay strictly monotonic (gamma > 0).
+        let hlg_cicp = CicpInfo::new(VideoSignal {
+            colour_primaries: 9,
+            transfer_characteristics: 18,
+            matrix_coefficients: 0,
+            video_full_range_flag: 1,
+        });
+        let tiny_mdcv = HdrImageMetadata::new().with_mastering_display_max_nits(1.0);
+        let hlg_prof = Profile::with_mode(BehaviorMode::SpecExact)
+            .hdr_colorspace("HLG 1nit", &hlg_cicp, None, Some(&tiny_mdcv), false)
+            .unwrap();
+        let xyz = Profile::with_mode(BehaviorMode::SpecExact).xyz();
+        let opts = PlanOptions::new().cicp_policy(CicpPolicy::HdrColorSpaceOnly);
+        let plan =
+            Plan::with_options(&hlg_prof, &xyz, Format::RGB_FLT, Format::XYZ_DBL, &opts).unwrap();
+        let mut out = [[0.0f64; 3]; 4];
+        plan.transform_pixels(
+            &[
+                [0.01f32, 0.01, 0.01],
+                [0.25, 0.25, 0.25],
+                [0.5, 0.5, 0.5],
+                [0.75, 0.75, 0.75],
+            ],
+            &mut out,
+        );
+        for w in out.windows(2) {
+            assert!(w[1][1] > w[0][1], "HLG must be monotonic: {:?}", out);
+        }
+
+        // HAGC flag 0 (reference white only, tone_map_enabled = false) must fall back to RWTMO.
+        let mut raw_hagc = Vec::new();
+        raw_hagc.extend_from_slice(b"hagc\0\0\0\0");
+        raw_hagc.extend_from_slice(&4u32.to_be_bytes());
+        raw_hagc.extend_from_slice(&[0u8, 0x80, 0x03, 0xF7]); // ver 0, custom ref white=203.0, tone_map=0
+        let hagc_rw_only = HagcMetadata::from_icc_tag_bytes(&raw_hagc).unwrap();
+        assert!(!hagc_rw_only.tone_map_enabled());
+        let rw_prof = Profile::with_mode(BehaviorMode::SpecExact)
+            .hdr_colorspace(
+                "PQ RW-only HAGC",
+                &pq_cicp,
+                Some(&hagc_rw_only),
+                None,
+                false,
+            )
+            .unwrap();
+        let opts_sdr = PlanOptions::new()
+            .cicp_policy(CicpPolicy::HdrColorSpaceOnly)
+            .hdr_tone_map(HdrToneMap::TargetHeadroom { stops: 0.0 });
+        let plan_rw =
+            Plan::with_options(&rw_prof, &srgb, Format::RGB_FLT, Format::RGB_FLT, &opts_sdr)
+                .unwrap();
+        let mut out_1000 = [[0.0f32; 3]];
+        plan_rw.transform_pixels(&[[0.751827f32, 0.751827, 0.751827]], &mut out_1000);
+        assert!(
+            out_1000[0][0] <= 1.02,
+            "RW-only HAGC should RWTMO 1000 nits to SDR <= 1.0: {:?}",
+            out_1000[0]
+        );
+    }
+
+    #[test]
+    fn all_16_h273_transfers_roundtrip_and_monotonic_including_bt1361_negative() {
+        let xyz = Profile::with_mode(BehaviorMode::SpecExact).xyz();
+        let opts = PlanOptions::new()
+            .intent(Intent::RelativeColorimetric)
+            .cicp_policy(CicpPolicy::PreferCicp);
+        let all_tcs: [u8; 16] = [1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
+        for tc in all_tcs {
+            let mut p = Profile::with_mode(BehaviorMode::SpecExact).srgb();
+            p.write_tag(
+                Tag::CICP,
+                VideoSignal {
+                    colour_primaries: 1,
+                    transfer_characteristics: tc,
+                    matrix_coefficients: 0,
+                    video_full_range_flag: 1,
+                },
+            )
+            .unwrap();
+            let to_xyz =
+                Plan::with_options(&p, &xyz, Format::RGB_FLT, Format::XYZ_DBL, &opts).unwrap();
+            let rt = Plan::with_options(&p, &p, Format::RGB_FLT, Format::RGB_FLT, &opts).unwrap();
+            let samples: &[f32] = if tc == 16 {
+                // PQ exceeds PCSXYZ u1Fixed15 ceiling (~2.0 = 406 nits) above v ≈ 0.65;
+                // test monotonicity in the non-clipping PCSXYZ range and roundtrip across all.
+                &[0.05, 0.15, 0.25, 0.35, 0.45, 0.58]
+            } else {
+                &[0.05, 0.2, 0.4, 0.6, 0.8, 0.95]
+            };
+            let mut prev_y = -1.0f64;
+            for &v in samples {
+                let mut xyzo = [[0.0f64; 3]];
+                to_xyz.transform_pixels(&[[v, v, v]], &mut xyzo);
+                assert!(
+                    xyzo[0][1].is_finite() && xyzo[0][1] > prev_y,
+                    "tc={tc} non-monotonic at v={v}: Y={} prev={prev_y}",
+                    xyzo[0][1]
+                );
+                prev_y = xyzo[0][1];
+
+                let mut back = [[0.0f32; 3]];
+                rt.transform_pixels(&[[v, v, v]], &mut back);
+                assert!(
+                    (back[0][0] - v).abs() < 2e-3,
+                    "tc={tc} roundtrip at v={v}: got {}",
+                    back[0][0]
+                );
+            }
+        }
+
+        // Specifically verify BT.1361 (tc = 12) small negative linear segment & monotonicity
+        // via an unbounded CICP Linear (tc = 8) RGB_FLT bridge (Profile::xyz clips < 0 in SpecExact).
+        let mut bt1361 = Profile::with_mode(BehaviorMode::SpecExact).srgb();
+        bt1361
+            .write_tag(
+                Tag::CICP,
+                VideoSignal {
+                    colour_primaries: 1,
+                    transfer_characteristics: 12,
+                    matrix_coefficients: 0,
+                    video_full_range_flag: 1,
+                },
+            )
+            .unwrap();
+        let mut linear = Profile::with_mode(BehaviorMode::SpecExact).srgb();
+        linear
+            .write_tag(
+                Tag::CICP,
+                VideoSignal {
+                    colour_primaries: 1,
+                    transfer_characteristics: 8,
+                    matrix_coefficients: 0,
+                    video_full_range_flag: 1,
+                },
+            )
+            .unwrap();
+        let to_lin =
+            Plan::with_options(&bt1361, &linear, Format::RGB_FLT, Format::RGB_FLT, &opts).unwrap();
+        let from_lin =
+            Plan::with_options(&linear, &bt1361, Format::RGB_FLT, Format::RGB_FLT, &opts).unwrap();
+        let mut prev_l = -10.0f32;
+        for v in [-0.24f32, -0.10, -0.02, -0.002, -0.0001, 0.0, 0.0001, 0.1] {
+            let mut lin = [[0.0f32; 3]];
+            to_lin.transform_pixels(&[[v, v, v]], &mut lin);
+            assert!(
+                lin[0][0] >= prev_l,
+                "BT.1361 decode non-monotonic at v={v}: L={} prev={prev_l}",
+                lin[0][0]
+            );
+            if v < 0.0 {
+                assert!(
+                    lin[0][0] < 0.0,
+                    "BT.1361 decode negative v={v} -> L={}",
+                    lin[0][0]
+                );
+            }
+            let mut enc = [[0.0f32; 3]];
+            from_lin.transform_pixels(&lin, &mut enc);
+            assert!(
+                (enc[0][0] - v).abs() < 1e-4,
+                "BT.1361 roundtrip v={v}: got {}",
+                enc[0][0]
+            );
+            prev_l = lin[0][0];
+        }
+    }
+
+    #[test]
+    fn hdr_authoring_validation_hagc_collision_force_clut_and_cross_primaries() {
+        use lcms::hagc::{
+            Alternate, Chromaticities, ComponentMixing, ControlPoint, Error as HagcError, GainCurve,
+        };
+
+        let pq = VideoSignal {
+            colour_primaries: 9,
+            transfer_characteristics: 16,
+            matrix_coefficients: 0,
+            video_full_range_flag: 1,
+        };
+        let p3_xy = [0.68, 0.32, 0.265, 0.69, 0.15, 0.06, 0.3127, 0.3290];
+
+        // 1. Custom chromaticities with colour_primaries != 2 rejected.
+        let mut bad_cicp = CicpInfo::new(pq);
+        bad_cicp.chromaticities = Some(p3_xy);
         assert!(
             Profile::with_mode(BehaviorMode::SpecExact)
-                .open(&bytes)
+                .hdr_colorspace("bad", &bad_cicp, None, None, false)
                 .is_err()
         );
-        let opened = Profile::with_mode(BehaviorMode::SpecDefault)
-            .open(&bytes)
+
+        // 2. Out-of-range (40000.0) and NaN chromaticities rejected.
+        let mut huge_xy = p3_xy;
+        huge_xy[0] = 40000.0;
+        assert!(
+            Profile::with_mode(BehaviorMode::SpecExact)
+                .hdr_colorspace(
+                    "huge",
+                    &CicpInfo::with_chromaticities(pq, huge_xy),
+                    None,
+                    None,
+                    false
+                )
+                .is_err()
+        );
+        let mut nan_xy = p3_xy;
+        nan_xy[1] = f64::NAN;
+        assert!(
+            Profile::with_mode(BehaviorMode::SpecExact)
+                .hdr_colorspace(
+                    "nan",
+                    &CicpInfo::with_chromaticities(pq, nan_xy),
+                    None,
+                    None,
+                    false
+                )
+                .is_err()
+        );
+
+        // 3. image_specific = true without HAGC rejected.
+        assert!(
+            Profile::with_mode(BehaviorMode::SpecExact)
+                .hdr_colorspace("imgspec", &CicpInfo::new(pq), None, None, true)
+                .is_err()
+        );
+
+        // 4. Conflicting HAGC white (203) vs meta CRWL (100) rejected.
+        let hagc203 = HagcMetadata::reference_white_tone_map(2.0).unwrap();
+        let meta100 = HdrImageMetadata::new().with_content_reference_white_nits(100.0);
+        assert!(
+            Profile::with_mode(BehaviorMode::SpecExact)
+                .hdr_colorspace(
+                    "conflict",
+                    &CicpInfo::new(pq),
+                    Some(&hagc203),
+                    Some(&meta100),
+                    false
+                )
+                .is_err()
+        );
+
+        // 5. HAGC wire quantization collision on X (1.0 vs 1.0004 -> both 1000) returns QuantizationCollision.
+        let curve = GainCurve::new(vec![
+            ControlPoint::new(1.0, -0.1, 0.0),
+            ControlPoint::new(1.0004, -0.5, 0.0),
+        ])
+        .unwrap();
+        let meta_col = HagcMetadata::new(
+            2.0,
+            Chromaticities::Bt2020,
+            vec![Alternate::new(0.0, ComponentMixing::max_rgb(), curve)],
+        )
+        .unwrap();
+        let err = meta_col.to_st2094_50_bytes().unwrap_err();
+        assert_eq!(*err.error(), HagcError::QuantizationCollision);
+
+        // 6. FLAGS_FORCE_CLUT must not resample CICP HDR stages into a 16-bit CLUT.
+        let pq_prof = Profile::with_mode(BehaviorMode::SpecExact)
+            .hdr_colorspace("PQ", &CicpInfo::new(pq), None, None, false)
             .unwrap();
-        assert!(opened.cicp_info().is_some());
+        let hlg_prof = Profile::with_mode(BehaviorMode::SpecExact)
+            .hdr_colorspace(
+                "HLG",
+                &CicpInfo::new(VideoSignal {
+                    transfer_characteristics: 18,
+                    ..pq
+                }),
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+        let opts_norm = PlanOptions::new().cicp_policy(CicpPolicy::HdrColorSpaceOnly);
+        let opts_force = PlanOptions::new()
+            .cicp_policy(CicpPolicy::HdrColorSpaceOnly)
+            .flags(flags::FORCE_CLUT);
+        let p_norm = Plan::with_options(
+            &pq_prof,
+            &hlg_prof,
+            Format::RGB_16,
+            Format::RGB_16,
+            &opts_norm,
+        )
+        .unwrap();
+        let p_force = Plan::with_options(
+            &pq_prof,
+            &hlg_prof,
+            Format::RGB_16,
+            Format::RGB_16,
+            &opts_force,
+        )
+        .unwrap();
+        let mut o1 = [[0u16; 3]];
+        let mut o2 = [[0u16; 3]];
+        p_norm.transform_pixels(&[[30000u16, 40000, 50000]], &mut o1);
+        p_force.transform_pixels(&[[30000u16, 40000, 50000]], &mut o2);
+        assert_eq!(o1, o2, "FORCE_CLUT must not degrade CICP stages");
+
+        // 7. Explicit HAGC chromaticities (Display P3) differing from CICP primaries (BT.2020).
+        let gain_curve = GainCurve::from_pchip_points(&[(1.0, 0.0), (4.0, -1.0)]).unwrap();
+        let hagc_p3 = HagcMetadata::new(
+            2.0,
+            Chromaticities::DisplayP3,
+            vec![Alternate::new(0.0, ComponentMixing::max_rgb(), gain_curve)],
+        )
+        .unwrap();
+        let cross_prof = Profile::with_mode(BehaviorMode::SpecExact)
+            .hdr_colorspace(
+                "BT2020+P3HAGC",
+                &CicpInfo::new(pq),
+                Some(&hagc_p3),
+                None,
+                false,
+            )
+            .unwrap();
+        let srgb = Profile::with_mode(BehaviorMode::SpecExact).srgb();
+        let opts_tm = PlanOptions::new()
+            .cicp_policy(CicpPolicy::HdrColorSpaceOnly)
+            .hdr_tone_map(HdrToneMap::TargetHeadroom { stops: 0.0 });
+        let plan_cross = Plan::with_options(
+            &cross_prof,
+            &srgb,
+            Format::RGB_FLT,
+            Format::RGB_FLT,
+            &opts_tm,
+        )
+        .unwrap();
+        let mut out_w = [[0.0f32; 3]];
+        plan_cross.transform_pixels(&[[0.58069f32, 0.58069, 0.58069]], &mut out_w);
+        assert!(
+            (out_w[0][0] - 1.0).abs() < 5e-3 && (out_w[0][1] - 1.0).abs() < 5e-3,
+            "cross-primary HAGC neutral white: {:?}",
+            out_w[0]
+        );
     }
 
     #[test]

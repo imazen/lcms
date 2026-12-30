@@ -1,6 +1,6 @@
 //! ITU-T H.273 Table 3 transfer functions + cross-channel BT.2100 HLG OOTF.
 
-use crate::math::{exp, ln, log10, pow};
+use crate::math::{exp, ln, log2, log10, pow};
 
 const PQ_M1: f64 = 2610.0 / 16384.0;
 const PQ_M2: f64 = 2523.0 / 4096.0 * 128.0;
@@ -18,10 +18,13 @@ const BT_BETA: f64 = 0.018_053_968_510_807;
 #[inline]
 #[cfg_attr(has_optimize_attr, optimize(speed))]
 fn pq_eotf(v: f64) -> f64 {
-    if v <= 0.0 {
+    if v.is_nan() || v <= 0.0 {
         return 0.0;
     }
-    let vp = pow(v, 1.0 / PQ_M2);
+    // ST 2084 / H.273 transfer 16 peaks at v = 1.0 (10,000 cd/m²); values >= ~1.99
+    // would otherwise hit the denominator singularity (C2 - C3 * v^(1/m2) <= 0).
+    let vc = v.min(1.0);
+    let vp = pow(vc, 1.0 / PQ_M2);
     let num = (vp - PQ_C1).max(0.0);
     let den = (PQ_C2 - PQ_C3 * vp).max(1e-12);
     pow(num / den, 1.0 / PQ_M1)
@@ -30,29 +33,31 @@ fn pq_eotf(v: f64) -> f64 {
 #[inline]
 #[cfg_attr(has_optimize_attr, optimize(speed))]
 fn pq_oetf(y: f64) -> f64 {
-    if y <= 0.0 {
+    if y.is_nan() || y <= 0.0 {
         return 0.0;
     }
-    let ym = pow(y, PQ_M1);
+    let yc = y.min(1.0);
+    let ym = pow(yc, PQ_M1);
     pow((PQ_C1 + PQ_C2 * ym) / (1.0 + PQ_C3 * ym), PQ_M2)
 }
 
 #[inline]
 #[cfg_attr(has_optimize_attr, optimize(speed))]
 fn hlg_inv_oetf(v: f64) -> f64 {
-    if v <= 0.0 {
+    if v.is_nan() || v <= 0.0 {
         0.0
     } else if v <= 0.5 {
         (v * v) / 3.0
     } else {
-        (exp((v - HLG_C) / HLG_A) + HLG_B) / 12.0
+        let vc = v.min(2.0);
+        (exp((vc - HLG_C) / HLG_A) + HLG_B) / 12.0
     }
 }
 
 #[inline]
 #[cfg_attr(has_optimize_attr, optimize(speed))]
 fn hlg_oetf(e: f64) -> f64 {
-    if e <= 0.0 {
+    if e.is_nan() || e <= 0.0 {
         0.0
     } else if e <= 1.0 / 12.0 {
         (3.0 * e).sqrt()
@@ -61,9 +66,23 @@ fn hlg_oetf(e: f64) -> f64 {
     }
 }
 
+/// ITU-R BT.2100-2 Table 5 / Note 5f HLG system gamma.
+///
+/// Uses `1.2 + 0.42 * log10(Lw / 1000)` within `400..=2000 cd/m²` and the
+/// strictly-positive extended formula `1.2 * 1.111^log2(Lw / 1000)` outside
+/// that range, clamping `Lw` to `[10.0, 100_000.0] cd/m²`.
 #[inline]
 fn hlg_system_gamma(lw_nits: f64) -> f64 {
-    1.2 + 0.42 * log10((lw_nits / 1000.0).max(1e-6))
+    let lw = if lw_nits.is_finite() {
+        lw_nits.clamp(10.0, 100_000.0)
+    } else {
+        1000.0
+    };
+    if (400.0..=2000.0).contains(&lw) {
+        1.2 + 0.42 * log10(lw / 1000.0)
+    } else {
+        (1.2 * pow(1.111, log2(lw / 1000.0))).clamp(0.5, 2.5)
+    }
 }
 
 #[inline]
@@ -115,8 +134,10 @@ fn transfer_decode_scalar(tc: u8, v: f64, crwl_nits: f64) -> f64 {
                 srgb_eotf(v)
             }
         }
+        // ITU-T H.273 Table 3 transfers 1/6/14/15 use the inverse OETF
+        // (matching zenpixels-convert and web image pipelines rather than BT.1886).
         1 | 6 | 14 | 15 => {
-            if v < 0.0 {
+            if v <= 0.0 || v.is_nan() {
                 0.0
             } else {
                 bt709_eotf(v)
@@ -167,12 +188,18 @@ fn transfer_decode_scalar(tc: u8, v: f64, crwl_nits: f64) -> f64 {
             }
         }
         12 => {
-            if v < -0.25 {
+            // ITU-R BT.1361 / H.273 Table 3 row 12: linear segment around 0
+            // covers [-4.5 * BT_BETA / 4, 4.5 * BT_BETA], clamping below -0.25.
+            let neg_knee = -(4.5 * BT_BETA) / 4.0;
+            if v.is_nan() {
                 0.0
-            } else if v < 0.0 {
-                -pow((-4.0 * v + 0.099) / 1.099, 1.0 / 0.45) / 4.0
-            } else {
+            } else if v >= 0.0 {
                 bt709_eotf(v)
+            } else if v >= neg_knee {
+                v / 4.5
+            } else {
+                let vc = v.max(-0.25);
+                -pow((-4.0 * vc + (BT_ALPHA - 1.0)) / BT_ALPHA, 1.0 / 0.45) / 4.0
             }
         }
         16 => pq_eotf(v) * (10_000.0 / crwl_nits),
@@ -189,7 +216,7 @@ fn transfer_decode_scalar(tc: u8, v: f64, crwl_nits: f64) -> f64 {
 
 #[inline]
 #[cfg_attr(has_optimize_attr, optimize(speed))]
-fn transfer_encode_scalar(tc: u8, l: f64, crwl_nits: f64) -> f64 {
+pub(crate) fn transfer_encode_scalar(tc: u8, l: f64, crwl_nits: f64) -> f64 {
     match tc {
         8 => l,
         13 => {
@@ -251,10 +278,16 @@ fn transfer_encode_scalar(tc: u8, l: f64, crwl_nits: f64) -> f64 {
             }
         }
         12 => {
-            if l < 0.0 {
-                -(1.099 * pow(-4.0 * l, 0.45) - 0.099) / 4.0
-            } else {
+            let neg_beta = -BT_BETA / 4.0;
+            if l.is_nan() {
+                0.0
+            } else if l >= 0.0 {
                 bt709_oetf(l)
+            } else if l >= neg_beta {
+                4.5 * l
+            } else {
+                let lc = l.max(-0.25);
+                -(BT_ALPHA * pow(-4.0 * lc, 0.45) - (BT_ALPHA - 1.0)) / 4.0
             }
         }
         16 => pq_oetf(l * (crwl_nits / 10_000.0)),

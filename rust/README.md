@@ -23,6 +23,7 @@ Pick the layer that matches what you're doing:
 | You want… | Use | Feature |
 |---|---|---|
 | a Rust-native API | `lcms::api` | *(always on)* |
+| ICC.1 CICP HDR transforms, `'HAGC'` & Clause 8.7.1 authoring | `lcms::api` + `lcms::hagc` | `hdr` *(opt-in)* |
 | to migrate from the **`lcms2` crate** | `lcms::lcms2` | `lcms2-api` |
 | C-shaped calls (`cms*`, 1:1 parity) | `lcms::*` | `little-cms-api` *(opt-in)* |
 
@@ -153,6 +154,56 @@ out-of-gamut values and smooth 3-segment tabulated float PQ/HLG curves).
 Use `FloatCurveMode::Exact` (the default) for bit-exact Little CMS 2.20
 compatibility. See [supported paths and measurements](docs/TRANSFORM-THROUGHPUT.md#sampled-float-curves-and-packed-byte-output).
 
+### Opt-in ICC.1 HDR, CICP & `'HAGC'` (`hdr` feature)
+
+Enable the default-off `hdr` Cargo feature for ICC.1 CICP-driven transforms
+(including 2026-10-19 44-byte custom chromaticities), SMPTE ST 2094-50:2026 /
+ICC `'HAGC'` headroom-adaptive gain curves (`lcms::hagc`), ISO 22028-5 RWTMO
+tone mapping, and conforming ICC.1 Clause 8.7.1 HDR ColorSpace Profile
+authoring (`MDCV`/`CLL`/`CCV`/`CRWL` metadata and shadow-preserving
+`AToB0`/`BToA0` SDR fallback LUTs):
+
+```toml
+[dependencies]
+lcms = { version = "0.1.2", features = ["hdr"] }
+```
+
+```rust,ignore
+use lcms::api::{
+    BehaviorMode, CicpInfo, CicpPolicy, Format, HdrToneMap, Plan, PlanOptions, Profile, VideoSignal,
+};
+use lcms::hagc::Metadata as HagcMetadata;
+
+let bt2100_pq = CicpInfo::new(VideoSignal {
+    colour_primaries: 9,          // BT.2020
+    transfer_characteristics: 16, // ST 2084 PQ
+    matrix_coefficients: 0,       // Identity (RGB)
+    video_full_range_flag: 1,     // Full range
+});
+let hagc = HagcMetadata::reference_white_tone_map(2.300_448)?; // 1000 nits / 203 nits
+let hdr = Profile::with_mode(BehaviorMode::SpecExact)
+    .hdr_colorspace("BT.2100 PQ", &bt2100_pq, Some(&hagc), None, false)?;
+let srgb = Profile::with_mode(BehaviorMode::SpecExact).srgb();
+
+// Default CicpPolicy::Ignore uses the backward-compatible AToB0/BToA0 LUTs.
+// Opt into normative CICP + HAGC tone mapping to SDR (0.0 stops headroom):
+let opts = PlanOptions::new()
+    .cicp_policy(CicpPolicy::HdrColorSpaceOnly)
+    .hdr_tone_map(HdrToneMap::TargetHeadroom { stops: 0.0 });
+let plan = Plan::with_options(&hdr, &srgb, Format::RGB_FLT, Format::RGB_FLT, &opts)?;
+```
+
+- `CicpPolicy::Ignore` (the default) preserves 100% Little CMS 2.20 compatibility
+  and executes classic Clause 8.10.2 tag precedence (`AToB`/`BToA`/matrix-shaper)
+  even when `hdr` is enabled.
+- `CicpPolicy::HdrColorSpaceOnly` executes `'cicp'` + tone mapping strictly on
+  v4.4 HDR ColorSpace Profiles (`'spac'`, RGB, XYZ PCS, valid HDR `'cicp'` or
+  `'HAGC'`), while `CicpPolicy::PreferCicp` also covers eligible v4 RGB Input and
+  Display profiles (`'scnr'`, `'mntr'`).
+- On `BehaviorMode::SpecDefault`, opening profiles tolerates legacy v4.0–v4.3
+  `'cicp'` tags (common in Apple/Chrome profiles) while export continues to
+  require v4.4+.
+
 ### `lcms::lcms2` — drop-in migration from the `lcms2` crate
 
 ```toml
@@ -243,9 +294,20 @@ every function, and `math-rust` uses `f64` methods (host libm). When
 features unify to more than one provider, explicit opt-ins win over the
 default: **`math-rust`**, then **`math-libm`**, then **`math-zen`**.
 
-Use `little-cms-api` for the C-shaped Rust surface and `lcms2-api`
-for the migration facade. ICC behavior modes are runtime API choices.
-The integer transform loop selects its available SIMD tier automatically.
+Use `hdr` for opt-in ICC.1 CICP HDR transforms, `'HAGC'` gain curves, and
+Clause 8.7.1 HDR ColorSpace Profile authoring (default off; zero code-size
+impact when disabled). Use `little-cms-api` for the C-shaped Rust surface
+and `lcms2-api` for the migration facade. ICC behavior modes are runtime API
+choices. The integer transform loop selects its available SIMD tier
+automatically.
+
+When built with **Rust 1.101 or later**, `build.rs` automatically enables
+`#[optimize(size)]` on cold profile I/O, setup, and authoring paths and
+`#[optimize(speed)]` on hot per-pixel transform loops, reducing `opt-level = 2`
+and `opt-level = "z"` Wasm binary size while keeping hot transforms fast in
+size-optimized builds (see [CODEGEN.md](docs/CODEGEN.md) and
+[TRANSFORM-THROUGHPUT.md](docs/TRANSFORM-THROUGHPUT.md)). Builds on Rust
+1.89–1.100 remain fully supported with the attributes compiled out.
 
 ## Parity & determinism (development)
 

@@ -1138,6 +1138,7 @@ fn packed_rgb16_loop<
 }
 
 #[archmage::attune(wrap)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 #[allow(clippy::too_many_arguments)]
 fn apply_packed_rgb_clut_v3(
     token: archmage::X64V3Token,
@@ -1440,6 +1441,7 @@ fn packed_cmyk16_loop<const OUT_STRIDE_B: usize, const OUT_CH: usize>(
 
 #[cfg(target_arch = "x86_64")]
 #[archmage::attune(wrap)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 #[allow(clippy::too_many_arguments)]
 fn apply_packed_cmyk_clut_v3(
     token: archmage::X64V3Token,
@@ -1481,6 +1483,7 @@ fn apply_packed_cmyk_clut_v3(
 /// the grid indices directly (f8to16 >> 8 round-trips to the same byte),
 /// corners read as u64 windows → i32x4 lanes over the outputs.
 #[archmage::arcane]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn prelin8_rgb8_loop_v3(
     token: archmage::X64V3Token,
     p8: &crate::opt::Prelin8Data,

@@ -117,20 +117,24 @@ impl HdrImageMetadata {
         self
     }
 
-    /// Effective HDR Reference White luminance (`CRWL` or `203.0 cd/m²`).
+    /// Effective HDR Reference White luminance (`CRWL` or `203.0 cd/m²`),
+    /// clamped to `[1.0, 10_000.0] cd/m²` to guard against extreme untrusted metadata.
     #[must_use]
     pub fn effective_reference_white_nits(&self) -> f32 {
         self.content_reference_white_nits
             .filter(|v| v.is_finite() && *v > 0.0)
             .unwrap_or(DEFAULT_HDR_REFERENCE_WHITE_NITS)
+            .clamp(1.0, 10_000.0)
     }
 
-    /// Effective mastering display peak luminance (`MDCV` or `1000.0 cd/m²`).
+    /// Effective mastering display peak luminance (`MDCV` or `1000.0 cd/m²`),
+    /// clamped to `[10.0, 100_000.0] cd/m²` to guard against extreme untrusted metadata.
     #[must_use]
     pub fn effective_mastering_max_nits(&self) -> f32 {
         self.mastering_display_max_nits
             .filter(|v| v.is_finite() && *v > 0.0)
             .unwrap_or(DEFAULT_MASTERING_DISPLAY_MAX_NITS)
+            .clamp(10.0, 100_000.0)
     }
 
     /// Read `CRWL`, `MDCV`, `CLL`, and `CCV` entries from a frozen profile's

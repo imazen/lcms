@@ -43,10 +43,18 @@ pub enum CicpPolicy {
     /// HDR ColorSpace Profiles (`'spac'`, RGB, XYZ PCS, valid HDR `'cicp'` or `'HAGC'`).
     /// Input and Display profiles stay on Clause 8.10.2.
     HdrColorSpaceOnly,
-    /// Prefer `'cicp'` on both HDR ColorSpace Profiles and RGB Input/Display profiles
-    /// whenever `'cicp'` is valid and carries recognized primaries (including the
-    /// 44-byte `ColourPrimaries == 2` custom chromaticities) and transfer function.
-    /// Falls back to Clause 8.10.2 when `'cicp'` is absent or unsupported.
+    /// Prefer `'cicp'` on both HDR ColorSpace Profiles and RGB v4 Input/Display
+    /// profiles whenever `'cicp'` is valid and carries recognized primaries
+    /// (including the 44-byte `ColourPrimaries == 2` custom chromaticities) and
+    /// transfer function. Falls back to Clause 8.10.2 when `'cicp'` is absent,
+    /// unsupported, or on an ineligible profile class/version (e.g. Output `'prtr'`
+    /// or v2 profiles).
+    ///
+    /// Note: ITU-T H.273 transfers `1` (BT.709), `6` (BT.601), `14` and `15`
+    /// (BT.2020 10/12-bit) are decoded with the inverse H.273 Table 3 OETF
+    /// (matching `zenpixels-convert` and web image pipelines rather than BT.1886
+    /// `γ = 2.4`). Narrow-range float inputs/outputs use 8-bit studio scaling
+    /// (`16/255` black, `219/255` range).
     PreferCicp,
 }
 
@@ -64,10 +72,14 @@ pub enum HdrToneMap {
     /// Adapt display-linear HDR RGB to a target display headroom in log2 stops
     /// (`0.0` = SDR, `1.0` = 2× diffuse white, `2.3004` ≈ 1000 nits at 203-nit white).
     ///
-    /// Uses the profile's `'HAGC'` tag (SMPTE ST 2094-50:2026) when present
-    /// (§8.7.1.4(a)), otherwise applies the ISO 22028-5 / ST 2094-50 Clause C.3.8
-    /// Reference White Tone Mapping Operator parameterized by `CRWL` / `MDCV`
-    /// metadata (defaults `203` / `1000 cd/m²`, §8.7.1.4(b)).
+    /// Uses the profile's `'HAGC'` tag (SMPTE ST 2094-50:2026) when present with
+    /// tone-mapping enabled (§8.7.1.4(a)), otherwise applies the ISO 22028-5 /
+    /// ST 2094-50 Clause C.3.8 Reference White Tone Mapping Operator parameterized
+    /// by `HAGC` / `CRWL` and `MDCV` metadata (defaults `203` / `1000 cd/m²`,
+    /// §8.7.1.4(b)).
+    ///
+    /// Per ICC.1 §8.7.1.3, linking into a `PCSLab`-connected destination profile
+    /// always overrides `stops` to `0.0` (SDR).
     TargetHeadroom {
         /// Target headroom above HDR Reference White, in log2 stops (`0.0..=6.0`).
         stops: f32,
@@ -80,6 +92,7 @@ pub enum HdrToneMap {
 /// Parsed ICC `'cicp'` tag data including optional 44-byte custom chromaticities
 /// (ICC.1 Amendment `2026-10-19`).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CicpInfo {
     /// The four ITU-T H.273 code point bytes.
     pub signal: VideoSignal,

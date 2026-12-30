@@ -161,6 +161,7 @@ impl PackedRgbClut {
     }
 
     #[archmage::attune(v3)]
+    #[cfg_attr(has_optimize_attr, optimize(speed))]
     pub(crate) fn eval8_vec(
         &self,
         token: archmage::X64V3Token,
@@ -184,6 +185,7 @@ impl PackedRgbClut {
     }
 
     #[archmage::attune(v3)]
+    #[cfg_attr(has_optimize_attr, optimize(speed))]
     pub(crate) fn eval16_vec(
         &self,
         token: archmage::X64V3Token,
@@ -232,6 +234,7 @@ impl PackedRgbClut {
     }
 
     #[archmage::attune(v3)]
+    #[cfg_attr(has_optimize_attr, optimize(speed))]
     fn eval_core(
         token: archmage::X64V3Token,
         tab: &[[u16; 4]],
@@ -459,6 +462,7 @@ impl PackedCmykClut {
     }
 
     #[archmage::attune(v3)]
+    #[cfg_attr(has_optimize_attr, optimize(speed))]
     pub(crate) fn eval8_vec(
         &self,
         token: archmage::X64V3Token,
@@ -481,6 +485,7 @@ impl PackedCmykClut {
     }
 
     #[archmage::attune(v3)]
+    #[cfg_attr(has_optimize_attr, optimize(speed))]
     pub(crate) fn eval16_vec(
         &self,
         token: archmage::X64V3Token,
@@ -524,6 +529,7 @@ impl PackedCmykClut {
     }
 
     #[archmage::attune(v3)]
+    #[cfg_attr(has_optimize_attr, optimize(speed))]
     #[allow(clippy::too_many_arguments)]
     fn eval_core(
         token: archmage::X64V3Token,

@@ -1432,8 +1432,15 @@ impl ProfileFactory {
     /// and `'meta'` (`CRWL`/`MDCV`/`CLL`/`CCV`), and auto-generated backward-compatible
     /// SDR `AToB0Tag` / `BToA0Tag` fallback LUTs.
     ///
-    /// Set `image_specific = true` when `hagc` is tailored to a single image
-    /// (sets profile header embedded flags bits 0 and 1 per HAGC §1.1).
+    /// `AToB0Tag` tone-maps HDR input to SDR `PCSXYZ` (`0.0` stops headroom);
+    /// `BToA0Tag` maps SDR diffuse white (`PCSXYZ Y = 1.0`) directly to `CRWL`
+    /// without inverse tone-mapping, so round-tripping `BToA0 -> AToB0` reflects
+    /// the forward tone-mapping compression.
+    ///
+    /// Set `image_specific = true` only when `hagc` is `Some(...)` and tailored to
+    /// a single image (sets profile header embedded flags bits 0 and 1 per HAGC §1.1).
+    /// Returns an error if `hagc` and `meta.content_reference_white_nits` specify
+    /// conflicting reference white luminances (`> 0.5 cd/m²` apart).
     #[cfg(feature = "hdr")]
     pub fn hdr_colorspace(
         self,
@@ -1812,6 +1819,9 @@ impl Profile {
 
     /// Read ICC.1 Clause 8.7.1.5 HDR Image metadata (`CRWL`, `MDCV`, `CLL`, `CCV`)
     /// from the profile's `'meta'` (`dictType`) tag.
+    ///
+    /// During CICP HDR transforms, an `'HAGC'` tag's `hdr_reference_white` takes
+    /// precedence over `'meta'` `CRWL`, which falls back to `203.0 cd/m²`.
     #[cfg(feature = "hdr")]
     pub fn hdr_image_metadata(&self) -> HdrImageMetadata {
         HdrImageMetadata::from_profile(&self.icc)
@@ -1827,7 +1837,7 @@ impl Profile {
     ) -> Result<()> {
         let bytes = crate::spec::encode_cicp(signal, Some(chromaticities));
         if self.behavior_mode() == BehaviorMode::Lcms2Exact
-            || crate::spec::read_cicp(&self.icc, &bytes).is_none()
+            || crate::spec::read_cicp(&self.icc, &bytes, false).is_none()
         {
             return fail(
                 types::ERROR_NOT_SUITABLE,

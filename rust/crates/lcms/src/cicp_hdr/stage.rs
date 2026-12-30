@@ -2,8 +2,7 @@
 
 use crate::fixed::s15_fixed16_to_double;
 use crate::hagc::{
-    DEFAULT_HDR_REFERENCE_WHITE_NITS, HagcTonemapper, MAX_HDR_HEADROOM_STOPS, Metadata,
-    SIG_HAGC_TAG, sanitize_target_headroom,
+    HagcTonemapper, MAX_HDR_HEADROOM_STOPS, Metadata, SIG_HAGC_TAG, sanitize_target_headroom,
 };
 use crate::lut::{MAX_ENCODEABLE_XYZ, Pipeline, Stage, StageData, StageLoc, pipeline_alloc};
 use crate::math::log2;
@@ -106,12 +105,31 @@ pub(crate) fn read_profile_hagc(icc: &IccProfile) -> Option<Metadata> {
     Metadata::from_icc_tag_bytes(bytes).ok()
 }
 
+/// Check ICC.1 Clause 9.2.17 placement eligibility for a CICP-driven RGB transform:
+/// Input (`'scnr'`), Display (`'mntr'`), or ColorSpace (`'spac'`) class, RGB data,
+/// and ICC v4 (`>= 4.0`, or `>= 4.4` in `SpecExact`).
+#[inline]
+fn is_cicp_transform_eligible(icc: &IccProfile) -> bool {
+    let class_ok = matches!(
+        icc.device_class,
+        pc::SigInputClass | pc::SigDisplayClass | pc::SigColorSpaceClass
+    );
+    let min_ver =
+        if crate::api::BehaviorMode::of(icc.ctx.as_ref()) == crate::api::BehaviorMode::SpecExact {
+            0x0440_0000
+        } else {
+            0x0400_0000
+        };
+    class_ok && icc.color_space == cs::SigRgbData && icc.version >= min_ver
+}
+
 /// Check ICC.1 Clause 8.7.1.2 encoding criteria for an HDR ColorSpace Profile.
 #[cfg_attr(has_optimize_attr, optimize(size))]
 pub(crate) fn is_hdr_colorspace_profile(icc: &IccProfile) -> bool {
     if icc.device_class != pc::SigColorSpaceClass
         || icc.color_space != cs::SigRgbData
         || icc.pcs != cs::SigXYZData
+        || icc.version < 0x0440_0000
     {
         return false;
     }
@@ -261,7 +279,7 @@ pub(crate) fn try_build_cicp_input_pipeline(
     if policy == CicpPolicy::Ignore || tone_map == HdrToneMap::FallbackTags {
         return None;
     }
-    if icc.color_space != cs::SigRgbData {
+    if !is_cicp_transform_eligible(icc) {
         return None;
     }
     let is_hdr_cs = is_hdr_colorspace_profile(icc);
@@ -281,12 +299,12 @@ pub(crate) fn try_build_cicp_input_pipeline(
     let meta = HdrImageMetadata::from_profile(icc);
     let hagc = read_profile_hagc(icc);
 
-    let crwl_nits = hagc
+    let crwl_nits = (hagc
         .as_ref()
         .map(|h| h.hdr_reference_white())
-        .or(meta.content_reference_white_nits)
-        .unwrap_or(DEFAULT_HDR_REFERENCE_WHITE_NITS) as f64;
-    let lw_nits = meta.effective_mastering_max_nits() as f64;
+        .unwrap_or_else(|| meta.effective_reference_white_nits()) as f64)
+        .clamp(1.0, 10_000.0);
+    let lw_nits = (meta.effective_mastering_max_nits() as f64).clamp(10.0, 100_000.0);
 
     let effective_target_stops: Option<f32> = match tone_map {
         HdrToneMap::FallbackTags => return None,
@@ -308,7 +326,11 @@ pub(crate) fn try_build_cicp_input_pipeline(
     };
 
     let (compiled_tm, final_m_d50) = if let Some(target_stops) = effective_target_stops {
-        let (active_hagc, from_icc_tag) = if let Some(h) = hagc {
+        // When an HAGC tag carries only a reference white (tone_map_enabled == false),
+        // fall back to RWTMO using its reference white rather than emitting unmapped HDR.
+        let (active_hagc, from_icc_tag) = if let Some(h) = hagc
+            && h.tone_map_enabled()
+        {
             (Some(h), true)
         } else if info.is_hdr_transfer() {
             let ratio = (lw_nits / crwl_nits).max(1.0);
@@ -413,7 +435,7 @@ pub(crate) fn try_build_cicp_output_pipeline(
     if policy == CicpPolicy::Ignore || tone_map == HdrToneMap::FallbackTags {
         return None;
     }
-    if icc.color_space != cs::SigRgbData {
+    if !is_cicp_transform_eligible(icc) {
         return None;
     }
     let is_hdr_cs = is_hdr_colorspace_profile(icc);
@@ -433,12 +455,12 @@ pub(crate) fn try_build_cicp_output_pipeline(
 
     let meta = HdrImageMetadata::from_profile(icc);
     let hagc = read_profile_hagc(icc);
-    let crwl_nits = hagc
+    let crwl_nits = (hagc
         .as_ref()
         .map(|h| h.hdr_reference_white())
-        .or(meta.content_reference_white_nits)
-        .unwrap_or(DEFAULT_HDR_REFERENCE_WHITE_NITS) as f64;
-    let lw_nits = meta.effective_mastering_max_nits() as f64;
+        .unwrap_or_else(|| meta.effective_reference_white_nits()) as f64)
+        .clamp(1.0, 10_000.0);
+    let lw_nits = (meta.effective_mastering_max_nits() as f64).clamp(10.0, 100_000.0);
 
     let mut scaled = m_inv;
     for row in &mut scaled {

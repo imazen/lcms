@@ -953,6 +953,7 @@ fn pow_x4(token: Token, x: f64x4<Token>, exp: PowExp) -> f64x4<Token> {
 }
 
 #[attune(_v3_t, _neon_t, _wasm128_t, -_scalar_t)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn run_rgb3(
     token: Token,
     shaper: &ExactMatrixShaper<'_>,
@@ -991,6 +992,7 @@ fn run_rgb3_scalar_t(
 }
 
 #[attune(_v3_t, _neon_t, _wasm128_t, -_scalar_t)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn run_rgba4(
     token: Token,
     shaper: &ExactMatrixShaper<'_>,
@@ -1709,6 +1711,7 @@ fn eval_stage_chain_rows<T: I64x4Bitcast>(
 
 #[allow(clippy::too_many_arguments)]
 #[attune(_v3_t, _neon_t, _wasm128_t, -_scalar_t)]
+#[cfg_attr(has_optimize_attr, optimize(speed))]
 fn run_stage_chain(
     token: Token,
     chain: &ExactStageChain<'_>,

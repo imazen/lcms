@@ -9,7 +9,9 @@ use super::{
 
 #[cfg_attr(has_optimize_attr, optimize(size))]
 pub(crate) fn build_rwtmo_alternates(baseline_hdr_headroom: f32) -> Vec<Alternate> {
-    if baseline_hdr_headroom <= 0.0 {
+    // Headrooms below one ST 2094-50 wire step (1e-4 stops) collapse all synthesized
+    // knots onto x = 1.0 in f32 and carry negligible HDR headroom above SDR.
+    if baseline_hdr_headroom < 1e-4 {
         return Vec::new();
     }
     let h_base = baseline_hdr_headroom as f64;
