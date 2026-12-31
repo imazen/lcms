@@ -132,3 +132,66 @@ fn shared_fixed_vectors_and_security_regressions() {
         [3.0, 1.5, 0.5]
     );
 }
+
+#[test]
+fn wire_compresses_common_mixing_and_curve_params() {
+    let shared = Metadata::new(
+        2.0,
+        Chromaticities::Bt2020,
+        vec![
+            Alternate::new(
+                0.0,
+                ComponentMixing::max_rgb(),
+                GainCurve::from_pchip_points(&[(0.0, 0.0), (1.0, -0.3), (4.0, -2.0)]).unwrap(),
+            ),
+            Alternate::new(
+                1.0,
+                ComponentMixing::max_rgb(),
+                GainCurve::from_pchip_points(&[(0.0, 0.0), (1.0, -0.1), (4.0, -1.0)]).unwrap(),
+            ),
+            Alternate::new(
+                3.5,
+                ComponentMixing::max_rgb(),
+                GainCurve::from_pchip_points(&[(0.0, 0.0), (1.0, 0.4), (4.0, 1.2)]).unwrap(),
+            ),
+        ],
+    )
+    .unwrap();
+    let bytes = shared.to_st2094_50_bytes().unwrap();
+    assert_eq!(bytes[4] & 0x03, 0x03);
+    assert_eq!(bytes.len(), 37);
+    let rt = Metadata::from_st2094_50_bytes(&bytes).unwrap();
+    assert_eq!(rt.alternates().len(), 3);
+    for target in [0.0, 0.5, 1.5, 2.75] {
+        assert_eq!(
+            shared.compile(target).map_rgb([3.0, 1.5, 0.5]),
+            rt.compile(target).map_rgb([3.0, 1.5, 0.5])
+        );
+    }
+
+    // Proportional custom weights normalize to max_c=50_000 and share common_mixing.
+    let prop = Metadata::new(
+        2.0,
+        Chromaticities::DisplayP3,
+        vec![
+            Alternate::new(
+                0.0,
+                ComponentMixing::custom(0.2, 0.4, 0.0, 0.0, 0.0, 0.0).unwrap(),
+                GainCurve::from_pchip_points(&[(0.0, 0.0), (4.0, -2.0)]).unwrap(),
+            ),
+            Alternate::new(
+                1.0,
+                ComponentMixing::custom(0.5, 1.0, 0.0, 0.0, 0.0, 0.0).unwrap(),
+                GainCurve::from_pchip_points(&[(0.0, 0.0), (2.0, -0.5), (4.0, -1.0)]).unwrap(),
+            ),
+        ],
+    )
+    .unwrap();
+    let pbytes = prop.to_st2094_50_bytes().unwrap();
+    assert_eq!(pbytes[4] & 0x03, 0x02);
+    let prt = Metadata::from_st2094_50_bytes(&pbytes).unwrap();
+    assert_eq!(
+        prt.alternates()[0].mixing.normalized_weights(),
+        prt.alternates()[1].mixing.normalized_weights()
+    );
+}
