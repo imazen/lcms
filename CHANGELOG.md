@@ -15,6 +15,7 @@
 ### Changed
 
 - **`SpecDefault` `'cicp'` version tolerance (`#29`):** `BehaviorMode::SpecDefault` now tolerates legacy v4.0–v4.3 profiles containing `'cicp'` on open while continuing to require v4.4+ on write/save (`SpecExact` remains strict v4.4+ on both read and write).
+- **HAGC wire compression & custom-mix normalization:** `hagc::Metadata::to_st2094_50_bytes` now sets `has_common_mix_params_flag` and `has_common_curve_params_flag` when `>= 2` alternates share mixing or `(is_pchip, quantized x)` parameters (omitting duplicate per-alternate blocks), and normalizes custom mixing weights to full 16-bit range (`max_weight -> 50_000`) for maximum precision.
 
 ### QUEUED BREAKING CHANGES
 
